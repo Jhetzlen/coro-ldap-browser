@@ -9,7 +9,7 @@ if("${CMAKE_EXPORT_COMPILE_COMMANDS}" STREQUAL "")
 endif()
 
 option(BROWSER_BUILD_TESTS "Build the model/backend tests" ON)
-option(BROWSER_BUILD_GUI "Build the Slint GUI (needs an installed Slint)" ON)
+option(BROWSER_BUILD_GUI "Build the Slint GUI" ON)
 set(CORO_LDAP_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../coro-ldap" CACHE PATH
     "A local coro-ldap checkout; fetched from GitHub when it does not exist")
 
@@ -43,7 +43,17 @@ target_link_libraries(browser_core PUBLIC jhetz::ldap)
 target_compile_options(browser_core PRIVATE -Wall -Wextra -Wpedantic)
 
 if(BROWSER_BUILD_GUI)
-    find_package(Slint 1.19 REQUIRED)
+    # An installed Slint 1.19+ if found, else built from source with cargo.
+    set(SLINT_FEATURE_BACKEND_QT OFF CACHE BOOL "")
+    set(SLINT_FEATURE_RENDERER_SOFTWARE ON CACHE BOOL "")
+    FetchContent_Declare(Slint
+        GIT_REPOSITORY https://github.com/slint-ui/slint.git
+        GIT_TAG v1.19.1
+        GIT_SHALLOW TRUE
+        SOURCE_SUBDIR api/cpp
+        FIND_PACKAGE_ARGS 1.19
+    )
+    FetchContent_MakeAvailable(Slint)
     add_executable(coro-ldap-browser src/main.cpp src/screenshot.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
     target_compile_options(coro-ldap-browser PRIVATE -Wall -Wextra)
