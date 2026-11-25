@@ -1,0 +1,364 @@
+#include "edit.hpp"
+
+#include "jhetz/ldap/dn.hpp"
+#include "jhetz/ldap/operations.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <format>
+#include <utility>
+
+namespace browser {
+
+namespace {
+
+	auto lower(std::string_view s) -> std::string
+	{
+		std::string out(s);
+		for (char &c : out) {
+			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		}
+		return out;
+	}
+
+	auto non_empty(const std::vector<std::string> &values) -> std::vector<std::string>
+	{
+		std::vector<std::string> out;
+		for (const auto &v : values) {
+			if (!v.empty()) {
+				out.push_back(v);
+			}
+		}
+		return out;
+	}
+
+	// a minus b, as multisets.
+	auto minus(std::vector<std::string> a, std::vector<std::string> b) -> std::vector<std::string>
+	{
+		std::ranges::sort(a);
+		std::ranges::sort(b);
+		std::vector<std::string> out;
+		std::ranges::set_difference(a, b, std::back_inserter(out));
+		return out;
+	}
+
+}// namespace
+
+entry_edit::entry_edit(const ldap::entry &user, std::shared_ptr<const directory_schema> schema)
+  : dn_(user.dn), schema_(std::move(schema))
+{
+	for (const auto &a : user.attributes) {
+		if (lower(a.type.name()) == "objectclass") {
+			object_classes_.assign(a.values.begin(), a.values.end());
+			continue;
+		}
+		original_.push_back({ .name = std::string(a.type.name()), .values = { a.values.begin(), a.values.end() } });
+	}
+	current_ = original_;
+	if (auto parsed = ldap::dn::parse(dn_); parsed && !parsed->empty()) {
+		for (const auto &ava : parsed->rdns().front().avas) {
+			rdn_.emplace_back(ava.type.name(), ava.value);
+		}
+	}
+	if (schema_) {
+		allowed_ = schema_->allowed(object_classes_);
+	}
+}
+
+auto entry_edit::find(std::string_view attribute) -> edit_attribute *
+{
+	const auto key = lower(schema_ ? schema_->canonical(attribute) : std::string(attribute));
+	for (auto &a : current_) {
+		if (lower(schema_ ? schema_->canonical(a.name) : a.name) == key) {
+			return &a;
+		}
+	}
+	return nullptr;
+}
+
+auto entry_edit::in_rdn(std::string_view attribute, std::string_view value) const -> bool
+{
+	const auto key = lower(schema_ ? schema_->canonical(attribute) : std::string(attribute));
+	return std::ranges::any_of(rdn_, [&](const auto &ava) {
+		return lower(schema_ ? schema_->canonical(ava.first) : ava.first) == key && lower(ava.second) == lower(value);
+	});
+}
+
+auto entry_edit::editable(std::string_view attribute) const -> bool
+{
+	const auto name = lower(attribute);
+	if (name == "objectclass" || name == "userpassword" || name == "authpassword") {
+		return false;
+	}
+	const auto *a = schema_ ? schema_->attribute(attribute) : nullptr;
+	return a == nullptr || (!a->no_user_modification && a->user_application);
+}
+
+auto entry_edit::required(std::string_view attribute) const -> bool
+{
+	const auto key = lower(schema_ ? schema_->canonical(attribute) : std::string(attribute));
+	return std::ranges::any_of(allowed_.must, [&key](const std::string &m) { return lower(m) == key; });
+}
+
+auto entry_edit::single_value(std::string_view attribute) const -> bool
+{
+	return schema_ && schema_->single_value(attribute);
+}
+
+auto entry_edit::binary(std::string_view attribute) const -> bool { return schema_ && schema_->binary(attribute); }
+
+auto entry_edit::syntax_hint(std::string_view attribute) const -> std::string
+{
+	return schema_ ? schema_->syntax_hint(attribute) : std::string();
+}
+
+auto entry_edit::addable() const -> std::vector<std::string>
+{
+	std::vector<std::string> out;
+	for (const auto *list : { &allowed_.must, &allowed_.may }) {
+		for (const auto &name : *list) {
+			const auto key = lower(name);
+			const bool present = std::ranges::any_of(current_,
+			  [&](const edit_attribute &a) { return lower(schema_ ? schema_->canonical(a.name) : a.name) == key; });
+			if (!present && editable(name)) {
+				out.push_back(name);
+			}
+		}
+	}
+	return out;
+}
+
+auto entry_edit::set_value(std::string_view attribute, std::size_t index, std::string value) -> std::string
+{
+	if (!editable(attribute)) {
+		return std::format("{} cannot be edited here", attribute);
+	}
+	auto *a = find(attribute);
+	if (a == nullptr || index >= a->values.size()) {
+		return std::format("{} has no such value", attribute);
+	}
+	if (a->values[index] != value && in_rdn(attribute, a->values[index])) {
+		return "This value names the entry: use Rename to change it";
+	}
+	a->values[index] = std::move(value);
+	return {};
+}
+
+auto entry_edit::add_value(std::string_view attribute, std::string value) -> std::string
+{
+	if (!editable(attribute)) {
+		return std::format("{} cannot be edited here", attribute);
+	}
+	auto *a = find(attribute);
+	if (a == nullptr) {
+		const auto key = lower(schema_ ? schema_->canonical(attribute) : std::string(attribute));
+		const bool allowed = !schema_ || schema_->empty()
+							 || std::ranges::any_of(allowed_.must, [&key](const auto &m) { return lower(m) == key; })
+							 || std::ranges::any_of(allowed_.may, [&key](const auto &m) { return lower(m) == key; });
+		if (!allowed) {
+			return std::format("{} is not allowed by this entry's object classes", attribute);
+		}
+		current_.push_back({ .name = schema_ ? schema_->canonical(attribute) : std::string(attribute) });
+		a = &current_.back();
+	}
+	if (single_value(attribute) && !non_empty(a->values).empty()) {
+		return std::format("{} holds a single value: edit it instead", a->name);
+	}
+	a->values.push_back(std::move(value));
+	return {};
+}
+
+auto entry_edit::remove_value(std::string_view attribute, std::size_t index) -> std::string
+{
+	if (!editable(attribute)) {
+		return std::format("{} cannot be edited here", attribute);
+	}
+	auto *a = find(attribute);
+	if (a == nullptr || index >= a->values.size()) {
+		return std::format("{} has no such value", attribute);
+	}
+	if (in_rdn(attribute, a->values[index])) {
+		return "This value names the entry: use Rename to change it";
+	}
+	if (!a->values[index].empty() && required(attribute) && non_empty(a->values).size() == 1) {
+		return std::format("{} is required: it must keep a value", a->name);
+	}
+	a->values.erase(a->values.begin() + static_cast<std::ptrdiff_t>(index));
+	if (a->values.empty()) {
+		std::erase_if(current_, [a](const edit_attribute &x) { return &x == a; });
+	}
+	return {};
+}
+
+auto entry_edit::changes() const -> std::vector<ldap::modify_change>
+{
+	std::vector<ldap::modify_change> out;
+	std::vector<std::string> names;
+	for (const auto *list : { &original_, &current_ }) {
+		for (const auto &a : *list) {
+			if (std::ranges::none_of(names, [&a](const std::string &n) { return lower(n) == lower(a.name); })) {
+				names.push_back(a.name);
+			}
+		}
+	}
+	const auto values_of = [](const std::vector<edit_attribute> &list, const std::string &name) {
+		for (const auto &a : list) {
+			if (lower(a.name) == lower(name)) {
+				return non_empty(a.values);
+			}
+		}
+		return std::vector<std::string>{};
+	};
+	for (const auto &name : names) {
+		const auto before = values_of(original_, name);
+		const auto after = values_of(current_, name);
+		const auto removed = minus(before, after);
+		const auto added = minus(after, before);
+		if (removed.empty() && added.empty()) {
+			continue;
+		}
+		if (before.empty()) {
+			out.push_back(ldap::mod::add(name, after));
+		} else if (after.empty()) {
+			out.push_back(ldap::mod::remove(name, std::vector<std::string>{}));
+		} else if (single_value(name)) {
+			out.push_back(ldap::mod::replace(name, after));
+		} else {
+			if (!removed.empty()) {
+				out.push_back(ldap::mod::remove(name, removed));
+			}
+			if (!added.empty()) {
+				out.push_back(ldap::mod::add(name, added));
+			}
+		}
+	}
+	return out;
+}
+
+auto entry_edit::diff() const -> std::vector<diff_line>
+{
+	std::vector<diff_line> out;
+	std::vector<std::string> names;
+	for (const auto *list : { &original_, &current_ }) {
+		for (const auto &a : *list) {
+			if (std::ranges::none_of(names, [&a](const std::string &n) { return lower(n) == lower(a.name); })) {
+				names.push_back(a.name);
+			}
+		}
+	}
+	const auto values_of = [](const std::vector<edit_attribute> &list, std::string_view name) {
+		for (const auto &a : list) {
+			if (lower(a.name) == lower(name)) {
+				return non_empty(a.values);
+			}
+		}
+		return std::vector<std::string>{};
+	};
+	for (const auto &name : names) {
+		const auto before = values_of(original_, name);
+		const auto after = values_of(current_, name);
+		const auto removed = minus(before, after);
+		const auto added = minus(after, before);
+		if (removed.size() == 1 && added.size() == 1 && before.size() == 1 && after.size() == 1) {
+			out.push_back({ .kind = '~',
+			  .attribute = name,
+			  .text = std::format("{} → {}", show_value(name, before.front()), show_value(name, after.front())) });
+			continue;
+		}
+		for (const auto &v : removed) {
+			out.push_back({ .kind = '-', .attribute = name, .text = show_value(name, v) });
+		}
+		for (const auto &v : added) {
+			out.push_back({ .kind = '+', .attribute = name, .text = show_value(name, v) });
+		}
+	}
+	return out;
+}
+
+auto show_value(std::string_view attribute, std::string_view value) -> std::string
+{
+	return format_value(attribute, value).text;
+}
+
+auto template_classes(entry_template t) -> std::vector<std::string>
+{
+	switch (t) {
+	case entry_template::person:
+		return { "top", "person", "organizationalPerson", "inetOrgPerson" };
+	case entry_template::group:
+		return { "top", "groupOfNames" };
+	case entry_template::unit:
+		return { "top", "organizationalUnit" };
+	case entry_template::custom:
+		break;
+	}
+	return {};
+}
+
+auto template_rdn_choices(entry_template t) -> std::vector<std::string>
+{
+	switch (t) {
+	case entry_template::person:
+		return { "cn", "uid" };
+	case entry_template::group:
+		return { "cn" };
+	case entry_template::unit:
+		return { "ou" };
+	case entry_template::custom:
+		break;
+	}
+	return {};
+}
+
+auto template_suggested(entry_template t) -> std::vector<std::string>
+{
+	switch (t) {
+	case entry_template::person:
+		return { "givenName", "uid", "mail", "telephoneNumber", "title" };
+	case entry_template::group:
+	case entry_template::unit:
+		return { "description" };
+	case entry_template::custom:
+		break;
+	}
+	return {};
+}
+
+auto child_dn(std::string_view rdn_type, std::string_view rdn_value, std::string_view parent) -> std::string
+{
+	if (rdn_type.empty() || rdn_value.empty()) {
+		return {};
+	}
+	std::string out = std::format("{}={}", rdn_type, ldap::escape_dn_value(rdn_value));
+	if (!parent.empty()) {
+		out += ',';
+		out += parent;
+	}
+	return out;
+}
+
+auto add_attributes(const std::vector<std::string> &object_classes, const std::vector<edit_attribute> &fields)
+  -> std::vector<edit_attribute>
+{
+	std::vector<edit_attribute> out{ { .name = "objectClass", .values = object_classes } };
+	for (const auto &f : fields) {
+		auto values = non_empty(f.values);
+		if (values.empty()) {
+			continue;
+		}
+		const auto same =
+		  std::ranges::find_if(out, [&f](const edit_attribute &a) { return lower(a.name) == lower(f.name); });
+		if (same == out.end()) {
+			out.push_back({ .name = f.name, .values = std::move(values) });
+		} else {
+			for (auto &v : values) {
+				if (std::ranges::find(same->values, v) == same->values.end()) {
+					same->values.push_back(std::move(v));
+				}
+			}
+		}
+	}
+	return out;
+}
+
+}// namespace browser

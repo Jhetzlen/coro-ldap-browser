@@ -247,10 +247,14 @@ auto parse_schema_attribute(std::string_view text) -> std::optional<schema_attri
 			a.no_user_modification = true;
 		} else if (key == "USAGE") {
 			a.user_application = value() == "userApplications";
-		} else if (key == "SINGLE-VALUE" || key == "COLLECTIVE") {
+		} else if (key == "EQUALITY") {
+			a.equality = value();
+		} else if (key == "SINGLE-VALUE") {
+			a.single_value = true;
+		} else if (key == "COLLECTIVE") {
 			continue;
 		} else {
-			(void)values();// DESC, EQUALITY, ORDERING, X-... and anything else
+			(void)values();// DESC, ORDERING, X-... and anything else
 		}
 	}
 	return a;

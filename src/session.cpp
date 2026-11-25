@@ -2,6 +2,7 @@
 
 #include "jhetz/ldap/cancel.hpp"
 #include "jhetz/ldap/sasl_scram.hpp"
+#include "jhetz/ldap/sync_extended_operations.hpp"
 
 #include <cctype>
 #include <format>
@@ -95,11 +96,11 @@ auto session::open(const connect_params &p) -> ldap::result<session>
 	if (s.roots_.empty()) {
 		s.roots_.emplace_back();
 	}
-	s.load_search_attributes(root);
+	s.load_schema(root);
 	return s;
 }
 
-void session::load_search_attributes(const ldap::entry *root_dse)
+void session::load_schema(const ldap::entry *root_dse)
 {
 	search_attributes_ = default_search_attributes();
 	if (root_dse == nullptr) {
@@ -123,17 +124,20 @@ void session::load_search_attributes(const ldap::entry *root_dse)
 	  .base = std::move(*base),
 	  .scope = ldap::search_scope::base_object,
 	  .filter = ldap::filters::attr("objectClass") == "subschema",
-	  .attributes = { "attributeTypes" },
+	  .attributes = { "attributeTypes", "objectClasses" },
 	});
 	if (!schema || schema->entries.empty()) {
 		return;
 	}
-	if (const auto *types = schema->entries.front().find("attributeTypes")) {
-		std::vector<std::string> texts(types->begin(), types->end());
-		if (auto picked = searchable_attributes(texts); !picked.empty()) {
-			search_attributes_ = std::move(picked);
-		}
+	const auto texts = [&schema](const char *type) {
+		const auto *v = schema->entries.front().find(type);
+		return v == nullptr ? std::vector<std::string>{} : std::vector<std::string>(v->begin(), v->end());
+	};
+	const auto types = texts("attributeTypes");
+	if (auto picked = searchable_attributes(types); !picked.empty()) {
+		search_attributes_ = std::move(picked);
 	}
+	schema_ = std::make_shared<const directory_schema>(directory_schema::parse(types, texts("objectClasses")));
 }
 
 auto session::children(std::string_view dn) -> ldap::result<std::vector<tree_child>>
@@ -261,6 +265,141 @@ auto session::run_search(std::string_view base,
 	return hits;
 }
 
+auto change_guard(const entry_data &e) -> std::optional<std::pair<std::string, std::string>>
+{
+	for (const auto *type : { "entryCSN", "modifyTimestamp" }) {
+		if (const auto *v = e.operational.find(type); v != nullptr && !v->empty()) {
+			return std::pair<std::string, std::string>{ type, std::string(v->front()) };
+		}
+	}
+	return std::nullopt;
+}
+
+auto session::modify(std::string_view dn,
+  std::vector<ldap::modify_change> changes,
+  const std::optional<std::pair<std::string, std::string>> &guard) -> ldap::result<void>
+{
+	auto entry = parse_dn(dn);
+	if (!entry) {
+		return std::unexpected(std::move(entry.error()));
+	}
+	ldap::modify_params request{ .object = std::move(*entry) };
+	request.changes.assign(std::make_move_iterator(changes.begin()), std::make_move_iterator(changes.end()));
+	if (guard) {
+		request.controls.push_back(
+		  ldap::assertion{ .filter = ldap::filters::attr(ldap::attribute::unchecked(guard->first)) == guard->second });
+	}
+	auto done = conn_.modify(std::move(request));
+	if (!done) {
+		return std::unexpected(std::move(done.error()));
+	}
+	return {};
+}
+
+auto session::add(std::string_view dn, const std::vector<edit_attribute> &attributes) -> ldap::result<void>
+{
+	auto entry = parse_dn(dn);
+	if (!entry) {
+		return std::unexpected(std::move(entry.error()));
+	}
+	ldap::add_params request{ .entry = std::move(*entry) };
+	for (const auto &a : attributes) {
+		request.attributes.emplace_back(a.name, a.values);
+	}
+	auto done = conn_.add(std::move(request));
+	if (!done) {
+		return std::unexpected(std::move(done.error()));
+	}
+	return {};
+}
+
+auto session::rename(std::string_view dn, std::string_view new_rdn, bool delete_old_rdn, std::string_view new_superior)
+  -> ldap::result<std::string>
+{
+	auto entry = parse_dn(dn);
+	if (!entry) {
+		return std::unexpected(std::move(entry.error()));
+	}
+	auto rdn = ldap::rdn::parse(new_rdn);
+	if (!rdn) {
+		return std::unexpected(ldap::detail::with_context(std::move(rdn.error()), std::format("RDN \"{}\"", new_rdn)));
+	}
+	ldap::modify_dn_params request{ .entry = *entry, .new_rdn = *rdn, .delete_old_rdn = delete_old_rdn };
+	ldap::dn parent = entry->parent();
+	if (!new_superior.empty()) {
+		auto superior = parse_dn(new_superior);
+		if (!superior) {
+			return std::unexpected(std::move(superior.error()));
+		}
+		parent = *superior;
+		request.new_superior = std::move(*superior);
+	}
+	auto moved = parent.child(std::move(*rdn));
+	if (!moved) {
+		return std::unexpected(std::move(moved.error()));
+	}
+	if (auto done = conn_.modify_dn(std::move(request)); !done) {
+		return std::unexpected(std::move(done.error()));
+	}
+	return std::string(moved->to_string());
+}
+
+auto session::set_password(std::string_view dn, std::string new_password) -> ldap::result<std::optional<std::string>>
+{
+	ldap::password_modify_params request{ .user = std::string(dn) };
+	if (!new_password.empty()) {
+		request.new_password = std::move(new_password);
+	}
+	return ldap::sync::password_modify(conn_, std::move(request));
+}
+
+auto session::subtree(std::string_view dn) -> ldap::result<std::vector<std::string>>
+{
+	auto base = parse_dn(dn);
+	if (!base) {
+		return std::unexpected(std::move(base.error()));
+	}
+	auto found = conn_.search({ .base = std::move(*base), .attributes = { "1.1" } });
+	if (!found) {
+		return std::unexpected(std::move(found.error()));
+	}
+	if (!found->is_success()) {
+		return ldap::fail(found->code(), "listing the entries to delete");
+	}
+	std::vector<std::pair<std::size_t, std::string>> depth;
+	for (const auto &e : found->entries) {
+		auto parsed = ldap::dn::parse(e.dn);
+		depth.emplace_back(parsed ? parsed->rdns().size() : 0, std::string(e.dn));
+	}
+	std::ranges::stable_sort(depth, std::ranges::greater{}, &std::pair<std::size_t, std::string>::first);
+	std::vector<std::string> out;
+	for (auto &d : depth) {
+		out.push_back(std::move(d.second));
+	}
+	return out;
+}
+
+auto session::remove(const std::vector<std::string> &dns, const std::function<void(std::size_t)> &progress)
+  -> delete_report
+{
+	delete_report report{ .total = dns.size() };
+	for (const auto &dn : dns) {
+		auto entry = parse_dn(dn);
+		auto done = entry ? conn_.del({ .entry = std::move(*entry) })
+						  : ldap::result<ldap::response>(std::unexpected(entry.error()));
+		if (!done) {
+			report.failure = std::move(done.error());
+			report.failed_dn = dn;
+			return report;
+		}
+		++report.deleted;
+		if (progress) {
+			progress(report.deleted);
+		}
+	}
+	return report;
+}
+
 void session::close()
 {
 	if (conn_.is_open()) {
@@ -289,7 +428,37 @@ auto explain(const ldap::error &e) -> friendly_error
 							: std::format("No such entry (the closest existing one is {})", e.matched_dn);
 			break;
 		case ldap::errc::insufficient_access_rights:
-			out.summary = with_diagnostic("Access denied for this bind DN");
+			out.summary = with_diagnostic("Your bind identity is not allowed to do this (insufficient access rights)");
+			break;
+		case ldap::errc::assertion_failed:
+			out.summary = "This entry was changed by someone else — Reload";
+			break;
+		case ldap::errc::object_class_violation:
+			out.summary = with_diagnostic("The entry would break its object classes' rules");
+			break;
+		case ldap::errc::not_allowed_on_non_leaf:
+			out.summary = "The entry has entries below it: delete or move them first";
+			break;
+		case ldap::errc::not_allowed_on_rdn:
+			out.summary = "This value names the entry: use Rename to change it";
+			break;
+		case ldap::errc::entry_already_exists:
+			out.summary = "An entry with this name already exists";
+			break;
+		case ldap::errc::constraint_violation:
+			out.summary = with_diagnostic("A constraint refused the value");
+			break;
+		case ldap::errc::undefined_attribute_type:
+			out.summary = with_diagnostic("The server does not know this attribute");
+			break;
+		case ldap::errc::invalid_attribute_syntax:
+			out.summary = with_diagnostic("A value does not fit its attribute's syntax");
+			break;
+		case ldap::errc::attribute_or_value_exists:
+			out.summary = with_diagnostic("This value is already there");
+			break;
+		case ldap::errc::no_such_attribute:
+			out.summary = with_diagnostic("A value to remove is no longer there: reload the entry");
 			break;
 		case ldap::errc::confidentiality_required:
 			out.summary = "The server requires an encrypted connection: use StartTLS or ldaps://";

@@ -1,0 +1,183 @@
+#include "edit.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace browser;
+
+namespace {
+
+const std::vector<std::string> attribute_types{
+	"( 2.5.4.0 NAME 'objectClass' EQUALITY objectIdentifierMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.38 )",
+	"( 2.5.4.41 NAME 'name' EQUALITY caseIgnoreMatch SUBSTR caseIgnoreSubstringsMatch "
+	"SYNTAX 1.3.6.1.4.1.1466.115.121.1.15{32768} )",
+	"( 2.5.4.3 NAME ( 'cn' 'commonName' ) SUP name )",
+	"( 2.5.4.4 NAME ( 'sn' 'surname' ) SUP name )",
+	"( 2.5.4.42 NAME ( 'givenName' 'gn' ) SUP name )",
+	"( 2.16.840.1.113730.3.1.241 NAME 'displayName' EQUALITY caseIgnoreMatch SUBSTR caseIgnoreSubstringsMatch "
+	"SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 SINGLE-VALUE )",
+	"( 0.9.2342.19200300.100.1.3 NAME ( 'mail' 'rfc822Mailbox' ) EQUALITY caseIgnoreIA5Match "
+	"SYNTAX 1.3.6.1.4.1.1466.115.121.1.26{256} )",
+	"( 2.5.4.13 NAME 'description' EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15{1024} )",
+	"( 2.5.4.20 NAME 'telephoneNumber' EQUALITY telephoneNumberMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.50{32} )",
+	"( 2.5.4.35 NAME 'userPassword' EQUALITY octetStringMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.40{128} )",
+	"( 0.9.2342.19200300.100.1.60 NAME 'jpegPhoto' SYNTAX 1.3.6.1.4.1.1466.115.121.1.28 )",
+	"( 2.5.4.49 NAME 'distinguishedName' EQUALITY distinguishedNameMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.12 )",
+	"( 2.5.4.31 NAME 'member' SUP distinguishedName )",
+	"( 2.5.4.11 NAME ( 'ou' 'organizationalUnitName' ) SUP name )",
+	"( 1.2.3.200 NAME 'mailAlias' SYNTAX 1.3.6.1.4.1.1466.115.121.1.26 )",
+	"( 2.5.18.1 NAME 'createTimestamp' EQUALITY generalizedTimeMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.24 "
+	"SINGLE-VALUE NO-USER-MODIFICATION USAGE directoryOperation )",
+};
+
+const std::vector<std::string> object_classes{
+	"( 2.5.6.0 NAME 'top' ABSTRACT MUST objectClass )",
+	"( 2.5.6.6 NAME 'person' SUP top STRUCTURAL MUST ( sn $ cn ) MAY ( userPassword $ telephoneNumber $ "
+	"description ) )",
+	"( 2.5.6.7 NAME 'organizationalPerson' SUP person STRUCTURAL MAY ( ou ) )",
+	"( 2.16.840.1.113730.3.2.2 NAME 'inetOrgPerson' SUP organizationalPerson STRUCTURAL MAY ( displayName $ "
+	"givenName $ jpegPhoto $ mail ) )",
+	"( 2.5.6.9 NAME 'groupOfNames' SUP top STRUCTURAL MUST ( member $ cn ) MAY description )",
+	"( 2.5.6.5 NAME 'organizationalUnit' SUP top STRUCTURAL MUST ou MAY description )",
+	"( 1.2.3.100 NAME 'mailExtra' AUXILIARY MAY mailAlias )",
+};
+
+auto schema() -> std::shared_ptr<const directory_schema>
+{
+	return std::make_shared<const directory_schema>(directory_schema::parse(attribute_types, object_classes));
+}
+
+auto person() -> ldap::entry
+{
+	ldap::entry e;
+	e.dn = "cn=John Doe,ou=people,dc=example,dc=org";
+	const auto add = [&e](const char *type, std::initializer_list<std::string_view> values) {
+		e.attributes.emplace_back(ldap::attribute::unchecked(type), values);
+	};
+	add("objectClass", { "top", "person", "organizationalPerson", "inetOrgPerson" });
+	add("cn", { "John Doe", "Johnny" });
+	add("sn", { "Doe" });
+	add("displayName", { "John" });
+	add("mail", { "a@example.org" });
+	add("description", { "first", "second" });
+	add("userPassword", { "{SSHA}x" });
+	return e;
+}
+
+auto has(const std::vector<std::string> &list, std::string_view name) -> bool
+{
+	return std::ranges::find(list, name) != list.end();
+}
+
+}// namespace
+
+TEST_CASE("directory_schema resolves MUST and MAY through SUP chains and auxiliaries")
+{
+	const auto s = schema();
+	const std::vector<std::string> classes{ "inetOrgPerson" };
+	const auto allowed = s->allowed(classes);
+	CHECK(allowed.must == std::vector<std::string>{ "sn", "cn" });
+	CHECK(has(allowed.may, "mail"));
+	CHECK(has(allowed.may, "ou"));
+	CHECK(has(allowed.may, "telephoneNumber"));
+	CHECK_FALSE(has(allowed.may, "objectClass"));
+	CHECK_FALSE(has(allowed.may, "member"));
+
+	const std::vector<std::string> with_aux{ "person", "mailExtra" };
+	CHECK(has(s->allowed(with_aux).may, "mailAlias"));
+	const std::vector<std::string> group{ "groupOfNames" };
+	CHECK(s->allowed(group).must == std::vector<std::string>{ "member", "cn" });
+
+	CHECK(s->single_value("displayName"));
+	CHECK_FALSE(s->single_value("cn"));
+	CHECK(s->binary("jpegPhoto"));
+	CHECK(s->binary("userCertificate;binary"));
+	CHECK_FALSE(s->binary("cn"));
+	CHECK(s->syntax_hint("commonName") == "Text");
+	CHECK(s->syntax_hint("member").starts_with("DN"));
+	CHECK(s->syntax_hint("telephoneNumber") == "Telephone number");
+	CHECK(s->canonical("surname") == "sn");
+	CHECK(s->classes_of(ldap::object_class_kind::auxiliary) == std::vector<std::string>{ "mailExtra" });
+}
+
+TEST_CASE("entry_edit enforces RDN, MUST and SINGLE-VALUE")
+{
+	entry_edit e(person(), schema());
+	CHECK(e.remove_value("sn", 0) == "sn is required: it must keep a value");
+	CHECK(e.remove_value("cn", 0) == "This value names the entry: use Rename to change it");
+	CHECK(e.set_value("cn", 0, "Jo") == "This value names the entry: use Rename to change it");
+	CHECK(e.remove_value("cn", 1).empty());// not the RDN's value
+	CHECK(e.add_value("displayName", "Again") == "displayName holds a single value: edit it instead");
+	CHECK(e.add_value("member", "cn=x") == "member is not allowed by this entry's object classes");
+	CHECK(e.add_value("userPassword", "x") == "userPassword cannot be edited here");
+	CHECK_FALSE(e.editable("objectClass"));
+	CHECK(e.required("cn"));
+	CHECK_FALSE(e.required("mail"));
+	CHECK(has(e.addable(), "telephoneNumber"));
+	CHECK_FALSE(has(e.addable(), "mail"));
+	CHECK_FALSE(has(e.addable(), "userPassword"));
+}
+
+TEST_CASE("entry_edit turns edits into one set of modify changes and a diff")
+{
+	entry_edit e(person(), schema());
+	CHECK_FALSE(e.dirty());
+	REQUIRE(e.set_value("displayName", 0, "Johnny D.").empty());
+	REQUIRE(e.add_value("mail", "b@example.org").empty());
+	REQUIRE(e.remove_value("mail", 0).empty());
+	REQUIRE(e.add_value("telephoneNumber", "+33 1 23").empty());
+	REQUIRE(e.remove_value("description", 0).empty());
+	REQUIRE(e.remove_value("description", 0).empty());
+	REQUIRE(e.add_value("jpegPhoto", std::string("\xFF\xD8\xFF\0", 4)).empty());
+	REQUIRE(e.add_value("mail").empty());// still being typed: ignored
+
+	const auto changes = e.changes();
+	REQUIRE(changes.size() == 6);
+	CHECK(changes[0].operation == ldap::modify_operation::replace);
+	CHECK(changes[0].modification.type == "displayName");
+	CHECK(changes[0].modification.values == ldap::string_list{ "Johnny D." });
+	CHECK(changes[1].operation == ldap::modify_operation::delete_);
+	CHECK(changes[1].modification.values == ldap::string_list{ "a@example.org" });
+	CHECK(changes[2].operation == ldap::modify_operation::add);
+	CHECK(changes[2].modification.values == ldap::string_list{ "b@example.org" });
+	CHECK(changes[3].operation == ldap::modify_operation::delete_);
+	CHECK(changes[3].modification.type == "description");
+	CHECK(changes[3].modification.values.empty());
+	CHECK(changes[4].modification.type == "telephoneNumber");
+	CHECK(changes[5].modification.type == "jpegPhoto");
+	CHECK(changes[5].modification.values.front().size() == 4);
+
+	const auto diff = e.diff();
+	REQUIRE(diff.size() == 6);
+	CHECK(diff[0].kind == '~');
+	CHECK(diff[0].text == "John → Johnny D.");
+	CHECK(diff[1].kind == '~');
+	CHECK(diff[1].text == "a@example.org → b@example.org");
+	CHECK(diff[2].kind == '-');
+	CHECK(diff[3].kind == '-');
+	CHECK(diff[4].kind == '+');
+	CHECK(diff[5].text == "image/jpeg · 4 bytes");
+
+	e.discard();
+	CHECK_FALSE(e.dirty());
+	CHECK(e.diff().empty());
+}
+
+TEST_CASE("new entries: DN, templates, attributes")
+{
+	CHECK(child_dn("cn", "Zoë, the second", "ou=people,dc=org") == "cn=Zoë\\, the second,ou=people,dc=org");
+	CHECK(child_dn("cn", "", "dc=org").empty());
+	CHECK(template_classes(entry_template::person).back() == "inetOrgPerson");
+	CHECK(template_rdn_choices(entry_template::unit) == std::vector<std::string>{ "ou" });
+	const auto attrs = add_attributes({ "top", "organizationalUnit" },
+	  { { .name = "ou", .values = { "Équipe" } },
+		{ .name = "description", .values = { "" } },
+		{ .name = "ou", .values = { "Équipe", "Team" } } });
+	REQUIRE(attrs.size() == 2);
+	CHECK(attrs[0].name == "objectClass");
+	CHECK(attrs[1].values == std::vector<std::string>{ "Équipe", "Team" });
+}

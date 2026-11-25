@@ -34,7 +34,9 @@ endif()
 # The LDAP and model layer: no UI, unit-testable without a display.
 add_library(browser_core STATIC
     src/connect_params.cpp
+    src/directory_schema.cpp
     src/dump.cpp
+    src/edit.cpp
     src/model.cpp
     src/profiles.cpp
     src/search.cpp
@@ -90,7 +92,7 @@ if(BROWSER_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(Catch2)
     enable_testing()
-    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/session_tests.cpp)
+    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp)
     target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain)
     target_compile_options(browser_tests PRIVATE -Wall -Wextra)
     add_test(NAME browser_tests COMMAND browser_tests)

@@ -40,6 +40,8 @@ struct schema_attribute
 	std::string sup{};
 	std::string syntax{};// OID, {length} removed
 	std::string substr{};
+	std::string equality{};
+	bool single_value = false;
 	bool obsolete = false;
 	bool no_user_modification = false;
 	bool user_application = true;

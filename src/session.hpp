@@ -3,6 +3,8 @@
 #pragma once
 
 #include "connect_params.hpp"
+#include "directory_schema.hpp"
+#include "edit.hpp"
 #include "model.hpp"
 #include "search.hpp"
 
@@ -10,8 +12,11 @@
 #include "jhetz/ldap/sync.hpp"
 
 #include <chrono>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <stop_token>
+#include <utility>
 
 #include <string>
 #include <string_view>
@@ -41,6 +46,18 @@ inline constexpr std::chrono::seconds search_time_limit{ 10 };
 
 // supportedCapabilities of Active Directory (LDAP_CAP_ACTIVE_DIRECTORY_OID).
 inline constexpr std::string_view active_directory_capability = "1.2.840.113556.1.4.800";
+
+// How far a subtree delete got.
+struct delete_report
+{
+	std::size_t deleted = 0;
+	std::size_t total = 0;
+	std::optional<ldap::error> failure{};
+	std::string failed_dn{};
+};
+
+// The entryCSN (or else modifyTimestamp) an update asserts, as read.
+[[nodiscard]] auto change_guard(const entry_data &e) -> std::optional<std::pair<std::string, std::string>>;
 
 class session
 {
@@ -73,10 +90,32 @@ class session
 	}
 	[[nodiscard]] auto active_directory() const noexcept -> bool { return active_directory_; }
 
+	// Null when the schema could not be read.
+	[[nodiscard]] auto schema() const noexcept -> const std::shared_ptr<const directory_schema> & { return schema_; }
+
+	// One ModifyRequest, with an assertion control on `guard` when given.
+	[[nodiscard]] auto modify(std::string_view dn,
+	  std::vector<ldap::modify_change> changes,
+	  const std::optional<std::pair<std::string, std::string>> &guard) -> ldap::result<void>;
+	[[nodiscard]] auto add(std::string_view dn, const std::vector<edit_attribute> &attributes) -> ldap::result<void>;
+	// ModifyDN; empty `new_superior`: the same parent. Returns the new DN.
+	[[nodiscard]] auto
+	  rename(std::string_view dn, std::string_view new_rdn, bool delete_old_rdn, std::string_view new_superior = {})
+		-> ldap::result<std::string>;
+	// Password Modify (RFC 3062) for `dn`; an empty password lets the server
+	// generate one, which is returned.
+	[[nodiscard]] auto set_password(std::string_view dn, std::string new_password)
+	  -> ldap::result<std::optional<std::string>>;
+	// `dn` and everything below it, deepest first.
+	[[nodiscard]] auto subtree(std::string_view dn) -> ldap::result<std::vector<std::string>>;
+	// Deletes in order, stopping at the first error; `progress` gets the count.
+	[[nodiscard]] auto remove(const std::vector<std::string> &dns,
+	  const std::function<void(std::size_t)> &progress = {}) -> delete_report;
+
 	void close();
 
   private:
-	void load_search_attributes(const ldap::entry *root_dse);
+	void load_schema(const ldap::entry *root_dse);
 	[[nodiscard]] auto run_search(std::string_view base,
 	  ldap::search_scope scope,
 	  std::string_view filter,
@@ -89,6 +128,7 @@ class session
 	std::vector<std::string> roots_{};
 	std::vector<std::string> search_attributes_{};
 	bool active_directory_ = false;
+	std::shared_ptr<const directory_schema> schema_{};
 };
 
 // An error in a sentence for the status bar, and the library's full message.
