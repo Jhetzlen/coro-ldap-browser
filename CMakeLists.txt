@@ -37,12 +37,14 @@ add_library(browser_core STATIC
     src/dump.cpp
     src/model.cpp
     src/profiles.cpp
+    src/search.cpp
     src/secret_id.cpp
     src/session.cpp
     src/worker.cpp
 )
 target_include_directories(browser_core PUBLIC src)
-target_link_libraries(browser_core PUBLIC jhetz::ldap)
+find_package(ICU REQUIRED COMPONENTS uc)
+target_link_libraries(browser_core PUBLIC jhetz::ldap PRIVATE ICU::uc)
 if(JHETZ_LDAP_WITH_GSSAPI)
     target_sources(browser_core PRIVATE src/gssapi_on.cpp)
 else()
@@ -88,7 +90,7 @@ if(BROWSER_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(Catch2)
     enable_testing()
-    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/session_tests.cpp)
+    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/session_tests.cpp)
     target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain)
     target_compile_options(browser_tests PRIVATE -Wall -Wextra)
     add_test(NAME browser_tests COMMAND browser_tests)

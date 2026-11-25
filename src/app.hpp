@@ -41,7 +41,8 @@ class app
 	void new_connection();
 	void submit();
 	void activate(std::size_t index);
-	void search();
+	// typed: from the search box's debounce, ignored under two letters.
+	void search(bool typed = false);
 	void reveal(std::string dn);
 	void set_search_text(std::string_view text);
 	// The welcome page, as with no connection open.
@@ -62,6 +63,8 @@ class app
 	void push_tree(tab &t);
 	void push_attributes(tab &t);
 	void push_entry(const tab &t);
+	void push_scope(const tab &t);
+	void narrow_search(tab &t, const std::string &dn);
 	void refresh_tabs();
 	void set_status(tab &t, std::string text, bool error = false, std::string details = {});
 	void fail(tab &t, const ldap::error &e);

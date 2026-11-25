@@ -30,9 +30,15 @@ connection has its own tree, search and entry view. C++23 with the
   slow server never holds up another one or the window. Closing one disconnects it.
 - **Tree**: loaded on expand, a spinner per loading node, arrow keys
   (↑↓ move, → expand, ← collapse or go to the parent, Enter toggles), Refresh (F5).
-- **Search**: type a word (searched in cn, sn, givenName, displayName, uid, mail, ou)
-  or an RFC 4515 filter, pick the scope, Enter runs it; the base is behind the
-  filter button. Double-click a result, or "Show in tree", to expand the tree to it.
+- **Search as you type** (after 300 ms, from two letters): every word must appear in some
+  text attribute with a substring rule, taken from the server's schema (subschema
+  subentry; a fixed list if it cannot be read), or `(anr=…)` on Active Directory.
+  "Contains" or "Starts with"; text starting with `(` is a raw RFC 4515 filter.
+  The base is the tree node selected (a removable "in: ou=people" chip), the scope
+  a segmented control; a new query abandons the one in flight (AbandonRequest).
+  At most 200 entries and 10 s ("Showing the first N results — refine your search").
+  Results show the attribute that matched and the value with the match highlighted
+  (ICU case folding); ↑↓ move, Enter or a click opens, double-click shows it in the tree.
 - **Entry**: name, DN and objectClass chips; attributes in Identity, Contact,
   Membership, Security and Other sections, operational ones (`+`) in a collapsed
   section; a name filter; long values cut to one line with the full text on click;
@@ -44,6 +50,7 @@ connection has its own tree, search and entry view. C++23 with the
 ## Layout
 
 - `src/model.*`: value formatting, attribute rows, the DIT tree (no I/O, no UI)
+- `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
 - `src/session.*`: the LDAP calls over `ldap::sync::connection`, friendly errors
 - `src/profiles.*`, `src/secret_store*`: saved connections and the keyring
@@ -63,7 +70,7 @@ thread of its own.
 
 ## Build
 
-Needs GCC 16+, CMake 3.25+, Ninja, ICU and OpenSSL (for coro-ldap), and
+Needs GCC 16+, CMake 3.25+, Ninja, ICU (also used directly for case folding) and OpenSSL, and
 libsecret (`pkg-config libsecret-1`) on Linux. An installed Slint C++ 1.19+ is
 used if CMake finds it (`-DCMAKE_PREFIX_PATH=<slint prefix>`); otherwise Slint
 v1.19.1 is fetched and built from source, which needs Rust and cargo (1.95+)

@@ -170,7 +170,7 @@ TEST_CASE("session searches with a UTF-8 filter")
 
 	auto all = s->search("ou=people,dc=example,dc=org", parse_scope("one"), "");
 	REQUIRE(all);
-	CHECK(all->entries.size() == 5);
+	CHECK(all->entries.size() == 9);
 
 	auto bad = s->search("dc=example,dc=org", ldap::search_scope::whole_subtree, "(sn=");
 	REQUIRE_FALSE(bad);
@@ -296,7 +296,7 @@ TEST_CASE("sessions on their own workers progress independently")
 		good_done.set_value(all ? all->entries.size() : 0);
 	});
 	auto slow_result = slow_done.get_future();
-	CHECK(good_done.get_future().get() == 11);
+	CHECK(good_done.get_future().get() == 15);
 	CHECK(bad_done.get_future().get() == "Invalid credentials: check the bind DN and password");
 	CHECK(slow_result.wait_for(std::chrono::milliseconds(200)) == std::future_status::timeout);
 	hanging.close();
@@ -317,4 +317,93 @@ TEST_CASE("dump prints the tree with its attributes")
 	CHECK(text.find("description: 日本語のテキスト") != std::string::npos);
 	CHECK(text.find("audio:: binary · 300 bytes") != std::string::npos);
 	CHECK(err.str().empty());
+}
+
+TEST_CASE("quick search finds a word in any searchable attribute")
+{
+	auto s = session::open(admin());
+	REQUIRE(s);
+	const auto &attrs = s->search_attributes();
+	CHECK_FALSE(s->active_directory());
+	CHECK(std::ranges::find(attrs, std::string("cn")) != attrs.end());
+	CHECK(std::ranges::find(attrs, std::string("mail")) != attrs.end());
+	CHECK(std::ranges::find(attrs, std::string("description")) != attrs.end());
+	CHECK(std::ranges::find(attrs, std::string("userPassword")) == attrs.end());
+
+	const auto dns = [](const search_hits &h) {
+		std::vector<std::string> out;
+		for (const auto &e : h.entries) {
+			out.push_back(e.dn);
+		}
+		std::ranges::sort(out);
+		return out;
+	};
+	auto michel =
+	  s->quick_search("dc=example,dc=org", ldap::search_scope::whole_subtree, "michel", match_mode::contains);
+	REQUIRE(michel);
+	CHECK(dns(*michel)
+		  == std::vector<std::string>{ "cn=Anne Martin,ou=people,dc=example,dc=org",
+			"cn=Michel Dupont,ou=people,dc=example,dc=org",
+			"cn=Paul Bernard,ou=people,dc=example,dc=org" });
+	for (const auto &hit : michel->entries) {
+		CHECK_FALSE(hit.matched.empty());
+		CHECK(find_folded(hit.match, "michel"));
+	}
+	const auto paul = std::ranges::find(michel->entries, std::string("Paul Bernard"), &search_hit::title);
+	REQUIRE(paul != michel->entries.end());
+	CHECK(paul->matched == std::vector<std::string>{ "description" });
+	CHECK(paul->match == "MICHEL");
+
+	auto accented =
+	  s->quick_search("dc=example,dc=org", ldap::search_scope::whole_subtree, "MICHÈLE", match_mode::contains);
+	REQUIRE(accented);
+	REQUIRE(accented->entries.size() == 1);
+	CHECK(accented->entries.front().match == "Michèle");
+
+	auto both =
+	  s->quick_search("dc=example,dc=org", ldap::search_scope::whole_subtree, "michel  dupont", match_mode::contains);
+	REQUIRE(both);
+	CHECK(dns(*both) == std::vector<std::string>{ "cn=Michel Dupont,ou=people,dc=example,dc=org" });
+
+	auto starts =
+	  s->quick_search("dc=example,dc=org", ldap::search_scope::whole_subtree, "mich", match_mode::starts_with);
+	REQUIRE(starts);
+	CHECK(dns(*starts)
+		  == std::vector<std::string>{
+			"cn=Michel Dupont,ou=people,dc=example,dc=org", "cn=Michèle Legrand,ou=people,dc=example,dc=org" });
+
+	auto under =
+	  s->quick_search("ou=groups,dc=example,dc=org", ldap::search_scope::whole_subtree, "michel", match_mode::contains);
+	REQUIRE(under);
+	CHECK(under->entries.empty());
+
+	auto raw =
+	  s->quick_search("dc=example,dc=org", ldap::search_scope::whole_subtree, "(sn=Dupont)", match_mode::contains);
+	REQUIRE(raw);
+	CHECK(raw->entries.size() == 1);
+}
+
+TEST_CASE("quick search stops at the size limit with a note, not an error")
+{
+	auto s = session::open(admin());
+	REQUIRE(s);
+	auto limited =
+	  s->quick_search("dc=example,dc=org", ldap::search_scope::whole_subtree, "michel", match_mode::contains, {}, 2);
+	REQUIRE(limited);
+	CHECK(limited->limited);
+	CHECK(limited->entries.size() == 2);
+	CHECK(limited->note == "Showing the first 2 results — refine your search");
+}
+
+TEST_CASE("quick search is abandoned once stopped")
+{
+	auto s = session::open(admin());
+	REQUIRE(s);
+	std::stop_source stop;
+	stop.request_stop();
+	auto stopped = s->quick_search(
+	  "dc=example,dc=org", ldap::search_scope::whole_subtree, "michel", match_mode::contains, stop.get_token());
+	REQUIRE_FALSE(stopped);
+	CHECK(stopped.error().code == ldap::cond::canceled);
+	CHECK(s->quick_search("dc=example,dc=org", ldap::search_scope::whole_subtree, "michel", match_mode::contains));
 }

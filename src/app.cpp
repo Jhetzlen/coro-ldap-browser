@@ -64,6 +64,15 @@ namespace {
 		return {};
 	}
 
+	// Typed searches start at this many code points.
+	constexpr std::size_t min_search_letters = 2;
+
+	auto fold_length(std::string_view word) -> std::size_t
+	{
+		return static_cast<std::size_t>(
+		  std::ranges::count_if(word, [](char c) { return (static_cast<unsigned char>(c) & 0xC0U) != 0x80U; }));
+	}
+
 	constexpr ldap::search_scope scopes[] = {
 		ldap::search_scope::base_object,
 		ldap::search_scope::single_level,
@@ -111,9 +120,12 @@ struct app::tab
 	std::string note{};
 
 	std::string search_text{};
-	std::string search_base{};
+	int search_mode = 0;
 	int scope = 2;
-	bool show_advanced = false;
+	std::string scope_dn{};// empty: the first root
+	int result_cursor = -1;
+	int query = 0;
+	std::stop_source query_stop{};
 	int left_tab = 0;
 	std::string attribute_filter{};
 
@@ -153,14 +165,23 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		};
 	};
 	b.on_toggle_node(with_active([this](const auto &t, const slint::SharedString &dn) { toggle(t, to_string(dn)); }));
-	b.on_select_entry(with_active([this](const auto &t, const slint::SharedString &dn) { select(t, to_string(dn)); }));
+	b.on_select_entry(with_active([this](const auto &t, const slint::SharedString &dn) {
+		select(t, to_string(dn));
+		narrow_search(*t, to_string(dn));
+	}));
+	b.on_select_result(with_active([this](const auto &t, const slint::SharedString &dn) { select(t, to_string(dn)); }));
+	b.on_scope_cleared(with_active([this](const auto &t) {
+		t->scope_dn.clear();
+		push_scope(*t);
+		search(true);
+	}));
 	b.on_tree_key(with_active([this](const auto &t, const slint::SharedString &key) { tree_key(t, to_string(key)); }));
 	b.on_refresh(with_active([this](const auto &t) { refresh(t); }));
 	b.on_reveal(with_active([this](const auto &t, const slint::SharedString &dn) {
 		t->reveal_target = to_string(dn);
 		continue_reveal(t);
 	}));
-	b.on_run_search([this] { search(); });
+	b.on_run_search([this](bool typed) { search(typed); });
 	b.on_attribute_filter_changed(with_active([this](const auto &t) {
 		stash(*t);
 		push_attributes(*t);
@@ -251,12 +272,13 @@ void app::show(const tab &t)
 	b.set_results(t.result_model);
 	b.set_entry_classes(t.class_model);
 	b.set_search_text(slint::SharedString(t.search_text));
-	b.set_search_base(slint::SharedString(t.search_base));
+	b.set_search_mode(t.search_mode);
+	b.set_result_cursor(t.result_cursor);
 	b.set_search_scope(t.scope);
-	b.set_show_advanced(t.show_advanced);
 	b.set_left_tab(t.left_tab);
 	b.set_attribute_filter(slint::SharedString(t.attribute_filter));
 	set_page(page_browse);
+	push_scope(t);
 	push_entry(t);
 	push_status(t);
 }
@@ -268,9 +290,9 @@ void app::stash(tab &t)
 	}
 	const auto &b = ui_->global<Browser>();
 	t.search_text = to_string(b.get_search_text());
-	t.search_base = to_string(b.get_search_base());
+	t.search_mode = std::clamp(b.get_search_mode(), 0, 1);
+	t.result_cursor = b.get_result_cursor();
 	t.scope = std::clamp(b.get_search_scope(), 0, 2);
-	t.show_advanced = b.get_show_advanced();
 	t.left_tab = b.get_left_tab();
 	t.attribute_filter = to_string(b.get_attribute_filter());
 }
@@ -290,6 +312,7 @@ void app::push_status(const tab &t)
 	b.set_searched(t.searched);
 	b.set_search_note(slint::SharedString(t.note));
 	b.set_left_tab(t.left_tab);
+	b.set_result_cursor(t.result_cursor);
 }
 
 void app::push_entry(const tab &t)
@@ -508,6 +531,7 @@ void app::continue_reveal(const std::shared_ptr<tab> &t)
 		if (dn != t->selected) {
 			select(t, dn);
 		}
+		narrow_search(*t, dn);
 		push_status(*t);
 		return;
 	}
@@ -579,22 +603,52 @@ void app::refresh(const std::shared_ptr<tab> &t)
 	select(t, t->selected);
 }
 
-void app::search()
+void app::search(bool typed)
 {
 	const auto t = active();
 	if (!t) {
 		return;
 	}
 	stash(*t);
-	const std::string base = t->search_base.empty() && !t->roots.empty() ? t->roots.front() : t->search_base;
+	const auto words = split_words(t->search_text);
+	const bool raw = !words.empty() && words.front().starts_with('(');
+	std::size_t letters = 0;
+	for (const auto &w : words) {
+		letters += fold_length(w);
+	}
+	t->query_stop.request_stop();
+	t->query_stop = {};
+	const int query = ++t->query;
+	if (typed && !raw && letters < min_search_letters) {
+		if (words.empty()) {
+			t->searched = false;
+			t->note.clear();
+			t->result_cursor = -1;
+			assign(*t->result_model, {});
+			push_status(*t);
+		}
+		return;
+	}
+	const std::string base = !t->scope_dn.empty() ? t->scope_dn : t->roots.empty() ? std::string() : t->roots.front();
 	run(
 	  t,
-	  [base, scope = scopes[t->scope], filter = quick_filter(t->search_text)](
-		std::unique_ptr<session> &s) { return s->search(base, scope, filter); },
-	  [this](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
+	  [base,
+		scope = scopes[t->scope],
+		text = t->search_text,
+		mode = static_cast<match_mode>(t->search_mode),
+		stop = t->query_stop.get_token()](
+		std::unique_ptr<session> &s) { return s->quick_search(base, scope, text, mode, stop); },
+	  [this, query](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
+		  if (query != t->query) {
+			  return;
+		  }
 		  t->left_tab = 1;
 		  t->searched = true;
+		  t->result_cursor = -1;
 		  if (!hits) {
+			  if (hits.error().code == ldap::cond::canceled) {
+				  return;
+			  }
 			  assign(*t->result_model, {});
 			  t->note.clear();
 			  fail(*t, hits.error());
@@ -605,15 +659,50 @@ void app::search()
 			hits->entries.empty() ? std::string("No results") : std::format("{} entries found", hits->entries.size()));
 		  std::vector<ResultRow> rows;
 		  for (const auto &e : hits->entries) {
+			  std::string attribute;
+			  for (std::size_t i = 0; i < e.matched.size() && i < 2; ++i) {
+				  attribute += (i == 0 ? "" : ", ") + e.matched[i];
+			  }
+			  if (e.matched.size() > 2) {
+				  attribute += std::format(" +{}", e.matched.size() - 2);
+			  }
 			  rows.push_back({
+				.after = slint::SharedString(e.after),
+				.attribute = slint::SharedString(attribute),
+				.before = slint::SharedString(e.before),
 				.dn = slint::SharedString(e.dn),
 				.kind = static_cast<int>(e.kind),
-				.label = slint::SharedString(rdn_label(e.dn)),
+				.match = slint::SharedString(e.match),
 				.parent = slint::SharedString(parent_text(e.dn)),
+				.title = slint::SharedString(e.title),
 			  });
 		  }
 		  assign(*t->result_model, std::move(rows));
+		  push_status(*t);
 	  });
+}
+
+// The tree node, or the parent of a leaf, becomes the search base.
+void app::narrow_search(tab &t, const std::string &dn)
+{
+	const auto rows = t.tree.rows();
+	const auto it = std::ranges::find(rows, dn, &tree_row::dn);
+	if (it == rows.end()) {
+		return;
+	}
+	t.scope_dn = it->expandable ? dn : parent_text(dn);
+	if (!t.roots.empty() && same_dn(t.scope_dn, t.roots.front())) {
+		t.scope_dn.clear();
+	}
+	push_scope(t);
+}
+
+void app::push_scope(const tab &t)
+{
+	if (active().get() == &t) {
+		ui_->global<Browser>().set_scope_label(
+		  slint::SharedString(t.scope_dn.empty() ? std::string() : rdn_label(t.scope_dn)));
+	}
 }
 
 void app::set_search_text(std::string_view text) { ui_->global<Browser>().set_search_text(slint::SharedString(text)); }
@@ -813,7 +902,6 @@ void app::connected(const std::shared_ptr<tab> &t, const std::vector<std::string
 {
 	t->roots = roots;
 	t->tree.reset(roots);
-	t->search_base = roots.empty() ? std::string() : roots.front();
 	push_tree(*t);
 	tabs_.push_back(t);
 	activate(tabs_.size() - 1);

@@ -122,3 +122,30 @@ cn: développeurs
 description: Équipe de développement
 member: cn=Jürgen Müller,ou=people,dc=example,dc=org
 member: cn=Zoë\, the second,ou=people,dc=example,dc=org
+
+dn: cn=Michel Dupont,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+cn: Michel Dupont
+sn: Dupont
+givenName: Michel
+mail: michel.dupont@example.org
+title: Responsable annuaire
+
+dn: cn=Anne Martin,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+cn: Anne Martin
+sn: Martin
+mail: anne.michel@example.org
+
+dn: cn=Paul Bernard,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+cn: Paul Bernard
+sn: Bernard
+description: Ancien collègue de MICHEL au service réseau
+
+dn: cn=Michèle Legrand,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+cn: Michèle Legrand
+sn: Legrand
+givenName: Michèle
+telephoneNumber: +33 1 23 45 67 89

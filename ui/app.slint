@@ -49,11 +49,17 @@ export struct AttrRow {
     value: string,
 }
 
+// A search result: where the typed words matched (attribute, before /
+// match / after the highlighted part).
 export struct ResultRow {
+    after: string,
+    attribute: string,
+    before: string,
     dn: string,
     kind: int,
-    label: string,
+    match: string,
     parent: string,
+    title: string,
 }
 
 export struct FormErrors {
@@ -120,9 +126,10 @@ export global Browser {
     in property <bool> searched;
     in property <string> search-note;
     in-out property <string> search-text;
-    in-out property <string> search-base;
+    in-out property <int> search-mode;// contains, starts with
     in-out property <int> search-scope: 2;// base, one level, subtree
-    in-out property <bool> show-advanced;
+    in property <string> scope-label;// the search base, when narrowed to a tree node
+    in-out property <int> result-cursor: -1;
     in-out property <int> left-tab;// directory, results
     in-out property <string> attribute-filter;
     callback toggle-node(string);
@@ -130,7 +137,10 @@ export global Browser {
     callback tree-key(string);
     callback refresh();
     callback reveal(string);
-    callback run-search();
+    // typed: from the debounce timer (ignored under two characters)
+    callback run-search(bool);
+    callback scope-cleared();
+    callback select-result(string);
     callback attribute-filter-changed();
     callback section-toggled(string);
     callback error-dismissed();
@@ -912,43 +922,65 @@ component Header inherits Rectangle {
         }
         HorizontalLayout {
             spacing: 10px;
-            TextField {
+            search := TextField {
                 height: 40px;
                 horizontal-stretch: 1;
                 has-icon: true;
                 icon: Icons.search;
                 text <=> Browser.search-text;
-                placeholder: "Search people, groups and units, or type an LDAP filter like (mail=*@example.org)";
-                accepted => { Browser.run-search(); }
+                chip: Browser.scope-label != "" ? "in: " + Browser.scope-label : "";
+                placeholder: "Search any field: a name, a mail, a phone number… or an LDAP filter like (mail=*@example.org)";
+                edited => {
+                    Browser.result-cursor = -1;
+                    debounce.running = true;
+                    debounce.restart();
+                }
+                accepted => {
+                    debounce.running = false;
+                    if Browser.left-tab == 1 && Browser.result-cursor >= 0 && Browser.result-cursor < Browser.results.length {
+                        Browser.select-result(Browser.results[Browser.result-cursor].dn);
+                    } else {
+                        Browser.run-search(false);
+                    }
+                }
+                chip-removed => {
+                    Browser.scope-cleared();
+                }
+                key-pressed(event) => {
+                    if event.text == Key.DownArrow && Browser.results.length > 0 {
+                        Browser.left-tab = 1;
+                        Browser.result-cursor = Math.min(Browser.result-cursor + 1, Browser.results.length - 1);
+                        return accept;
+                    }
+                    if event.text == Key.UpArrow && Browser.results.length > 0 {
+                        Browser.left-tab = 1;
+                        Browser.result-cursor = Math.max(Browser.result-cursor - 1, 0);
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            debounce := Timer {
+                interval: 300ms;
+                running: false;
+                triggered => {
+                    self.running = false;
+                    Browser.run-search(true);
+                }
+            }
+            Segmented {
+                y: (parent.height - self.height) / 2;
+                item-height: 28px;
+                options: ["Contains", "Starts with"];
+                current <=> Browser.search-mode;
+                changed => { Browser.run-search(true); }
             }
             Segmented {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
                 options: ["Base", "One level", "Subtree"];
                 current <=> Browser.search-scope;
-            }
-            IconButton {
-                y: (parent.height - self.height) / 2;
-                size: 36px;
-                icon: Icons.sliders;
-                active: Browser.show-advanced;
-                clicked => { Browser.show-advanced = !Browser.show-advanced; }
-            }
-        }
-        if Browser.show-advanced: HorizontalLayout {
-            spacing: 10px;
-            Label {
-                text: "Search under";
-                vertical-alignment: center;
-            }
-            TextField {
-                horizontal-stretch: 1;
-                mono: true;
-                font-size: Theme.text-sm;
-                height: 32px;
-                text <=> Browser.search-base;
-                placeholder: "dc=example,dc=org";
-                accepted => { Browser.run-search(); }
+                changed => { Browser.run-search(true); }
             }
         }
     }
@@ -1015,11 +1047,14 @@ component TreeItem inherits Rectangle {
 component ResultItem inherits Rectangle {
     in property <ResultRow> item;
     in property <bool> selected;
-    height: 48px;
+    in property <bool> cursor;
+    height: 66px;
     border-radius: Theme.radius-sm;
-    background: selected ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
+    background: selected ? Theme.accent-soft : cursor || area.has-hover ? Theme.hover : transparent;
+    border-width: cursor ? 1px : 0px;
+    border-color: Theme.accent.with-alpha(0.5);
     area := TouchArea {
-        clicked => { Browser.select-entry(root.item.dn); }
+        clicked => { Browser.select-result(root.item.dn); }
         double-clicked => { Browser.reveal(root.item.dn); }
     }
     HorizontalLayout {
@@ -1027,7 +1062,7 @@ component ResultItem inherits Rectangle {
         padding-right: 8px;
         spacing: 10px;
         Rectangle {
-            y: (parent.height - self.height) / 2;
+            y: 10px;
             width: 28px;
             height: 28px;
             border-radius: 8px;
@@ -1041,13 +1076,52 @@ component ResultItem inherits Rectangle {
         }
         VerticalLayout {
             alignment: center;
-            spacing: 2px;
+            spacing: 3px;
             Text {
-                text: root.item.label;
+                text: root.item.title;
                 font-size: Theme.text-md;
-                font-weight: 500;
+                font-weight: 600;
                 color: root.selected ? Theme.accent : Theme.text;
                 overflow: elide;
+            }
+            if root.item.match != "": HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.item.attribute;
+                    font-size: Theme.text-xs;
+                    font-family: Theme.mono;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.item.before;
+                        font-size: Theme.text-sm;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: hit.preferred-width + 4px;
+                        border-radius: 3px;
+                        background: Theme.warning.with-alpha(Theme.dark ? 0.3 : 0.22);
+                        hit := Text {
+                            text: root.item.match;
+                            font-size: Theme.text-sm;
+                            font-weight: 600;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: root.item.after;
+                        font-size: Theme.text-sm;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
             }
             Text {
                 text: root.item.parent;
@@ -1132,16 +1206,17 @@ component NavigatorPane inherits Card {
                     icon: Icons.info;
                 }
                 ListView {
-                    for row in Browser.results: ResultItem {
+                    for row[i] in Browser.results: ResultItem {
                         item: row;
                         selected: row.dn == Browser.selected-dn;
+                        cursor: i == Browser.result-cursor;
                     }
                 }
             }
             if Browser.results.length == 0: EmptyState {
                 icon: Icons.search;
                 title: Browser.searched ? "No results" : "Search the directory";
-                hint: Browser.searched ? "Nothing matches. Try another word, a wider scope, or an LDAP filter." : "Type a name, a mail address or an LDAP filter above, then press Enter.";
+                hint: Browser.searched ? "Nothing matches. Try fewer words, \"Contains\", a wider scope, or an LDAP filter." : "Type two letters or more in the search box: results come as you type.";
             }
         }
     }

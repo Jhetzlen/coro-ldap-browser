@@ -26,7 +26,7 @@ shoot() {
 
 shoot browse-light --scene browse --select "$photo"
 shoot browse-dark --scene browse --select "$photo" --dark
-shoot search --scene search --search "o" --select "cn=Zoë\\, the second,ou=people,dc=example,dc=org"
+shoot search --scene search --search "michel" --select "cn=Paul Bernard,ou=people,dc=example,dc=org"
 cat >> "$profiles" <<CONF
 
 [profile]

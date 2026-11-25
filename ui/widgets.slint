@@ -107,9 +107,12 @@ export component TextField inherits Rectangle {
     in property <bool> read-only;
     in property <length> font-size: Theme.text-md;
     out property <bool> has-focus: input.has-focus;
+    in property <string> chip;
     property <bool> revealed;
     callback accepted();
     callback edited();
+    callback chip-removed();
+    callback key-pressed(KeyEvent) -> EventResult;
     public function focus-input() {
         input.focus();
     }
@@ -133,6 +136,42 @@ export component TextField inherits Rectangle {
             source: root.icon;
             tint: input.has-focus ? Theme.accent : Theme.text-muted;
         }
+        if root.chip != "": Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 24px;
+            width: chip-row.preferred-width;
+            border-radius: 12px;
+            background: Theme.accent-soft;
+            chip-row := HorizontalLayout {
+                padding-left: 9px;
+                padding-right: 3px;
+                spacing: 2px;
+                Text {
+                    text: root.chip;
+                    font-size: Theme.text-xs;
+                    font-weight: 500;
+                    color: Theme.accent;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    max-width: 220px;
+                }
+                Rectangle {
+                    width: 18px;
+                    border-radius: 9px;
+                    background: chip-x.has-hover ? Theme.accent.with-alpha(0.2) : transparent;
+                    Icon {
+                        width: 11px;
+                        height: 11px;
+                        source: Icons.close;
+                        tint: Theme.accent;
+                    }
+                    chip-x := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.chip-removed(); }
+                    }
+                }
+            }
+        }
         Rectangle {
             horizontal-stretch: 1;
             clip: true;
@@ -150,6 +189,9 @@ export component TextField inherits Rectangle {
                 input-type: root.password && !root.revealed ? InputType.password : InputType.text;
                 accepted => { root.accepted(); }
                 edited => { root.edited(); }
+                key-pressed(event) => {
+                    return root.key-pressed(event);
+                }
             }
             if input.text == "": Text {
                 width: 100%;

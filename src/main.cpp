@@ -140,7 +140,8 @@ auto parse_args(int argc, char **argv) -> options
 // The --screenshot scenes, each step once the previous one's work is done.
 // welcome: the start page; connect: a filled-in form; browse: the given
 // connection and a second, anonymous one, with --select shown in the first;
-// search: a search for --search in the first connection.
+// search: --select shown in the tree (narrowing the search to its parent),
+// then a search for --search.
 auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::function<void()>>
 {
 	using step = std::function<void()>;
@@ -181,19 +182,16 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 		});
 		steps.emplace_back([&a] { a.activate(0); });
 	}
-	if (o.scene == "search") {
-		steps.emplace_back([&a, &o] {
-			a.set_search_text(o.search);
-			a.search();
-		});
-	}
 	steps.emplace_back([&a, &o] {
 		if (!o.select.empty()) {
 			a.reveal(o.select);
 		}
 	});
 	if (o.scene == "search") {
-		steps.emplace_back([&a] { a.window()->global<Browser>().set_left_tab(1); });
+		steps.emplace_back([&a, &o] {
+			a.set_search_text(o.search);
+			a.search();
+		});
 	}
 	return steps;
 }
