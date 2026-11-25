@@ -1,0 +1,45 @@
+dn: dc=example,dc=org
+objectClass: dcObject
+objectClass: organization
+dc: example
+o: Example
+
+dn: ou=people,dc=example,dc=org
+objectClass: organizationalUnit
+ou: people
+
+dn: ou=groups,dc=example,dc=org
+objectClass: organizationalUnit
+ou: groups
+
+dn: ou=Équipe,dc=example,dc=org
+objectClass: organizationalUnit
+ou: Équipe
+description: Une unité « spéciale »
+
+dn: uid=jdoe,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+uid: jdoe
+cn: John Doe
+sn: Doe
+mail: jdoe@example.org
+mail: john.doe@example.org
+jpegPhoto:: /9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U
+
+dn: cn=Jürgen Müller,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+cn: Jürgen Müller
+sn: Müller
+givenName: Jürgen
+description: 日本語のテキスト, Ελληνικά, emoji 🌍
+
+dn: cn=Zoë\, the second,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+cn: Zoë, the second
+sn: Zoë
+
+dn: cn=admins,ou=groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: admins
+member: uid=jdoe,ou=people,dc=example,dc=org
+member: cn=Jürgen Müller,ou=people,dc=example,dc=org

@@ -1,0 +1,67 @@
+cmake_minimum_required(VERSION 3.25)
+project(coro_ldap_browser VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if("${CMAKE_EXPORT_COMPILE_COMMANDS}" STREQUAL "")
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+endif()
+
+option(BROWSER_BUILD_TESTS "Build the model/backend tests" ON)
+option(BROWSER_BUILD_GUI "Build the Slint GUI (needs an installed Slint)" ON)
+set(CORO_LDAP_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../coro-ldap" CACHE PATH
+    "A local coro-ldap checkout; fetched from GitHub when it does not exist")
+
+include(FetchContent)
+
+# coro-ldap: the local checkout, else the v0.1.0 release.
+set(JHETZ_LDAP_BUILD_TESTS OFF)
+set(JHETZ_LDAP_BUILD_EXAMPLES OFF)
+set(JHETZ_LDAP_INSTALL OFF)
+if(EXISTS "${CORO_LDAP_SOURCE_DIR}/CMakeLists.txt")
+    add_subdirectory("${CORO_LDAP_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/coro-ldap" EXCLUDE_FROM_ALL SYSTEM)
+else()
+    FetchContent_Declare(coro_ldap
+        GIT_REPOSITORY https://github.com/Jhetzlen/coro-ldap.git
+        GIT_TAG v0.1.0
+        EXCLUDE_FROM_ALL
+        SYSTEM
+    )
+    FetchContent_MakeAvailable(coro_ldap)
+endif()
+
+# The LDAP and model layer: no UI, unit-testable without a display.
+add_library(browser_core STATIC
+    src/model.cpp
+    src/session.cpp
+    src/worker.cpp
+    src/dump.cpp
+)
+target_include_directories(browser_core PUBLIC src)
+target_link_libraries(browser_core PUBLIC jhetz::ldap)
+target_compile_options(browser_core PRIVATE -Wall -Wextra -Wpedantic)
+
+if(BROWSER_BUILD_GUI)
+    find_package(Slint 1.19 REQUIRED)
+    add_executable(coro-ldap-browser src/main.cpp src/screenshot.cpp)
+    target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
+    target_compile_options(coro-ldap-browser PRIVATE -Wall -Wextra)
+    slint_target_sources(coro-ldap-browser ui/app.slint)
+endif()
+
+if(BROWSER_BUILD_TESTS)
+    FetchContent_Declare(Catch2
+        GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+        GIT_TAG v3.16.1
+        GIT_SHALLOW TRUE
+        SYSTEM
+        FIND_PACKAGE_ARGS 3 CONFIG
+    )
+    FetchContent_MakeAvailable(Catch2)
+    enable_testing()
+    add_executable(browser_tests tests/model_tests.cpp tests/session_tests.cpp)
+    target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain)
+    target_compile_options(browser_tests PRIVATE -Wall -Wextra)
+    add_test(NAME browser_tests COMMAND browser_tests)
+endif()
