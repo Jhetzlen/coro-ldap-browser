@@ -1,6 +1,6 @@
 # coro-ldap-browser
 
-A read-only desktop browser for LDAP directories, several at once: each open
+A desktop browser and editor for LDAP directories, several at once: each open
 connection has its own tree, search and entry view. C++23 with the
 [Slint](https://slint.dev) UI toolkit, on
 [coro-ldap](https://github.com/Jhetzlen/coro-ldap) (`jhetz::ldap`).
@@ -43,6 +43,22 @@ connection has its own tree, search and entry view. C++23 with the
   Membership, Security and Other sections, operational ones (`+`) in a collapsed
   section; a name filter; long values cut to one line with the full text on click;
   binary values as `image/jpeg · 3098 bytes` with base64 on demand; copy on hover.
+- **Editing**, off until "Edit" is pressed in the header (an accent bar and an
+  "Editing" badge show it): change, add and remove values in place, add the attributes
+  the entry's object classes allow (schema MUST/MAY through SUP chains and auxiliary
+  classes), with SINGLE-VALUE, required attributes and the naming value enforced and
+  each attribute's syntax as a hint. Changes collect as a diff (+ / − / ~) and "Apply"
+  sends one modify request asserting the entry's entryCSN (or modifyTimestamp) as read:
+  if someone else changed it, the edits stay and "Reload" lets you apply them again.
+  Binary values (jpegPhoto, certificates) from a file, with a preview.
+- **Set password…** with the Password Modify operation (RFC 3062), typed or generated
+  by the server; userPassword is never written through a modify.
+- **New entry…** (header, or right-click a tree node): Person, Group or Organizational
+  unit templates, or any structural class plus auxiliaries; required attributes first,
+  optional ones on demand, the DN built live under the parent.
+- **Rename…, Move to…** (ModifyDN) and **Delete…**: an entry with entries below it asks
+  a second time ("Delete N entries"), then deletes the deepest first with a progress bar
+  and stops at the first error, saying how far it got.
 - **Errors** in a dismissible banner, one sentence ("Invalid credentials: check the
   bind DN and password") with the library's full message behind "Details".
 - Full UTF-8 in DNs, values and filters.
@@ -50,14 +66,15 @@ connection has its own tree, search and entry view. C++23 with the
 ## Layout
 
 - `src/model.*`: value formatting, attribute rows, the DIT tree (no I/O, no UI)
+- `src/directory_schema.*`, `src/edit.*`: schema rules, pending edits and the modify they make, templates
 - `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
 - `src/session.*`: the LDAP calls over `ldap::sync::connection`, friendly errors
 - `src/profiles.*`, `src/secret_store*`: saved connections and the keyring
 - `src/worker.*`: a thread that runs jobs one at a time
-- `src/app.*`: the UI glue, one tab per connection; `src/main.cpp`: options
+- `src/app.*`, `src/app_edit.cpp`: the UI glue, one tab per connection, editing and dialogs; `src/main.cpp`: options
 - `src/dump.*`: `--dump`; `src/screenshot.*`: offscreen rendering for `--screenshot`
-- `ui/app.slint`: the window; `ui/theme.slint`: colour, spacing and type tokens, icons;
+- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/theme.slint`: colour, spacing and type tokens, icons;
   `ui/widgets.slint`: buttons, fields, segmented control, avatar, banner...
 - `ui/icons/` (Lucide, ISC) and `ui/fonts/` (Inter and JetBrains Mono, SIL OFL 1.1),
   each with its licence file
@@ -98,7 +115,7 @@ Options: `URL`, `-D binddn`, `-w password`, `-Y EXTERNAL|SCRAM-SHA-256|GSSAPI`,
 `-U user`, `-b base`, `-Z` (StartTLS), `--allow-cleartext`, `--insecure`,
 `--ca file`, `--cert file`, `--key file`, `--name tab`, `--profiles file`,
 `--connect`, `--dump`, `--dark`, and `--screenshot file.ppm [--scene
-welcome|connect|browse|search] [--select dn] [--search text]` (renders offscreen;
+welcome|connect|browse|search|edit|new-entry|delete] [--select dn] [--search text]` (renders offscreen;
 `tests/run_test_server.sh tests/screenshots.sh` makes `docs/screenshots/`).
 
 ## Tests
