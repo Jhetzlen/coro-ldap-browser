@@ -1,0 +1,265 @@
+import { Theme } from "theme.slint";
+
+export struct ConnectionInfo {
+    busy: bool,
+    error: bool,
+    identity: string,
+    initials: string,
+    security: int,// 0 plain, 1 TLS, 2 local socket
+    server: string,
+    slot: int,
+    title: string,
+}
+
+export struct ProfileCard {
+    auth: string,
+    initials: string,
+    name: string,
+    server: string,
+    slot: int,
+}
+
+export struct TreeRow {
+    depth: int,
+    dn: string,
+    expandable: bool,
+    expanded: bool,
+    kind: int,
+    label: string,
+    loading: bool,
+}
+
+// A section header (header: true) or one value.
+export struct AttrRow {
+    add-row: bool,// edit mode: the attribute's last value, which offers "add a value"
+    binary: bool,
+    changed: bool,// edit mode: a value added or modified
+    collapsed: bool,
+    count: int,
+    editable: bool,
+    first: bool,
+    full: string,
+    header: bool,
+    hint: string,
+    index: int,// the value's position within its attribute
+    name: string,
+    required: bool,
+    single: bool,
+    value: string,
+}
+
+// One line of the pending changes: kind "+", "-" or "~".
+export struct DiffRow {
+    attribute: string,
+    kind: string,
+    text: string,
+}
+
+// A field of the new-entry dialog.
+export struct NewField {
+    hint: string,
+    name: string,
+    required: bool,
+    value: string,
+}
+
+// An item of a picker list (attributes, classes, containers).
+export struct Choice {
+    checked: bool,
+    detail: string,
+    name: string,
+}
+
+// A search result: where the typed words matched (attribute, before /
+// match / after the highlighted part).
+export struct ResultRow {
+    after: string,
+    attribute: string,
+    before: string,
+    dn: string,
+    kind: int,
+    match: string,
+    parent: string,
+    title: string,
+}
+
+export struct FormErrors {
+    auth: string,
+    base-dn: string,
+    bind-dn: string,
+    host: string,
+    password: string,
+    port: string,
+    tls: string,
+    username: string,
+}
+
+// Everything C++ reads and writes; the browse page shows the active connection.
+export global Browser {
+    // 0 welcome, 1 connect form, 2 browse
+    in property <int> page;
+    in property <[ConnectionInfo]> connections;
+    in property <int> active: -1;
+    in property <[ProfileCard]> profiles;
+    callback connection-selected(int);
+    callback connection-closed(int);
+    callback new-connection();
+    callback profile-opened(int);
+    callback profile-deleted(int);
+
+    // Connect form
+    in-out property <int> profile-index: -1;
+    in-out property <string> form-name;
+    in-out property <int> form-security;// plain, StartTLS, ldaps, ldapi
+    in-out property <string> form-host;
+    in-out property <string> form-port;
+    in-out property <int> form-auth;// anonymous, simple, EXTERNAL, SCRAM, GSSAPI
+    in-out property <string> form-bind-dn;
+    in-out property <string> form-username;
+    in-out property <string> form-authz-id;
+    in-out property <string> form-password;
+    in-out property <bool> form-allow-cleartext;
+    in-out property <bool> form-verify: true;
+    in-out property <string> form-ca-file;
+    in-out property <string> form-cert-file;
+    in-out property <string> form-key-file;
+    in-out property <string> form-base-dn;
+    in-out property <bool> form-save: true;
+    in-out property <bool> form-remember-password;
+    in property <FormErrors> form-errors;
+    in property <bool> form-busy;
+    in property <string> form-message;
+    in property <string> form-details;
+    in property <bool> gssapi-available;
+    callback form-submit();
+    callback form-cancel();
+
+    // The active connection
+    in property <[TreeRow]> tree;
+    in property <[AttrRow]> attributes;
+    in property <[ResultRow]> results;
+    in property <string> selected-dn;
+    in property <bool> busy;
+    in property <bool> entry-loading;
+    in property <string> status;
+    in property <string> error;
+    in property <string> error-details;
+    in property <bool> searched;
+    in property <string> search-note;
+    in-out property <string> search-text;
+    in-out property <int> search-mode;// contains, starts with
+    in-out property <int> search-scope: 2;// base, one level, subtree
+    in property <string> scope-label;// the search base, when narrowed to a tree node
+    in-out property <int> result-cursor: -1;
+    in-out property <int> left-tab;// directory, results
+    in-out property <string> attribute-filter;
+    callback toggle-node(string);
+    callback select-entry(string);
+    callback tree-key(string);
+    callback refresh();
+    callback reveal(string);
+    // typed: from the debounce timer (ignored under two characters)
+    callback run-search(bool);
+    callback scope-cleared();
+    callback select-result(string);
+    callback attribute-filter-changed();
+    callback section-toggled(string);
+    callback error-dismissed();
+
+    // The selected entry's card
+    in property <string> entry-title;
+    in property <string> entry-initials;
+    in property <int> entry-slot;
+    in property <int> entry-kind;
+    in property <image> entry-photo;
+    in property <bool> entry-has-photo;
+    in property <[string]> entry-classes;
+
+    // Editing
+    in property <bool> editing;
+    in property <bool> can-edit;// an entry is selected and loaded
+    in property <[DiffRow]> pending;
+    in property <bool> applying;
+    in property <string> edit-error;
+    in property <bool> conflict;
+    in property <bool> has-password;
+    callback edit-toggled();
+    callback value-edited(string, int, string);
+    callback value-removed(string, int);
+    callback value-added(string);
+    callback apply();
+    callback discard();
+    callback reload-entry();
+
+    // Dialogs: "", "new-entry", "rename", "move", "delete", "password", "file", "add-attribute"
+    in property <string> dialog;
+    in property <string> dialog-error;
+    in property <bool> dialog-busy;
+    callback dialog-closed();
+    callback open-dialog(string, string);// kind, DN (empty: the selected entry)
+
+    // add-attribute and file
+    in property <[Choice]> addable;
+    in-out property <string> picker-filter;
+    callback picker-filter-changed();
+    callback attribute-added(string);
+    in property <string> file-attribute;
+    in-out property <string> file-path;
+    in property <image> file-preview;
+    in property <bool> file-has-preview;
+    in property <string> file-info;
+    callback file-path-changed();
+    callback file-chosen();
+
+    // new-entry
+    in-out property <int> new-template;// person, group, unit, custom
+    in property <string> new-parent;
+    in property <[Choice]> new-rdn-choices;
+    in-out property <int> new-rdn;
+    in property <string> new-dn;
+    in property <[NewField]> new-fields;
+    in property <[Choice]> new-structural;
+    in property <[Choice]> new-auxiliary;
+    in property <[Choice]> new-optional;
+    callback new-template-changed();
+    callback new-rdn-changed();
+    callback new-field-edited(int, string);
+    callback new-class-toggled(string);
+    in-out property <string> optional-filter;
+    callback optional-filter-changed();
+    callback new-optional-added(string);
+    callback create-entry();
+
+    // rename / move / delete / password
+    in property <string> target-dn;
+    in property <string> target-label;
+    in-out property <string> rename-rdn;
+    in-out property <bool> rename-delete-old: true;
+    in property <[Choice]> move-targets;
+    in-out property <string> move-superior;
+    in property <int> delete-count;// -1 while counting
+    in property <int> delete-done;
+    in-out property <bool> delete-confirmed-subtree;
+    in property <string> delete-result;
+    in-out property <string> new-password;
+    in-out property <string> confirm-password;
+    in-out property <bool> generate-password;
+    in property <string> generated-password;
+    callback rename-entry();
+    callback move-entry();
+    callback delete-entry();
+    callback set-password();
+
+    // Copy requests, carried out by the window
+    in-out property <string> copy-text;
+    in-out property <int> copy-serial;
+    in-out property <string> toast;
+}
+
+export global Clipboard {
+    public function copy(text: string) {
+        Browser.copy-text = text;
+        Browser.copy-serial += 1;
+    }
+}
+

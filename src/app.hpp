@@ -64,6 +64,26 @@ class app
 	void push_attributes(tab &t);
 	void push_entry(const tab &t);
 	void push_scope(const tab &t);
+	void push_edit(const tab &t);
+
+	// app_edit.cpp: editing and its dialogs.
+	void connect_edit_callbacks();
+	void toggle_editing(const std::shared_ptr<tab> &t);
+	void apply_edit(const std::shared_ptr<tab> &t);
+	void reload_entry(const std::shared_ptr<tab> &t);
+	void open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::string dn);
+	void close_dialog();
+	void dialog_failed(const ldap::error &e);
+	void push_addable(const tab &t);
+	void build_new_entry(const tab &t, bool reset);
+	void create_entry(const std::shared_ptr<tab> &t);
+	void rename_entry(const std::shared_ptr<tab> &t, bool move);
+	void delete_entry(const std::shared_ptr<tab> &t);
+	void set_password(const std::shared_ptr<tab> &t);
+	void preview_file();
+	void use_file(const std::shared_ptr<tab> &t);
+	// Reloads `parent`'s children in the tree, then shows `dn` there.
+	void refresh_and_reveal(const std::shared_ptr<tab> &t, const std::string &parent, const std::string &dn);
 	void narrow_search(tab &t, const std::string &dn);
 	void refresh_tabs();
 	void set_status(tab &t, std::string text, bool error = false, std::string details = {});
@@ -97,6 +117,21 @@ class app
 	int form_generation_ = 0;
 	std::shared_ptr<slint::VectorModel<ConnectionInfo>> tab_model_;
 	std::shared_ptr<slint::VectorModel<ProfileCard>> profile_model_;
+
+	// The open dialog's state.
+	struct new_field
+	{
+		std::string name;
+		std::string value;
+		bool required = false;
+	};
+	std::string dialog_dn_{};
+	std::vector<std::string> new_classes_{};// custom template: chosen classes
+	std::vector<new_field> new_fields_{};
+	std::vector<std::string> new_rdn_choices_{};
+	std::string file_attribute_{};
+	int file_index_ = -1;
+	std::vector<std::string> delete_list_{};
 	// Closed tabs' backends, released off the UI thread.
 	std::vector<std::jthread> closers_;
 	// Touched only on secrets_worker_.

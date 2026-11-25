@@ -42,6 +42,7 @@ export component Button inherits Rectangle {
     border-radius: Theme.radius-md;
     background: !enabled ? (primary ? Theme.accent.with-alpha(0.45) : transparent)
         : primary ? (area.pressed ? Theme.accent-hover.darker(0.1) : area.has-hover ? Theme.accent-hover : Theme.accent)
+        : kind == "destructive" ? (area.pressed ? Theme.danger.darker(0.2) : area.has-hover ? Theme.danger.darker(0.1) : Theme.danger)
         : kind == "danger" ? (area.has-hover ? Theme.danger-soft : transparent)
         : area.pressed ? Theme.pressed : area.has-hover ? Theme.hover : (kind == "ghost" ? transparent : Theme.surface);
     border-width: kind == "secondary" ? 1px : 0px;
@@ -63,14 +64,14 @@ export component Button inherits Rectangle {
         if root.has-icon: Icon {
             y: (parent.height - self.height) / 2;
             source: root.icon;
-            tint: root.primary ? Theme.on-accent : root.kind == "danger" ? Theme.danger : root.enabled ? Theme.text : Theme.text-muted;
+            tint: root.primary || root.kind == "destructive" ? Theme.on-accent : root.kind == "danger" ? Theme.danger : root.enabled ? Theme.text : Theme.text-muted;
         }
         if root.text != "": Text {
             text: root.text;
             vertical-alignment: center;
             font-size: root.font-size;
             font-weight: 500;
-            color: root.primary ? Theme.on-accent : root.kind == "danger" ? Theme.danger : root.enabled ? Theme.text : Theme.text-muted;
+            color: root.primary || root.kind == "destructive" ? Theme.on-accent : root.kind == "danger" ? Theme.danger : root.enabled ? Theme.text : Theme.text-muted;
         }
     }
 }

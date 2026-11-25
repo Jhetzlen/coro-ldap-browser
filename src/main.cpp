@@ -37,11 +37,11 @@ struct options
 	if (!problem.empty()) {
 		std::cerr << "coro-ldap-browser: " << problem << '\n';
 	}
-	std::cerr
-	  << "usage: coro-ldap-browser [URL] [-D binddn] [-w password] [-Y EXTERNAL|SCRAM-SHA-256] [-U user]\n"
-		 "         [-b base] [-Z] [--allow-cleartext] [--insecure] [--ca file] [--cert file --key file]\n"
-		 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-		 "         [--screenshot file.ppm [--scene welcome|connect|browse|search] [--select dn] [--search text]]\n";
+	std::cerr << "usage: coro-ldap-browser [URL] [-D binddn] [-w password] [-Y EXTERNAL|SCRAM-SHA-256] [-U user]\n"
+				 "         [-b base] [-Z] [--allow-cleartext] [--insecure] [--ca file] [--cert file --key file]\n"
+				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
+				 "         [--screenshot file.ppm [--scene welcome|connect|browse|search|edit|new-entry|delete] "
+				 "[--select dn] [--search text]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
 
@@ -141,7 +141,9 @@ auto parse_args(int argc, char **argv) -> options
 // welcome: the start page; connect: a filled-in form; browse: the given
 // connection and a second, anonymous one, with --select shown in the first;
 // search: --select shown in the tree (narrowing the search to its parent),
-// then a search for --search.
+// then a search for --search; edit, new-entry, delete: --select in edit
+// mode with pending changes, the new-entry dialog under it, its delete
+// confirmation.
 auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::function<void()>>
 {
 	using step = std::function<void()>;
@@ -192,6 +194,30 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 			a.set_search_text(o.search);
 			a.search();
 		});
+	}
+	const auto browser = [&a]() -> const Browser & { return a.window()->global<Browser>(); };
+	if (o.scene == "edit") {
+		steps.emplace_back([browser] { browser().invoke_edit_toggled(); });
+		steps.emplace_back([browser] {
+			browser().invoke_value_edited("title", 0, "Senior Directory Engineer");
+			browser().invoke_value_added("mail");
+			browser().invoke_value_edited("mail", 2, "j.doe@example.org");
+			browser().invoke_value_removed("mobile", 0);
+		});
+	}
+	if (o.scene == "new-entry") {
+		steps.emplace_back([browser] {
+			browser().invoke_open_dialog("new-entry", "");
+			browser().invoke_new_field_edited(0, "Camille Lefèvre");
+			browser().invoke_new_field_edited(1, "Lefèvre");
+			browser().invoke_new_field_edited(2, "Camille");
+			browser().invoke_new_field_edited(4, "camille.lefevre@example.org");
+			browser().invoke_new_rdn_changed();
+		});
+	}
+	if (o.scene == "delete") {
+		steps.emplace_back([browser] { browser().invoke_open_dialog("delete", ""); });
+		steps.emplace_back([browser] { browser().set_delete_confirmed_subtree(true); });
 	}
 	return steps;
 }

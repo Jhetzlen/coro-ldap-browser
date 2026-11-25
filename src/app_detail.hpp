@@ -1,0 +1,134 @@
+// What app.cpp and app_edit.cpp share: a tab's state and small helpers.
+#pragma once
+
+#include "app.hpp"
+#include "edit.hpp"
+
+#include <algorithm>
+#include <memory>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace browser::detail {
+
+inline auto to_string(const slint::SharedString &s) -> std::string { return std::string(std::string_view(s)); }
+
+template<class T> void assign(slint::VectorModel<T> &model, std::vector<T> rows)
+{
+	const std::size_t common = std::min(model.row_count(), rows.size());
+	for (std::size_t i = 0; i < common; ++i) {
+		model.set_row_data(i, std::move(rows[i]));
+	}
+	while (model.row_count() > rows.size()) {
+		model.erase(model.row_count() - 1);
+	}
+	for (std::size_t i = common; i < rows.size(); ++i) {
+		model.push_back(std::move(rows[i]));
+	}
+}
+
+
+}// namespace browser::detail
+
+namespace browser {
+
+struct app::backend
+{
+	// Touched only on the worker thread.
+	std::unique_ptr<session> conn{};
+	// Last: joined before the session goes.
+	worker thread{};
+};
+
+struct app::tab
+{
+	std::string title{};
+	connect_params params{};
+	std::unique_ptr<backend> io = std::make_unique<backend>();
+	int generation = 0;
+	int pending = 0;
+
+	std::vector<std::string> roots{};
+	dit_tree tree{};
+	std::vector<attribute_row> rows{};
+	std::string selected{};
+	std::string reveal_target{};
+	bool entry_loading = false;
+	bool operational_open = false;
+
+	std::string entry_title{};
+	std::string entry_initials{};
+	int entry_slot = 0;
+	entry_kind entry_kind_ = entry_kind::other;
+	slint::Image entry_photo{};
+	bool entry_has_photo = false;
+	std::vector<std::string> entry_classes{};
+
+	std::string status{};
+	std::string error{};
+	std::string details{};
+	bool searched = false;
+	std::string note{};
+
+	std::string search_text{};
+	int search_mode = 0;
+	int scope = 2;
+	std::string scope_dn{};// empty: the first root
+	int result_cursor = -1;
+	int query = 0;
+	std::stop_source query_stop{};
+	int left_tab = 0;
+	std::string attribute_filter{};
+
+	std::shared_ptr<slint::VectorModel<TreeRow>> tree_model = std::make_shared<slint::VectorModel<TreeRow>>();
+	std::shared_ptr<slint::VectorModel<AttrRow>> attribute_model = std::make_shared<slint::VectorModel<AttrRow>>();
+	std::shared_ptr<slint::VectorModel<ResultRow>> result_model = std::make_shared<slint::VectorModel<ResultRow>>();
+	std::shared_ptr<slint::VectorModel<slint::SharedString>> class_model =
+	  std::make_shared<slint::VectorModel<slint::SharedString>>();
+
+	// Editing
+	std::shared_ptr<const directory_schema> schema{};
+	entry_data current{};// the selected entry as last read
+	bool has_current = false;
+	bool editing = false;
+	std::optional<entry_edit> edit{};
+	bool applying = false;
+	bool conflict = false;
+	std::string edit_error{};
+};
+
+
+// Runs work(session) on the tab's worker, then done(tab, result) on the UI
+// thread if the tab still exists and was not reconnected in between.
+template<class Work, class Done> void app::run(const std::shared_ptr<tab> &t, Work work, Done done)
+{
+	++t->pending;
+	refresh_tabs();
+	push_status(*t);
+	backend *io = t->io.get();
+	t->io->thread.post([this,
+						 io,
+						 weak = std::weak_ptr<tab>(t),
+						 work = std::move(work),
+						 done = std::move(done),
+						 generation = t->generation]() mutable {
+		auto r = work(io->conn);
+		slint::invoke_from_event_loop([this, weak, r = std::move(r), done = std::move(done), generation]() mutable {
+			const auto t = weak.lock();
+			if (!t) {
+				return;
+			}
+			--t->pending;
+			if (generation == t->generation) {
+				done(t, std::move(r));
+			}
+			refresh_tabs();
+			push_status(*t);
+		});
+	});
+}
+
+}// namespace browser

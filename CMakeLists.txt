@@ -76,7 +76,7 @@ if(BROWSER_BUILD_GUI)
         FIND_PACKAGE_ARGS 1.19
     )
     FetchContent_MakeAvailable(Slint)
-    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/screenshot.cpp)
+    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/screenshot.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
     target_compile_options(coro-ldap-browser PRIVATE -Wall -Wextra)
     slint_target_sources(coro-ldap-browser ui/app.slint)

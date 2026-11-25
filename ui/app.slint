@@ -6,166 +6,10 @@ import { ListView, Palette, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
 import { Avatar, Banner, Button, Card, Checkbox, Chip, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
 
-export { Theme }
+import { Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice } from "state.slint";
+import { EditActions, PendingPanel, Dialogs, AttributeEditor } from "editing.slint";
 
-export struct ConnectionInfo {
-    busy: bool,
-    error: bool,
-    identity: string,
-    initials: string,
-    security: int,// 0 plain, 1 TLS, 2 local socket
-    server: string,
-    slot: int,
-    title: string,
-}
-
-export struct ProfileCard {
-    auth: string,
-    initials: string,
-    name: string,
-    server: string,
-    slot: int,
-}
-
-export struct TreeRow {
-    depth: int,
-    dn: string,
-    expandable: bool,
-    expanded: bool,
-    kind: int,
-    label: string,
-    loading: bool,
-}
-
-// A section header (header: true) or one value.
-export struct AttrRow {
-    binary: bool,
-    collapsed: bool,
-    count: int,
-    first: bool,
-    full: string,
-    header: bool,
-    name: string,
-    value: string,
-}
-
-// A search result: where the typed words matched (attribute, before /
-// match / after the highlighted part).
-export struct ResultRow {
-    after: string,
-    attribute: string,
-    before: string,
-    dn: string,
-    kind: int,
-    match: string,
-    parent: string,
-    title: string,
-}
-
-export struct FormErrors {
-    auth: string,
-    base-dn: string,
-    bind-dn: string,
-    host: string,
-    password: string,
-    port: string,
-    tls: string,
-    username: string,
-}
-
-// Everything C++ reads and writes; the browse page shows the active connection.
-export global Browser {
-    // 0 welcome, 1 connect form, 2 browse
-    in property <int> page;
-    in property <[ConnectionInfo]> connections;
-    in property <int> active: -1;
-    in property <[ProfileCard]> profiles;
-    callback connection-selected(int);
-    callback connection-closed(int);
-    callback new-connection();
-    callback profile-opened(int);
-    callback profile-deleted(int);
-
-    // Connect form
-    in-out property <int> profile-index: -1;
-    in-out property <string> form-name;
-    in-out property <int> form-security;// plain, StartTLS, ldaps, ldapi
-    in-out property <string> form-host;
-    in-out property <string> form-port;
-    in-out property <int> form-auth;// anonymous, simple, EXTERNAL, SCRAM, GSSAPI
-    in-out property <string> form-bind-dn;
-    in-out property <string> form-username;
-    in-out property <string> form-authz-id;
-    in-out property <string> form-password;
-    in-out property <bool> form-allow-cleartext;
-    in-out property <bool> form-verify: true;
-    in-out property <string> form-ca-file;
-    in-out property <string> form-cert-file;
-    in-out property <string> form-key-file;
-    in-out property <string> form-base-dn;
-    in-out property <bool> form-save: true;
-    in-out property <bool> form-remember-password;
-    in property <FormErrors> form-errors;
-    in property <bool> form-busy;
-    in property <string> form-message;
-    in property <string> form-details;
-    in property <bool> gssapi-available;
-    callback form-submit();
-    callback form-cancel();
-
-    // The active connection
-    in property <[TreeRow]> tree;
-    in property <[AttrRow]> attributes;
-    in property <[ResultRow]> results;
-    in property <string> selected-dn;
-    in property <bool> busy;
-    in property <bool> entry-loading;
-    in property <string> status;
-    in property <string> error;
-    in property <string> error-details;
-    in property <bool> searched;
-    in property <string> search-note;
-    in-out property <string> search-text;
-    in-out property <int> search-mode;// contains, starts with
-    in-out property <int> search-scope: 2;// base, one level, subtree
-    in property <string> scope-label;// the search base, when narrowed to a tree node
-    in-out property <int> result-cursor: -1;
-    in-out property <int> left-tab;// directory, results
-    in-out property <string> attribute-filter;
-    callback toggle-node(string);
-    callback select-entry(string);
-    callback tree-key(string);
-    callback refresh();
-    callback reveal(string);
-    // typed: from the debounce timer (ignored under two characters)
-    callback run-search(bool);
-    callback scope-cleared();
-    callback select-result(string);
-    callback attribute-filter-changed();
-    callback section-toggled(string);
-    callback error-dismissed();
-
-    // The selected entry's card
-    in property <string> entry-title;
-    in property <string> entry-initials;
-    in property <int> entry-slot;
-    in property <int> entry-kind;
-    in property <image> entry-photo;
-    in property <bool> entry-has-photo;
-    in property <[string]> entry-classes;
-
-    // Copy requests, carried out by the window
-    in-out property <string> copy-text;
-    in-out property <int> copy-serial;
-    in-out property <string> toast;
-}
-
-export global Clipboard {
-    public function copy(text: string) {
-        Browser.copy-text = text;
-        Browser.copy-serial += 1;
-    }
-}
+export { Theme, Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice }
 
 // ---------------------------------------------------------------- sidebar
 
@@ -861,6 +705,11 @@ component SecurityBadge inherits Chip {
 component Header inherits Rectangle {
     in property <ConnectionInfo> info;
     background: Theme.surface;
+    if Browser.editing: Rectangle {
+        y: 0px;
+        height: 3px;
+        background: Theme.accent;
+    }
     VerticalLayout {
         padding-left: 24px;
         padding-right: 20px;
@@ -905,11 +754,35 @@ component Header inherits Rectangle {
                     overflow: elide;
                 }
             }
+            if Browser.editing: Chip {
+                y: (parent.height - self.height) / 2;
+                text: "Editing";
+                has-icon: true;
+                icon: Icons.pencil;
+                tint: Theme.accent;
+                fill: Theme.accent-soft;
+            }
             IconButton {
                 y: (parent.height - self.height) / 2;
                 size: 32px;
                 icon: Icons.refresh;
                 clicked => { Browser.refresh(); }
+            }
+            Button {
+                y: (parent.height - self.height) / 2;
+                text: "New entry";
+                kind: "ghost";
+                has-icon: true;
+                icon: Icons.file-plus;
+                clicked => { Browser.open-dialog("new-entry", ""); }
+            }
+            Button {
+                y: (parent.height - self.height) / 2;
+                text: Browser.editing ? "Done" : "Edit";
+                kind: Browser.editing ? "primary" : "secondary";
+                has-icon: true;
+                icon: Browser.editing ? Icons.check : Icons.pencil;
+                clicked => { Browser.edit-toggled(); }
             }
             Button {
                 y: (parent.height - self.height) / 2;
@@ -997,6 +870,26 @@ component TreeItem inherits Rectangle {
     callback toggle();
     callback select();
     height: 30px;
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "New entry here…";
+                activated => { Browser.open-dialog("new-entry", root.node.dn); }
+            }
+            MenuItem {
+                title: "Rename…";
+                activated => { Browser.open-dialog("rename", root.node.dn); }
+            }
+            MenuItem {
+                title: "Move to…";
+                activated => { Browser.open-dialog("move", root.node.dn); }
+            }
+            MenuItem {
+                title: "Delete…";
+                activated => { Browser.open-dialog("delete", root.node.dn); }
+            }
+        }
+    }
     border-radius: Theme.radius-sm;
     background: selected ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
     animate background { duration: 100ms; }
@@ -1388,7 +1281,7 @@ component EntryCard inherits Card {
                     }
                 }
             }
-            Button {
+            if !Browser.editing: Button {
                 y: 0px;
                 text: "Show in tree";
                 kind: "secondary";
@@ -1397,6 +1290,7 @@ component EntryCard inherits Card {
                 clicked => { Browser.reveal(Browser.selected-dn); }
             }
         }
+        if Browser.editing && Browser.can-edit: EditActions { }
         Rectangle {
             height: 1px;
             background: Theme.border;
@@ -1430,7 +1324,12 @@ component EntryCard inherits Card {
         }
         Rectangle {
             vertical-stretch: 1;
-            ListView {
+            if Browser.editing: ListView {
+                for row in Browser.attributes: AttributeEditor {
+                    item: row;
+                }
+            }
+            if !Browser.editing: ListView {
                 for row[i] in Browser.attributes: AttributeItem {
                     item: row;
                     selected: i == root.value-index;
@@ -1446,8 +1345,9 @@ component EntryCard inherits Card {
                 hint: Browser.attribute-filter != "" ? "No attribute name contains \"\{Browser.attribute-filter}\"." : "";
             }
         }
+        if Browser.editing && Browser.can-edit: PendingPanel { }
         // The picked value in full
-        if root.value-index >= 0 && root.value-index < Browser.attributes.length && !Browser.attributes[root.value-index].header: Rectangle {
+        if !Browser.editing && root.value-index >= 0 && root.value-index < Browser.attributes.length && !Browser.attributes[root.value-index].header: Rectangle {
             property <AttrRow> attr: Browser.attributes[root.value-index];
             height: 132px;
             border-radius: Theme.radius-md;
@@ -1604,6 +1504,11 @@ export component AppWindow inherits Window {
         if Browser.page == 2: BrowsePage {
             horizontal-stretch: 1;
         }
+    }
+
+    if Browser.dialog != "": Dialogs {
+        width: root.width;
+        height: root.height;
     }
 
     // Toast

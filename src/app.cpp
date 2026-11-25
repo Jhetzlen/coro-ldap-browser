@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "app_detail.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -10,21 +11,8 @@ namespace browser {
 
 namespace {
 
-	auto to_string(const slint::SharedString &s) -> std::string { return std::string(std::string_view(s)); }
-
-	template<class T> void assign(slint::VectorModel<T> &model, std::vector<T> rows)
-	{
-		const std::size_t common = std::min(model.row_count(), rows.size());
-		for (std::size_t i = 0; i < common; ++i) {
-			model.set_row_data(i, std::move(rows[i]));
-		}
-		while (model.row_count() > rows.size()) {
-			model.erase(model.row_count() - 1);
-		}
-		for (std::size_t i = common; i < rows.size(); ++i) {
-			model.push_back(std::move(rows[i]));
-		}
-	}
+	using detail::assign;
+	using detail::to_string;
 
 	auto identity(const connect_params &p) -> std::string
 	{
@@ -80,61 +68,6 @@ namespace {
 	};
 
 }// namespace
-
-struct app::backend
-{
-	// Touched only on the worker thread.
-	std::unique_ptr<session> conn{};
-	// Last: joined before the session goes.
-	worker thread{};
-};
-
-struct app::tab
-{
-	std::string title{};
-	connect_params params{};
-	std::unique_ptr<backend> io = std::make_unique<backend>();
-	int generation = 0;
-	int pending = 0;
-
-	std::vector<std::string> roots{};
-	dit_tree tree{};
-	std::vector<attribute_row> rows{};
-	std::string selected{};
-	std::string reveal_target{};
-	bool entry_loading = false;
-	bool operational_open = false;
-
-	std::string entry_title{};
-	std::string entry_initials{};
-	int entry_slot = 0;
-	entry_kind entry_kind_ = entry_kind::other;
-	slint::Image entry_photo{};
-	bool entry_has_photo = false;
-	std::vector<std::string> entry_classes{};
-
-	std::string status{};
-	std::string error{};
-	std::string details{};
-	bool searched = false;
-	std::string note{};
-
-	std::string search_text{};
-	int search_mode = 0;
-	int scope = 2;
-	std::string scope_dn{};// empty: the first root
-	int result_cursor = -1;
-	int query = 0;
-	std::stop_source query_stop{};
-	int left_tab = 0;
-	std::string attribute_filter{};
-
-	std::shared_ptr<slint::VectorModel<TreeRow>> tree_model = std::make_shared<slint::VectorModel<TreeRow>>();
-	std::shared_ptr<slint::VectorModel<AttrRow>> attribute_model = std::make_shared<slint::VectorModel<AttrRow>>();
-	std::shared_ptr<slint::VectorModel<ResultRow>> result_model = std::make_shared<slint::VectorModel<ResultRow>>();
-	std::shared_ptr<slint::VectorModel<slint::SharedString>> class_model =
-	  std::make_shared<slint::VectorModel<slint::SharedString>>();
-};
 
 app::app(slint::ComponentHandle<AppWindow> ui,
   std::filesystem::path profiles_file,
@@ -198,6 +131,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		push_status(*t);
 		refresh_tabs();
 	}));
+	connect_edit_callbacks();
 	reset_form();
 	set_page(profiles_.empty() ? page_form : page_welcome);
 }
@@ -218,35 +152,6 @@ auto app::idle() const -> bool
 		   && std::ranges::all_of(tabs_, [](const auto &t) { return t->pending == 0; });
 }
 
-// Runs work(session) on the tab's worker, then done(tab, result) on the UI
-// thread if the tab still exists and was not reconnected in between.
-template<class Work, class Done> void app::run(const std::shared_ptr<tab> &t, Work work, Done done)
-{
-	++t->pending;
-	refresh_tabs();
-	push_status(*t);
-	backend *io = t->io.get();
-	t->io->thread.post([this,
-						 io,
-						 weak = std::weak_ptr<tab>(t),
-						 work = std::move(work),
-						 done = std::move(done),
-						 generation = t->generation]() mutable {
-		auto r = work(io->conn);
-		slint::invoke_from_event_loop([this, weak, r = std::move(r), done = std::move(done), generation]() mutable {
-			const auto t = weak.lock();
-			if (!t) {
-				return;
-			}
-			--t->pending;
-			if (generation == t->generation) {
-				done(t, std::move(r));
-			}
-			refresh_tabs();
-			push_status(*t);
-		});
-	});
-}
 
 auto app::active() const -> std::shared_ptr<tab>
 {
@@ -280,6 +185,7 @@ void app::show(const tab &t)
 	set_page(page_browse);
 	push_scope(t);
 	push_entry(t);
+	push_edit(t);
 	push_status(t);
 }
 
@@ -346,43 +252,6 @@ void app::push_tree(tab &t)
 	assign(*t.tree_model, std::move(rows));
 }
 
-void app::push_attributes(tab &t)
-{
-	const auto shown_rows = filter_rows(t.rows, t.attribute_filter);
-	std::vector<AttrRow> rows;
-	for (std::size_t i = 0; i < shown_rows.size(); ++i) {
-		const auto &r = shown_rows[i];
-		if (i == 0 || shown_rows[i - 1].group != r.group) {
-			const auto count =
-			  std::ranges::count_if(shown_rows, [&r](const auto &o) { return o.group == r.group && o.first; });
-			const bool collapsed = r.group == section::operational && !t.operational_open;
-			rows.push_back({
-			  .binary = false,
-			  .collapsed = collapsed,
-			  .count = static_cast<int>(count),
-			  .first = false,
-			  .full = {},
-			  .header = true,
-			  .name = slint::SharedString(section_title(r.group)),
-			  .value = {},
-			});
-		}
-		if (r.group == section::operational && !t.operational_open) {
-			continue;
-		}
-		rows.push_back({
-		  .binary = r.binary,
-		  .collapsed = false,
-		  .count = 0,
-		  .first = r.first,
-		  .full = slint::SharedString(r.full),
-		  .header = false,
-		  .name = slint::SharedString(r.name),
-		  .value = slint::SharedString(r.value),
-		});
-	}
-	assign(*t.attribute_model, std::move(rows));
-}
 
 void app::refresh_tabs()
 {
@@ -483,6 +352,9 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  }
 		  t->entry_loading = false;
 		  if (!e) {
+			  t->has_current = false;
+			  t->edit.reset();
+			  push_edit(*t);
 			  t->rows.clear();
 			  t->entry_title = rdn_label(dn);
 			  t->entry_initials = "?";
@@ -492,6 +364,13 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 			  push_entry(*t);
 			  fail(*t, e.error());
 			  return;
+		  }
+		  t->current = *e;
+		  t->has_current = true;
+		  if (t->editing) {
+			  t->edit.emplace(e->user, t->schema);
+			  t->edit_error.clear();
+			  t->conflict = false;
 		  }
 		  t->rows = attribute_rows(e->user, &e->operational);
 		  t->entry_title = display_name(e->user);
@@ -516,6 +395,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  assign(*t->class_model, std::move(classes));
 		  push_attributes(*t);
 		  push_entry(*t);
+		  push_edit(*t);
 		  set_status(*t, std::format("{} attributes", std::ranges::count_if(t->rows, &attribute_row::first)));
 	  });
 }
@@ -872,15 +752,17 @@ void app::submit()
 	b.set_form_busy(true);
 	run(
 	  t,
-	  [p](std::unique_ptr<session> &s) -> ldap::result<std::vector<std::string>> {
+	  [p](std::unique_ptr<session> &s)
+		-> ldap::result<std::pair<std::vector<std::string>, std::shared_ptr<const directory_schema>>> {
 		  auto opened = session::open(p);
 		  if (!opened) {
 			  return std::unexpected(std::move(opened.error()));
 		  }
 		  s = std::make_unique<session>(std::move(*opened));
-		  return s->roots();
+		  return std::pair{ s->roots(), s->schema() };
 	  },
-	  [this, p, name, save, remember](const std::shared_ptr<tab> &t, ldap::result<std::vector<std::string>> roots) {
+	  [this, p, name, save, remember](const std::shared_ptr<tab> &t,
+		ldap::result<std::pair<std::vector<std::string>, std::shared_ptr<const directory_schema>>> roots) {
 		  const auto &b = ui_->global<Browser>();
 		  connecting_.reset();
 		  b.set_form_busy(false);
@@ -891,7 +773,8 @@ void app::submit()
 			  retire(t);
 			  return;
 		  }
-		  connected(t, *roots);
+		  t->schema = roots->second;
+		  connected(t, roots->first);
 		  if (save) {
 			  save_profile(t, p, name.empty() ? t->title : name, remember);
 		  }
