@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Renders docs/screenshots/*.png offscreen against the test slapd:
+#   tests/run_test_server.sh tests/screenshots.sh
+# Needs ImageMagick (magick) for PPM to PNG.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+app="$root/build/coro-ldap-browser"
+out="$root/docs/screenshots"
+work="$root/build/screenshots"
+mkdir -p "$out" "$work"
+profiles="$work/profiles.conf"
+rm -f "$profiles"
+
+server=(ldap://localhost:"$BROWSER_TEST_PORT" -D "$BROWSER_TEST_BIND_DN" -w "$BROWSER_TEST_PASSWORD"
+	--allow-cleartext --name "Example Corp" --profiles "$profiles")
+photo="uid=jdoe,ou=people,dc=example,dc=org"
+
+shoot() {
+	local name="$1"
+	shift
+	"$app" "${server[@]}" --screenshot "$work/$name.ppm" "$@" > /dev/null
+	magick "$work/$name.ppm" -strip -define png:compression-level=9 "$out/$name.png"
+	echo "$out/$name.png"
+}
+
+shoot browse-light --scene browse --select "$photo"
+shoot browse-dark --scene browse --select "$photo" --dark
+shoot search --scene search --search "o" --select "cn=Zoë\\, the second,ou=people,dc=example,dc=org"
+cat >> "$profiles" <<CONF
+
+[profile]
+name=Production
+security=ldaps
+host=ldap.example.com
+port=
+auth=scram-sha-256
+username=reader
+verify_certificate=1
+remember_password=0
+CONF
+shoot welcome --scene welcome
+shoot connect --scene connect
+cp -f "$out/browse-light.png" "$root/screenshot.png"

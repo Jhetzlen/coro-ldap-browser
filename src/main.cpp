@@ -27,7 +27,9 @@ struct options
 	std::filesystem::path profiles = browser::default_profiles_path();
 	std::string screenshot{};
 	std::string select{};
-	bool screenshot_form = false;
+	std::string scene{ "browse" };
+	std::string search{};
+	bool dark = false;
 };
 
 [[noreturn]] void usage(std::string_view problem)
@@ -35,10 +37,11 @@ struct options
 	if (!problem.empty()) {
 		std::cerr << "coro-ldap-browser: " << problem << '\n';
 	}
-	std::cerr << "usage: coro-ldap-browser [URL] [-D binddn] [-w password] [-Y EXTERNAL|SCRAM-SHA-256] [-U user]\n"
-				 "         [-b base] [-Z] [--allow-cleartext] [--insecure] [--ca file] [--cert file --key file]\n"
-				 "         [--name tab] [--profiles file] [--connect] [--dump] [--screenshot file.ppm [--select dn | "
-				 "--screenshot-form]]\n";
+	std::cerr
+	  << "usage: coro-ldap-browser [URL] [-D binddn] [-w password] [-Y EXTERNAL|SCRAM-SHA-256] [-U user]\n"
+		 "         [-b base] [-Z] [--allow-cleartext] [--insecure] [--ca file] [--cert file --key file]\n"
+		 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
+		 "         [--screenshot file.ppm [--scene welcome|connect|browse|search] [--select dn] [--search text]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
 
@@ -115,8 +118,12 @@ auto parse_args(int argc, char **argv) -> options
 			o.dump = true;
 		} else if (a == "--screenshot") {
 			o.screenshot = value();
-		} else if (a == "--screenshot-form") {
-			o.screenshot_form = true;
+		} else if (a == "--scene") {
+			o.scene = value();
+		} else if (a == "--search") {
+			o.search = value();
+		} else if (a == "--dark") {
+			o.dark = true;
 		} else if (a == "--select") {
 			o.select = value();
 		} else if (a == "-h" || a == "--help") {
@@ -130,53 +137,65 @@ auto parse_args(int argc, char **argv) -> options
 	return o;
 }
 
-// The --screenshot steps, each once the previous one's work is done: the
-// given connection, a second anonymous one, a search there, then back to the
-// first tab with --select shown in the tree. --screenshot-form: the connect
-// form showing its inline errors instead.
+// The --screenshot scenes, each step once the previous one's work is done.
+// welcome: the start page; connect: a filled-in form; browse: the given
+// connection and a second, anonymous one, with --select shown in the first;
+// search: a search for --search in the first connection.
 auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::function<void()>>
 {
-	if (o.screenshot_form) {
-		return {
-			[&a, &o] {
-				a.fill_form(o.params, o.name);
-				a.submit();
-			},
-			[&a, &o] {
-				a.new_connection();
-				auto p = o.params;
-				p.password.clear();
-				p.security = transport::ldaps;
-				a.fill_form(p, "");
-				a.submit();
-			},
-		};
+	using step = std::function<void()>;
+	if (o.scene == "welcome") {
+		return { [&a] { a.show_welcome(); } };
 	}
-	return {
+	if (o.scene == "connect") {
+		return { [&a] {
+			a.new_connection();
+			a.fill_form(
+			  {
+				.security = transport::ldaps,
+				.host = "ldap.staging.example.org",
+				.auth = auth_method::simple,
+				.bind_dn = "cn=Jürgen Müller,ou=people,dc=example,dc=org",
+				.password = "correct horse",
+				.ca_file = "/etc/ssl/certs/example-ca.pem",
+				.base_dn = "dc=example,dc=org",
+			  },
+			  "Staging");
+		} };
+	}
+	std::vector<step> steps{
 		[&a, &o] {
 			a.fill_form(o.params, o.name);
 			a.submit();
 		},
-		[&a, &o] {
+	};
+	if (o.scene == "browse") {
+		steps.emplace_back([&a, &o] {
 			a.new_connection();
 			auto anonymous = o.params;
 			anonymous.auth = auth_method::anonymous;
 			anonymous.bind_dn.clear();
 			anonymous.password.clear();
-			a.fill_form(anonymous, "anonymous");
+			a.fill_form(anonymous, "Public directory");
 			a.submit();
-		},
-		[&a] {
-			a.window()->global<Browser>().set_search_filter("(objectClass=inetOrgPerson)");
+		});
+		steps.emplace_back([&a] { a.activate(0); });
+	}
+	if (o.scene == "search") {
+		steps.emplace_back([&a, &o] {
+			a.set_search_text(o.search);
 			a.search();
-		},
-		[&a] { a.activate(0); },
-		[&a, &o] {
-			if (!o.select.empty()) {
-				a.reveal(o.select);
-			}
-		},
-	};
+		});
+	}
+	steps.emplace_back([&a, &o] {
+		if (!o.select.empty()) {
+			a.reveal(o.select);
+		}
+	});
+	if (o.scene == "search") {
+		steps.emplace_back([&a] { a.window()->global<Browser>().set_left_tab(1); });
+	}
+	return steps;
 }
 
 }// namespace
@@ -187,12 +206,15 @@ auto main(int argc, char **argv) -> int
 	if (o.dump) {
 		return browser::dump(o.params, std::cout, std::cerr);
 	}
-	if (!o.screenshot.empty() && !browser::headless::install(1200, 780)) {
+	if (!o.screenshot.empty() && !browser::headless::install(1280, 800)) {
 		std::cerr << "coro-ldap-browser: --screenshot needs Slint's software renderer\n";
 		return 1;
 	}
 
 	browser::app a(AppWindow::create(), o.profiles, browser::make_system_secret_store());
+	if (o.dark) {
+		a.window()->invoke_set_dark(true);
+	}
 	if (o.screenshot.empty()) {
 		if (o.connect) {
 			a.fill_form(o.params, o.name);
@@ -214,7 +236,7 @@ auto main(int argc, char **argv) -> int
 			steps[next++]();
 			return;
 		}
-		status = browser::headless::save_ppm(o.screenshot) && (o.screenshot_form || a.tab_count() == 2) ? 0 : 1;
+		status = browser::headless::save_ppm(o.screenshot) && (o.scene != "browse" || a.tab_count() == 2) ? 0 : 1;
 		std::cout << std::string_view(a.window()->global<Browser>().get_status()) << '\n';
 		slint::quit_event_loop();
 	});

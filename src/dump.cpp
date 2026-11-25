@@ -16,12 +16,17 @@ namespace {
 	{
 		const std::string indent(static_cast<std::size_t>(depth) * 2, ' ');
 		out << indent << label << '\n';
-		auto e = s.read(dn, false);
+		auto e = s.read(dn);
 		if (!e) {
 			err << dn << ": " << explain(e.error()).summary << '\n';
 			return false;
 		}
-		for (const auto &row : attribute_rows(*e)) {
+		if (const auto *classes = e->user.find("objectClass")) {
+			for (const auto &c : *classes) {
+				out << indent << "    objectClass: " << c << '\n';
+			}
+		}
+		for (const auto &row : attribute_rows(e->user)) {
 			out << indent << "    " << row.name << (row.binary ? ":: " : ": ") << row.value << '\n';
 		}
 		auto children = s.children(dn);

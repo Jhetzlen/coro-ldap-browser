@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <ranges>
 #include <utility>
 
@@ -56,6 +57,12 @@ namespace {
 			}
 		}
 		return false;
+	}
+
+	auto iequals_ascii(std::string_view a, std::string_view b) noexcept -> bool
+	{
+		const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
+		return std::ranges::equal(a, b, [&lower](char x, char y) { return lower(x) == lower(y); });
 	}
 
 }// namespace
@@ -126,8 +133,7 @@ auto format_value(std::string_view type, std::string_view value) -> display_valu
 	if (has_binary_option(type) || !is_text(value)) {
 		const auto media = sniff_media_type(value);
 		return {
-			.text = media.empty() ? std::format("<{} bytes>", value.size())
-								  : std::format("<{} bytes, {}>", value.size(), media),
+			.text = std::format("{} · {} bytes", media.empty() ? std::string_view("binary") : media, value.size()),
 			.full = base64(value),
 			.binary = true,
 		};
@@ -145,23 +151,270 @@ auto format_value(std::string_view type, std::string_view value) -> display_valu
 	return shown;
 }
 
-auto attribute_rows(const ldap::entry &e) -> std::vector<attribute_row>
+auto attribute_rows(const ldap::entry &user, const ldap::entry *operational) -> std::vector<attribute_row>
 {
 	std::vector<attribute_row> rows;
-	for (const auto &a : e.attributes) {
-		bool first = true;
-		for (const auto &v : a.values) {
-			auto shown = format_value(a.type.name(), v);
-			rows.push_back({
-			  .name = std::string(a.type.name()),
-			  .value = std::move(shown.text),
-			  .full = std::move(shown.full),
-			  .binary = shown.binary,
-			  .first = std::exchange(first, false),
-			});
+	const auto add = [&rows](const ldap::entry &e, bool is_operational) {
+		for (const auto &a : e.attributes) {
+			if (!is_operational && iequals_ascii(a.type.name(), "objectClass")) {
+				continue;
+			}
+			bool first = true;
+			for (const auto &v : a.values) {
+				auto shown = format_value(a.type.name(), v);
+				rows.push_back({
+				  .name = std::string(a.type.name()),
+				  .value = std::move(shown.text),
+				  .full = std::move(shown.full),
+				  .binary = shown.binary,
+				  .first = std::exchange(first, false),
+				  .group = is_operational ? section::operational : section_of(a.type.name()),
+				});
+			}
+		}
+	};
+	add(user, false);
+	if (operational != nullptr) {
+		add(*operational, true);
+	}
+	std::ranges::stable_sort(rows, {}, &attribute_row::group);
+	return rows;
+}
+
+auto section_of(std::string_view attribute) noexcept -> section
+{
+	struct named
+	{
+		std::string_view name;
+		section group;
+	};
+	static constexpr named known[] = {
+		{ "cn", section::identity },
+		{ "commonName", section::identity },
+		{ "sn", section::identity },
+		{ "surname", section::identity },
+		{ "givenName", section::identity },
+		{ "displayName", section::identity },
+		{ "initials", section::identity },
+		{ "uid", section::identity },
+		{ "userid", section::identity },
+		{ "title", section::identity },
+		{ "description", section::identity },
+		{ "o", section::identity },
+		{ "ou", section::identity },
+		{ "dc", section::identity },
+		{ "employeeNumber", section::identity },
+		{ "employeeType", section::identity },
+		{ "departmentNumber", section::identity },
+		{ "preferredLanguage", section::identity },
+		{ "jpegPhoto", section::identity },
+		{ "photo", section::identity },
+		{ "uidNumber", section::identity },
+		{ "gidNumber", section::identity },
+		{ "homeDirectory", section::identity },
+		{ "loginShell", section::identity },
+		{ "gecos", section::identity },
+		{ "mail", section::contact },
+		{ "telephoneNumber", section::contact },
+		{ "mobile", section::contact },
+		{ "homePhone", section::contact },
+		{ "facsimileTelephoneNumber", section::contact },
+		{ "pager", section::contact },
+		{ "postalAddress", section::contact },
+		{ "postalCode", section::contact },
+		{ "street", section::contact },
+		{ "l", section::contact },
+		{ "st", section::contact },
+		{ "c", section::contact },
+		{ "postOfficeBox", section::contact },
+		{ "homePostalAddress", section::contact },
+		{ "labeledURI", section::contact },
+		{ "roomNumber", section::contact },
+		{ "physicalDeliveryOfficeName", section::contact },
+		{ "member", section::membership },
+		{ "uniqueMember", section::membership },
+		{ "memberUid", section::membership },
+		{ "memberOf", section::membership },
+		{ "owner", section::membership },
+		{ "manager", section::membership },
+		{ "secretary", section::membership },
+		{ "seeAlso", section::membership },
+		{ "roleOccupant", section::membership },
+		{ "userPassword", section::security },
+		{ "authPassword", section::security },
+		{ "userCertificate", section::security },
+		{ "userSMIMECertificate", section::security },
+		{ "userPKCS12", section::security },
+		{ "sshPublicKey", section::security },
+		{ "objectSid", section::security },
+		{ "shadowLastChange", section::security },
+		{ "shadowMax", section::security },
+		{ "shadowWarning", section::security },
+		{ "shadowExpire", section::security },
+	};
+	const std::string_view base = attribute.substr(0, attribute.find(';'));
+	for (const auto &k : known) {
+		if (iequals_ascii(k.name, base)) {
+			return k.group;
 		}
 	}
-	return rows;
+	if (base.size() > 3 && (iequals_ascii(base.substr(0, 3), "pwd") || iequals_ascii(base.substr(0, 3), "krb"))) {
+		return section::security;
+	}
+	return section::other;
+}
+
+auto section_title(section s) noexcept -> std::string_view
+{
+	switch (s) {
+	case section::identity:
+		return "Identity";
+	case section::contact:
+		return "Contact";
+	case section::membership:
+		return "Membership";
+	case section::security:
+		return "Security";
+	case section::other:
+		return "Other";
+	case section::operational:
+		return "Operational";
+	}
+	return {};
+}
+
+auto kind_of(const std::pmr::vector<std::pmr::string> *object_classes) -> entry_kind
+{
+	if (object_classes == nullptr) {
+		return entry_kind::other;
+	}
+	const auto has = [object_classes](std::initializer_list<std::string_view> names) {
+		return std::ranges::any_of(*object_classes, [names](const auto &oc) {
+			return std::ranges::any_of(names, [&oc](std::string_view n) { return iequals_ascii(oc, n); });
+		});
+	};
+	if (has({ "person", "inetOrgPerson", "organizationalPerson", "posixAccount", "user" })) {
+		return entry_kind::person;
+	}
+	if (has({ "groupOfNames", "groupOfUniqueNames", "posixGroup", "group", "groupOfMembers" })) {
+		return entry_kind::group;
+	}
+	if (has({ "organizationalUnit", "organization", "container" })) {
+		return entry_kind::unit;
+	}
+	if (has({ "domain", "dcObject", "domainDNS", "country", "locality" })) {
+		return entry_kind::domain;
+	}
+	return entry_kind::other;
+}
+
+auto kind_of_dn(std::string_view dn) -> entry_kind
+{
+	auto parsed = ldap::dn::parse(dn);
+	if (!parsed || parsed->empty() || parsed->rdns().front().avas.empty()) {
+		return entry_kind::domain;
+	}
+	const std::string_view type = parsed->rdns().front().avas.front().type.name();
+	if (iequals_ascii(type, "dc") || iequals_ascii(type, "c") || iequals_ascii(type, "l")) {
+		return entry_kind::domain;
+	}
+	if (iequals_ascii(type, "ou") || iequals_ascii(type, "o")) {
+		return entry_kind::unit;
+	}
+	return entry_kind::other;
+}
+
+auto display_name(const ldap::entry &e) -> std::string
+{
+	for (const auto *type : { "displayName", "cn" }) {
+		if (const auto *v = e.find(type); v != nullptr && !v->empty() && is_text(v->front())) {
+			return std::string(v->front());
+		}
+	}
+	const std::string label = rdn_label(e.dn);
+	const auto eq = label.find('=');
+	return eq == std::string::npos ? label : label.substr(eq + 1);
+}
+
+auto initials(std::string_view name) -> std::string
+{
+	std::string out;
+	int taken = 0;
+	bool at_word = true;
+	for (std::size_t i = 0; i < name.size() && taken < 2;) {
+		const std::size_t n = std::max<std::size_t>(1, utf8_length(name, i));
+		const std::string_view cp = name.substr(i, n);
+		const bool separator = cp == " " || cp == "-" || cp == "." || cp == "," || cp == "_" || cp == "(";
+		if (at_word && !separator) {
+			std::string letter(cp);
+			if (letter.size() == 1 && letter[0] >= 'a' && letter[0] <= 'z') {
+				letter[0] = static_cast<char>(letter[0] - ('a' - 'A'));
+			}
+			out += letter;
+			++taken;
+		}
+		at_word = separator;
+		i += n;
+	}
+	return out.empty() ? std::string("?") : out;
+}
+
+auto avatar_slot(std::string_view name) noexcept -> int
+{
+	std::uint32_t h = 2166136261U;
+	for (const char c : name) {
+		h = (h ^ static_cast<unsigned char>(c)) * 16777619U;
+	}
+	return static_cast<int>(h % 8U);
+}
+
+auto parent_text(std::string_view dn) -> std::string
+{
+	auto parsed = ldap::dn::parse(dn);
+	if (!parsed || parsed->rdns().size() < 2) {
+		return {};
+	}
+	return std::string(parsed->parent().to_string());
+}
+
+auto quick_filter(std::string_view text) -> std::string
+{
+	const std::size_t start = text.find_first_not_of(' ');
+	if (start == std::string_view::npos) {
+		return "(objectClass=*)";
+	}
+	text = text.substr(start, text.find_last_not_of(' ') - start + 1);
+	if (text.starts_with('(')) {
+		return std::string(text);
+	}
+	std::string value;
+	for (const char c : text) {
+		switch (c) {
+		case '*':
+			value += "\\2a";
+			break;
+		case '(':
+			value += "\\28";
+			break;
+		case ')':
+			value += "\\29";
+			break;
+		case '\\':
+			value += "\\5c";
+			break;
+		case '\0':
+			value += "\\00";
+			break;
+		default:
+			value += c;
+		}
+	}
+	std::string out = "(|";
+	for (const auto *type : { "cn", "sn", "givenName", "displayName", "uid", "mail", "ou" }) {
+		out += std::format("({}=*{}*)", type, value);
+	}
+	out += ')';
+	return out;
 }
 
 auto filter_rows(const std::vector<attribute_row> &rows, std::string_view needle) -> std::vector<attribute_row>
@@ -222,7 +475,8 @@ void dit_tree::reset(const std::vector<std::string> &roots)
 {
 	roots_.clear();
 	for (const auto &dn : roots) {
-		roots_.push_back(std::make_unique<node>(node{ .dn = dn, .label = dn.empty() ? rdn_label(dn) : dn }));
+		roots_.push_back(
+		  std::make_unique<node>(node{ .dn = dn, .label = dn.empty() ? rdn_label(dn) : dn, .kind = kind_of_dn(dn) }));
 	}
 }
 
@@ -273,7 +527,7 @@ void dit_tree::set_children(std::string_view dn, std::vector<tree_child> childre
 	for (auto &c : children) {
 		auto label = rdn_label(c.dn);
 		n->children.push_back(std::make_unique<node>(
-		  node{ .dn = std::move(c.dn), .label = std::move(label), .has_children = c.has_children }));
+		  node{ .dn = std::move(c.dn), .label = std::move(label), .has_children = c.has_children, .kind = c.kind }));
 	}
 	std::ranges::sort(n->children, {}, [](const auto &c) -> const std::string & { return c->label; });
 	n->loading = false;
@@ -341,7 +595,7 @@ auto dit_tree::reveal(std::string_view dn) -> reveal_result
 		n = next->get();
 		chain.pop_back();
 	}
-	return { .visible = true };
+	return { .visible = true, .dn = n->dn };
 }
 
 void dit_tree::flatten(const node &n, int depth, std::vector<tree_row> &out)
@@ -350,6 +604,7 @@ void dit_tree::flatten(const node &n, int depth, std::vector<tree_row> &out)
 	  .dn = n.dn,
 	  .label = n.label,
 	  .depth = depth,
+	  .kind = n.kind,
 	  .expandable = n.has_children != false,
 	  .expanded = n.expanded,
 	  .loading = n.loading,

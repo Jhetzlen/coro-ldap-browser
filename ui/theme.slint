@@ -1,0 +1,123 @@
+import { Palette } from "std-widgets.slint";
+
+// Design tokens, light and dark. `dark` follows the system until toggled.
+export global Theme {
+    in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+
+    // Surfaces
+    out property <color> background: dark ? #0e1014 : #f5f6f8;
+    out property <color> sidebar: dark ? #121419 : #eceef2;
+    out property <color> surface: dark ? #171a20 : #ffffff;
+    out property <color> elevated: dark ? #2b303a : #ffffff;
+    out property <color> sunken: dark ? #13161b : #f3f4f7;
+    out property <color> border: dark ? #262a33 : #e3e6eb;
+    out property <color> border-strong: dark ? #353a45 : #d3d7de;
+    out property <color> hover: dark ? #ffffff0d : #1a1f2e0a;
+    out property <color> pressed: dark ? #ffffff17 : #1a1f2e14;
+
+    // Text
+    out property <color> text: dark ? #e7e9ee : #171a21;
+    out property <color> text-secondary: dark ? #a3a9b5 : #565d6b;
+    out property <color> text-muted: dark ? #6c7380 : #8b919c;
+
+    // Accent and status
+    out property <color> accent: dark ? #8b8cf5 : #5b5bd6;
+    out property <color> accent-hover: dark ? #9d9ef8 : #4c4cc4;
+    out property <color> accent-soft: dark ? #8b8cf526 : #5b5bd61a;
+    out property <color> on-accent: #ffffff;
+    out property <color> success: dark ? #4cc38a : #23935f;
+    out property <color> success-soft: dark ? #4cc38a24 : #23935f1a;
+    out property <color> warning: dark ? #f0b44c : #b7790d;
+    out property <color> warning-soft: dark ? #f0b44c24 : #e5a1201f;
+    out property <color> danger: dark ? #f07183 : #d1384f;
+    out property <color> danger-soft: dark ? #f0718324 : #d1384f14;
+
+    // Entry kinds: person, group, unit, domain, other
+    out property <[color]> kind-colors: dark
+        ? [#9b9cf7, #4fc7b6, #e8b04f, #6fa8f5, #8b919c]
+        : [#5b5bd6, #12a08b, #c98a12, #3a7bd5, #8b919c];
+    // Avatars
+    out property <[color]> avatar-colors: dark
+        ? [#6366d8, #0e9f8a, #c2780f, #2f74c9, #b8487d, #7a5bd0, #3f8f3f, #b0503a]
+        : [#5b5bd6, #12a08b, #d0831a, #3a7bd5, #c64d86, #7c5cd6, #3f9142, #c2563e];
+
+    // Spacing, radii, type
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-5: 24px;
+    out property <length> space-6: 32px;
+    out property <length> radius-sm: 6px;
+    out property <length> radius-md: 8px;
+    out property <length> radius-lg: 12px;
+    out property <length> text-xs: 11px;
+    out property <length> text-sm: 12px;
+    out property <length> text-md: 13px;
+    out property <length> text-lg: 15px;
+    out property <length> text-xl: 18px;
+    out property <length> text-2xl: 24px;
+    out property <string> mono: "JetBrains Mono";
+}
+
+export global Icons {
+    out property <image> server: @image-url("icons/server.svg");
+    out property <image> database: @image-url("icons/database.svg");
+    out property <image> plus: @image-url("icons/plus.svg");
+    out property <image> search: @image-url("icons/search.svg");
+    out property <image> refresh: @image-url("icons/refresh-cw.svg");
+    out property <image> copy: @image-url("icons/copy.svg");
+    out property <image> lock: @image-url("icons/lock.svg");
+    out property <image> unlock: @image-url("icons/lock-open.svg");
+    out property <image> person: @image-url("icons/user.svg");
+    out property <image> group: @image-url("icons/users.svg");
+    out property <image> folder: @image-url("icons/folder.svg");
+    out property <image> domain: @image-url("icons/globe.svg");
+    out property <image> entry: @image-url("icons/file.svg");
+    out property <image> key: @image-url("icons/key-round.svg");
+    out property <image> eye: @image-url("icons/eye.svg");
+    out property <image> eye-off: @image-url("icons/eye-off.svg");
+    out property <image> close: @image-url("icons/x.svg");
+    out property <image> chevron-right: @image-url("icons/chevron-right.svg");
+    out property <image> chevron-down: @image-url("icons/chevron-down.svg");
+    out property <image> sun: @image-url("icons/sun.svg");
+    out property <image> moon: @image-url("icons/moon.svg");
+    out property <image> settings: @image-url("icons/settings.svg");
+    out property <image> sliders: @image-url("icons/sliders-horizontal.svg");
+    out property <image> alert: @image-url("icons/alert-circle.svg");
+    out property <image> check: @image-url("icons/check.svg");
+    out property <image> logout: @image-url("icons/log-out.svg");
+    out property <image> trash: @image-url("icons/trash.svg");
+    out property <image> network: @image-url("icons/network.svg");
+    out property <image> shield: @image-url("icons/shield.svg");
+    out property <image> picture: @image-url("icons/image.svg");
+    out property <image> info: @image-url("icons/info.svg");
+
+    // By entry kind: other, person, group, unit, domain (entry_kind's order).
+    out property <[image]> kinds: [
+        @image-url("icons/file.svg"),
+        @image-url("icons/user.svg"),
+        @image-url("icons/users.svg"),
+        @image-url("icons/folder.svg"),
+        @image-url("icons/globe.svg"),
+    ];
+}
+
+// entry_kind (other, person, group, unit, domain) to Theme.kind-colors' order.
+export global Kinds {
+    public pure function color(kind: int) -> color {
+        if kind == 1 {
+            return Theme.kind-colors[0];
+        }
+        if kind == 2 {
+            return Theme.kind-colors[1];
+        }
+        if kind == 3 {
+            return Theme.kind-colors[2];
+        }
+        if kind == 4 {
+            return Theme.kind-colors[3];
+        }
+        return Theme.kind-colors[4];
+    }
+}

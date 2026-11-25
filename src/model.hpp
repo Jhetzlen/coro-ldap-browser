@@ -5,6 +5,7 @@
 #include "jhetz/ldap/entry.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -14,6 +15,13 @@
 namespace browser {
 
 namespace ldap = jhetz::ldap;
+
+// What an entry is, from its objectClass values, for its icon.
+enum class entry_kind : std::uint8_t { other, person, group, unit, domain };
+
+[[nodiscard]] auto kind_of(const std::pmr::vector<std::pmr::string> *object_classes) -> entry_kind;
+// From the leftmost RDN's type alone (dc, ou, o, c...), when objectClass is unknown.
+[[nodiscard]] auto kind_of_dn(std::string_view dn) -> entry_kind;
 
 // Well-formed UTF-8 with no control characters other than tab, CR and LF.
 [[nodiscard]] auto is_text(std::string_view value) noexcept -> bool;
@@ -36,6 +44,12 @@ inline constexpr std::size_t max_line_chars = 200;
 
 [[nodiscard]] auto format_value(std::string_view type, std::string_view value) -> display_value;
 
+// The sections of the entry view, in display order.
+enum class section : std::uint8_t { identity, contact, membership, security, other, operational };
+
+[[nodiscard]] auto section_of(std::string_view attribute) noexcept -> section;
+[[nodiscard]] auto section_title(section s) noexcept -> std::string_view;
+
 // One row per value; `first` marks an attribute's first value.
 struct attribute_row
 {
@@ -44,9 +58,27 @@ struct attribute_row
 	std::string full{};
 	bool binary = false;
 	bool first = true;
+	section group = section::other;
 };
 
-[[nodiscard]] auto attribute_rows(const ldap::entry &e) -> std::vector<attribute_row>;
+// The rows of `user` (objectClass left out) then of `operational`, ordered by
+// section, attributes in server order within one.
+[[nodiscard]] auto attribute_rows(const ldap::entry &user, const ldap::entry *operational = nullptr)
+  -> std::vector<attribute_row>;
+
+// displayName, else cn, else the leftmost RDN's value.
+[[nodiscard]] auto display_name(const ldap::entry &e) -> std::string;
+// Up to two capital initials of `name`'s words ("JM" for "Jürgen Müller").
+[[nodiscard]] auto initials(std::string_view name) -> std::string;
+// A stable colour slot in 0..7 for `name`.
+[[nodiscard]] auto avatar_slot(std::string_view name) noexcept -> int;
+// The parent's DN text, empty for a single RDN.
+[[nodiscard]] auto parent_text(std::string_view dn) -> std::string;
+
+// The search box's text as a filter: an RFC 4515 filter as given if it starts
+// with '(', else a substring search over common naming attributes.
+[[nodiscard]] auto quick_filter(std::string_view text) -> std::string;
+
 // The rows whose attribute name contains `needle`, ignoring ASCII case.
 [[nodiscard]] auto filter_rows(const std::vector<attribute_row> &rows, std::string_view needle)
   -> std::vector<attribute_row>;
@@ -64,6 +96,7 @@ struct tree_child
 {
 	std::string dn{};
 	std::optional<bool> has_children{};
+	entry_kind kind = entry_kind::other;
 };
 
 struct tree_row
@@ -71,6 +104,7 @@ struct tree_row
 	std::string dn{};
 	std::string label{};
 	int depth = 0;
+	entry_kind kind = entry_kind::other;
 	bool expandable = false;
 	bool expanded = false;
 	bool loading = false;
@@ -82,6 +116,7 @@ struct reveal_result
 {
 	bool visible = false;
 	std::string load{};
+	std::string dn{};// once visible: the DN as the tree spells it
 };
 
 enum class toggle_result {
@@ -119,6 +154,7 @@ class dit_tree
 		std::string dn{};
 		std::string label{};
 		std::optional<bool> has_children{};
+		entry_kind kind = entry_kind::other;
 		bool loaded = false;
 		bool expanded = false;
 		bool loading = false;

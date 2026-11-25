@@ -1,7 +1,9 @@
 #include "app.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <format>
+#include <span>
 #include <utility>
 
 namespace browser {
@@ -41,6 +43,27 @@ namespace {
 		return {};
 	}
 
+	constexpr int page_welcome = 0;
+	constexpr int page_form = 1;
+	constexpr int page_browse = 2;
+
+	auto auth_label(auth_method a) -> std::string_view
+	{
+		switch (a) {
+		case auth_method::anonymous:
+			return "Anonymous";
+		case auth_method::simple:
+			return "Password";
+		case auth_method::external:
+			return "Certificate";
+		case auth_method::scram:
+			return "SCRAM";
+		case auth_method::gssapi:
+			return "Kerberos";
+		}
+		return {};
+	}
+
 	constexpr ldap::search_scope scopes[] = {
 		ldap::search_scope::base_object,
 		ldap::search_scope::single_level,
@@ -71,23 +94,33 @@ struct app::tab
 	std::string selected{};
 	std::string reveal_target{};
 	bool entry_loading = false;
+	bool operational_open = false;
+
+	std::string entry_title{};
+	std::string entry_initials{};
+	int entry_slot = 0;
+	entry_kind entry_kind_ = entry_kind::other;
+	slint::Image entry_photo{};
+	bool entry_has_photo = false;
+	std::vector<std::string> entry_classes{};
 
 	std::string status{};
+	std::string error{};
 	std::string details{};
-	bool error = false;
 	bool searched = false;
 	std::string note{};
 
+	std::string search_text{};
 	std::string search_base{};
-	std::string search_filter{ "(objectClass=*)" };
 	int scope = 2;
+	bool show_advanced = false;
 	int left_tab = 0;
-	bool operational = false;
 	std::string attribute_filter{};
 
 	std::shared_ptr<slint::VectorModel<TreeRow>> tree_model = std::make_shared<slint::VectorModel<TreeRow>>();
 	std::shared_ptr<slint::VectorModel<AttrRow>> attribute_model = std::make_shared<slint::VectorModel<AttrRow>>();
-	std::shared_ptr<slint::VectorModel<slint::SharedString>> result_model =
+	std::shared_ptr<slint::VectorModel<ResultRow>> result_model = std::make_shared<slint::VectorModel<ResultRow>>();
+	std::shared_ptr<slint::VectorModel<slint::SharedString>> class_model =
 	  std::make_shared<slint::VectorModel<slint::SharedString>>();
 };
 
@@ -95,21 +128,21 @@ app::app(slint::ComponentHandle<AppWindow> ui,
   std::filesystem::path profiles_file,
   std::unique_ptr<secret_store> secrets)
   : ui_(std::move(ui)), profiles_file_(std::move(profiles_file)), profiles_(load_profiles(profiles_file_)),
-	tab_model_(std::make_shared<slint::VectorModel<TabInfo>>()),
-	profile_model_(std::make_shared<slint::VectorModel<slint::SharedString>>()), secrets_(std::move(secrets))
+	tab_model_(std::make_shared<slint::VectorModel<ConnectionInfo>>()),
+	profile_model_(std::make_shared<slint::VectorModel<ProfileCard>>()), secrets_(std::move(secrets))
 {
 	const auto &b = ui_->global<Browser>();
-	b.set_tabs(tab_model_);
+	b.set_connections(tab_model_);
 	b.set_profiles(profile_model_);
 	b.set_gssapi_available(gssapi_available());
 	push_profiles();
 
-	b.on_tab_selected([this](int i) { activate(static_cast<std::size_t>(i)); });
-	b.on_tab_closed([this](int i) { close_tab(static_cast<std::size_t>(i)); });
+	b.on_connection_selected([this](int i) { activate(static_cast<std::size_t>(i)); });
+	b.on_connection_closed([this](int i) { close_tab(static_cast<std::size_t>(i)); });
 	b.on_new_connection([this] { new_connection(); });
 	b.on_form_submit([this] { submit(); });
 	b.on_form_cancel([this] { cancel_form(); });
-	b.on_profile_selected([this](int i) { select_profile(i); });
+	b.on_profile_opened([this](int i) { open_profile(i); });
 	b.on_profile_deleted([this](int i) { delete_profile(i); });
 
 	const auto with_active = [this](auto f) {
@@ -128,17 +161,24 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		continue_reveal(t);
 	}));
 	b.on_run_search([this] { search(); });
-	b.on_operational_changed(with_active([this](const auto &t) {
-		stash(*t);
-		if (!t->selected.empty()) {
-			select(t, t->selected);
-		}
-	}));
 	b.on_attribute_filter_changed(with_active([this](const auto &t) {
 		stash(*t);
 		push_attributes(*t);
 	}));
+	b.on_section_toggled(with_active([this](const auto &t, const slint::SharedString &name) {
+		if (std::string_view(name) == section_title(section::operational)) {
+			t->operational_open = !t->operational_open;
+			push_attributes(*t);
+		}
+	}));
+	b.on_error_dismissed(with_active([this](const auto &t) {
+		t->error.clear();
+		t->details.clear();
+		push_status(*t);
+		refresh_tabs();
+	}));
 	reset_form();
+	set_page(profiles_.empty() ? page_form : page_welcome);
 }
 
 app::~app()
@@ -198,8 +238,10 @@ auto app::active() const -> std::shared_ptr<tab>
 auto app::shown(const tab &t) const -> bool
 {
 	const auto a = active();
-	return a.get() == &t && !ui_->global<Browser>().get_show_form();
+	return a.get() == &t && ui_->global<Browser>().get_page() == page_browse;
 }
+
+void app::set_page(int page) { ui_->global<Browser>().set_page(page); }
 
 void app::show(const tab &t)
 {
@@ -207,13 +249,15 @@ void app::show(const tab &t)
 	b.set_tree(t.tree_model);
 	b.set_attributes(t.attribute_model);
 	b.set_results(t.result_model);
+	b.set_entry_classes(t.class_model);
+	b.set_search_text(slint::SharedString(t.search_text));
 	b.set_search_base(slint::SharedString(t.search_base));
-	b.set_search_filter(slint::SharedString(t.search_filter));
 	b.set_search_scope(t.scope);
+	b.set_show_advanced(t.show_advanced);
 	b.set_left_tab(t.left_tab);
-	b.set_show_operational(t.operational);
 	b.set_attribute_filter(slint::SharedString(t.attribute_filter));
-	b.set_show_form(false);
+	set_page(page_browse);
+	push_entry(t);
 	push_status(t);
 }
 
@@ -223,11 +267,11 @@ void app::stash(tab &t)
 		return;
 	}
 	const auto &b = ui_->global<Browser>();
+	t.search_text = to_string(b.get_search_text());
 	t.search_base = to_string(b.get_search_base());
-	t.search_filter = to_string(b.get_search_filter());
 	t.scope = std::clamp(b.get_search_scope(), 0, 2);
+	t.show_advanced = b.get_show_advanced();
 	t.left_tab = b.get_left_tab();
-	t.operational = b.get_show_operational();
 	t.attribute_filter = to_string(b.get_attribute_filter());
 }
 
@@ -241,11 +285,25 @@ void app::push_status(const tab &t)
 	b.set_busy(t.pending > 0);
 	b.set_entry_loading(t.entry_loading);
 	b.set_status(slint::SharedString(t.status));
-	b.set_status_details(slint::SharedString(t.details));
-	b.set_status_error(t.error);
+	b.set_error(slint::SharedString(t.error));
+	b.set_error_details(slint::SharedString(t.details));
 	b.set_searched(t.searched);
 	b.set_search_note(slint::SharedString(t.note));
 	b.set_left_tab(t.left_tab);
+}
+
+void app::push_entry(const tab &t)
+{
+	if (active().get() != &t) {
+		return;
+	}
+	const auto &b = ui_->global<Browser>();
+	b.set_entry_title(slint::SharedString(t.entry_title));
+	b.set_entry_initials(slint::SharedString(t.entry_initials));
+	b.set_entry_slot(t.entry_slot);
+	b.set_entry_kind(static_cast<int>(t.entry_kind_));
+	b.set_entry_photo(t.entry_photo);
+	b.set_entry_has_photo(t.entry_has_photo);
 }
 
 void app::push_tree(tab &t)
@@ -257,6 +315,7 @@ void app::push_tree(tab &t)
 		  .dn = slint::SharedString(r.dn),
 		  .expandable = r.expandable,
 		  .expanded = r.expanded,
+		  .kind = static_cast<int>(r.kind),
 		  .label = slint::SharedString(r.label),
 		  .loading = r.loading,
 		});
@@ -266,12 +325,35 @@ void app::push_tree(tab &t)
 
 void app::push_attributes(tab &t)
 {
+	const auto shown_rows = filter_rows(t.rows, t.attribute_filter);
 	std::vector<AttrRow> rows;
-	for (auto &r : filter_rows(t.rows, t.attribute_filter)) {
+	for (std::size_t i = 0; i < shown_rows.size(); ++i) {
+		const auto &r = shown_rows[i];
+		if (i == 0 || shown_rows[i - 1].group != r.group) {
+			const auto count =
+			  std::ranges::count_if(shown_rows, [&r](const auto &o) { return o.group == r.group && o.first; });
+			const bool collapsed = r.group == section::operational && !t.operational_open;
+			rows.push_back({
+			  .binary = false,
+			  .collapsed = collapsed,
+			  .count = static_cast<int>(count),
+			  .first = false,
+			  .full = {},
+			  .header = true,
+			  .name = slint::SharedString(section_title(r.group)),
+			  .value = {},
+			});
+		}
+		if (r.group == section::operational && !t.operational_open) {
+			continue;
+		}
 		rows.push_back({
 		  .binary = r.binary,
+		  .collapsed = false,
+		  .count = 0,
 		  .first = r.first,
 		  .full = slint::SharedString(r.full),
+		  .header = false,
 		  .name = slint::SharedString(r.name),
 		  .value = slint::SharedString(r.value),
 		});
@@ -281,19 +363,32 @@ void app::push_attributes(tab &t)
 
 void app::refresh_tabs()
 {
-	std::vector<TabInfo> infos;
+	std::vector<ConnectionInfo> infos;
 	for (const auto &t : tabs_) {
-		infos.push_back({ .busy = t->pending > 0, .error = t->error, .title = slint::SharedString(t->title) });
+		const int security = t->params.security == transport::ldapi ? 2 : uses_tls(t->params.security) ? 1 : 0;
+		infos.push_back({
+		  .busy = t->pending > 0,
+		  .error = !t->error.empty(),
+		  .identity = slint::SharedString(identity(t->params)),
+		  .initials = slint::SharedString(initials(t->title)),
+		  .security = security,
+		  .server = slint::SharedString(server_url(t->params)),
+		  .slot = avatar_slot(t->title),
+		  .title = slint::SharedString(t->title),
+		});
 	}
 	assign(*tab_model_, std::move(infos));
-	ui_->global<Browser>().set_active_tab(active_);
+	ui_->global<Browser>().set_active(active_);
 }
 
 void app::set_status(tab &t, std::string text, bool error, std::string details)
 {
-	t.status = std::move(text);
-	t.error = error;
-	t.details = std::move(details);
+	if (error) {
+		t.error = std::move(text);
+		t.details = std::move(details);
+	} else {
+		t.status = std::move(text);
+	}
 	push_status(t);
 	refresh_tabs();
 }
@@ -358,21 +453,47 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 	push_status(*t);
 	run(
 	  t,
-	  [dn, operational = t->operational](std::unique_ptr<session> &s) { return s->read(dn, operational); },
-	  [this, dn](const std::shared_ptr<tab> &t, ldap::result<ldap::entry> e) {
+	  [dn](std::unique_ptr<session> &s) { return s->read(dn); },
+	  [this, dn](const std::shared_ptr<tab> &t, ldap::result<entry_data> e) {
 		  if (dn != t->selected) {
 			  return;
 		  }
 		  t->entry_loading = false;
 		  if (!e) {
 			  t->rows.clear();
+			  t->entry_title = rdn_label(dn);
+			  t->entry_initials = "?";
+			  t->entry_has_photo = false;
+			  assign(*t->class_model, {});
 			  push_attributes(*t);
+			  push_entry(*t);
 			  fail(*t, e.error());
 			  return;
 		  }
-		  t->rows = attribute_rows(*e);
+		  t->rows = attribute_rows(e->user, &e->operational);
+		  t->entry_title = display_name(e->user);
+		  t->entry_initials = initials(t->entry_title);
+		  t->entry_slot = avatar_slot(t->entry_title);
+		  t->entry_kind_ = kind_of(e->user.find("objectClass"));
+		  t->entry_has_photo = false;
+		  if (const auto *photo = e->user.find("jpegPhoto"); photo != nullptr && !photo->empty()) {
+			  const auto &bytes = photo->front();
+			  t->entry_photo = slint::Image::load_from_data(
+				std::span(reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size()));
+			  t->entry_has_photo = t->entry_photo.size().width > 0;
+		  }
+		  std::vector<slint::SharedString> classes;
+		  if (const auto *oc = e->user.find("objectClass")) {
+			  for (const auto &c : *oc) {
+				  if (c != "top") {
+					  classes.emplace_back(c);
+				  }
+			  }
+		  }
+		  assign(*t->class_model, std::move(classes));
 		  push_attributes(*t);
-		  set_status(*t, std::format("{}: {} values", rdn_label(dn), t->rows.size()));
+		  push_entry(*t);
+		  set_status(*t, std::format("{} attributes", std::ranges::count_if(t->rows, &attribute_row::first)));
 	  });
 }
 
@@ -381,7 +502,8 @@ void app::continue_reveal(const std::shared_ptr<tab> &t)
 	const auto step = t->tree.reveal(t->reveal_target);
 	push_tree(*t);
 	if (step.visible) {
-		const std::string dn = std::exchange(t->reveal_target, {});
+		t->reveal_target.clear();
+		const std::string &dn = step.dn;
 		t->left_tab = 0;
 		if (dn != t->selected) {
 			select(t, dn);
@@ -464,9 +586,10 @@ void app::search()
 		return;
 	}
 	stash(*t);
+	const std::string base = t->search_base.empty() && !t->roots.empty() ? t->roots.front() : t->search_base;
 	run(
 	  t,
-	  [base = t->search_base, scope = scopes[t->scope], filter = t->search_filter](
+	  [base, scope = scopes[t->scope], filter = quick_filter(t->search_text)](
 		std::unique_ptr<session> &s) { return s->search(base, scope, filter); },
 	  [this](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
 		  t->left_tab = 1;
@@ -478,15 +601,22 @@ void app::search()
 			  return;
 		  }
 		  t->note = hits->note;
-		  set_status(
-			*t, hits->dns.empty() ? std::string("No results") : std::format("{} entries found", hits->dns.size()));
-		  std::vector<slint::SharedString> rows;
-		  for (const auto &dn : hits->dns) {
-			  rows.emplace_back(dn);
+		  set_status(*t,
+			hits->entries.empty() ? std::string("No results") : std::format("{} entries found", hits->entries.size()));
+		  std::vector<ResultRow> rows;
+		  for (const auto &e : hits->entries) {
+			  rows.push_back({
+				.dn = slint::SharedString(e.dn),
+				.kind = static_cast<int>(e.kind),
+				.label = slint::SharedString(rdn_label(e.dn)),
+				.parent = slint::SharedString(parent_text(e.dn)),
+			  });
 		  }
 		  assign(*t->result_model, std::move(rows));
 	  });
 }
+
+void app::set_search_text(std::string_view text) { ui_->global<Browser>().set_search_text(slint::SharedString(text)); }
 
 void app::close_tab(std::size_t index)
 {
@@ -496,23 +626,24 @@ void app::close_tab(std::size_t index)
 	if (const auto a = active()) {
 		stash(*a);
 	}
+	const bool browsing = ui_->global<Browser>().get_page() == page_browse;
 	const auto closing = tabs_[index];
 	tabs_.erase(tabs_.begin() + static_cast<std::ptrdiff_t>(index));
 	retire(closing);
 	if (tabs_.empty()) {
 		active_ = -1;
 		refresh_tabs();
-		new_connection();
+		if (browsing) {
+			show_welcome();
+		}
 		return;
 	}
 	if (active_ >= static_cast<int>(index)) {
 		active_ = std::max(0, active_ - 1);
 	}
-	if (ui_->global<Browser>().get_show_form()) {
-		refresh_tabs();
-		return;
+	if (browsing) {
+		show(*tabs_[static_cast<std::size_t>(active_)]);
 	}
-	show(*tabs_[static_cast<std::size_t>(active_)]);
 	refresh_tabs();
 }
 
@@ -579,6 +710,14 @@ void app::reset_form()
 	b.set_form_remember_password(false);
 }
 
+void app::show_welcome()
+{
+	if (const auto a = active()) {
+		stash(*a);
+	}
+	set_page(profiles_.empty() ? page_form : page_welcome);
+}
+
 void app::new_connection()
 {
 	if (const auto a = active()) {
@@ -587,7 +726,7 @@ void app::new_connection()
 	if (!connecting_) {
 		reset_form();
 	}
-	ui_->global<Browser>().set_show_form(true);
+	set_page(page_form);
 	refresh_tabs();
 }
 
@@ -603,7 +742,9 @@ void app::cancel_form()
 	}
 	if (const auto a = active()) {
 		show(*a);
+		return;
 	}
+	set_page(page_welcome);
 }
 
 void app::submit()
@@ -676,7 +817,7 @@ void app::connected(const std::shared_ptr<tab> &t, const std::vector<std::string
 	push_tree(*t);
 	tabs_.push_back(t);
 	activate(tabs_.size() - 1);
-	set_status(*t, std::format("Connected to {} as {}", server_url(t->params), identity(t->params)));
+	set_status(*t, std::format("Connected as {}", identity(t->params)));
 	if (roots.size() == 1) {
 		toggle(t, roots.front());
 	}
@@ -684,11 +825,26 @@ void app::connected(const std::shared_ptr<tab> &t, const std::vector<std::string
 
 void app::push_profiles()
 {
-	std::vector<slint::SharedString> names;
+	std::vector<ProfileCard> cards;
 	for (const auto &p : profiles_) {
-		names.emplace_back(p.name);
+		cards.push_back({
+		  .auth = slint::SharedString(auth_label(p.params.auth)),
+		  .initials = slint::SharedString(initials(p.name)),
+		  .name = slint::SharedString(p.name),
+		  .server = slint::SharedString(server_url(p.params)),
+		  .slot = avatar_slot(p.name),
+		});
 	}
-	assign(*profile_model_, std::move(names));
+	assign(*profile_model_, std::move(cards));
+}
+
+void app::open_profile(int index)
+{
+	if (const auto a = active()) {
+		stash(*a);
+	}
+	select_profile(index);
+	set_page(page_form);
 }
 
 void app::select_profile(int index)

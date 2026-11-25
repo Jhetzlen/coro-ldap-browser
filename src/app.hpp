@@ -43,6 +43,9 @@ class app
 	void activate(std::size_t index);
 	void search();
 	void reveal(std::string dn);
+	void set_search_text(std::string_view text);
+	// The welcome page, as with no connection open.
+	void show_welcome();
 
   private:
 	struct backend;
@@ -52,11 +55,13 @@ class app
 
 	[[nodiscard]] auto active() const -> std::shared_ptr<tab>;
 	[[nodiscard]] auto shown(const tab &t) const -> bool;
+	void set_page(int page);
 	void show(const tab &t);
 	void stash(tab &t);
 	void push_status(const tab &t);
 	void push_tree(tab &t);
 	void push_attributes(tab &t);
+	void push_entry(const tab &t);
 	void refresh_tabs();
 	void set_status(tab &t, std::string text, bool error = false, std::string details = {});
 	void fail(tab &t, const ldap::error &e);
@@ -75,6 +80,7 @@ class app
 	void cancel_form();
 	void connected(const std::shared_ptr<tab> &t, const std::vector<std::string> &roots);
 	void select_profile(int index);
+	void open_profile(int index);
 	void delete_profile(int index);
 	void save_profile(const std::shared_ptr<tab> &t, const connect_params &p, std::string name, bool remember);
 	void push_profiles();
@@ -86,8 +92,8 @@ class app
 	std::shared_ptr<tab> connecting_;
 	int active_ = -1;
 	int form_generation_ = 0;
-	std::shared_ptr<slint::VectorModel<TabInfo>> tab_model_;
-	std::shared_ptr<slint::VectorModel<slint::SharedString>> profile_model_;
+	std::shared_ptr<slint::VectorModel<ConnectionInfo>> tab_model_;
+	std::shared_ptr<slint::VectorModel<ProfileCard>> profile_model_;
 	// Closed tabs' backends, released off the UI thread.
 	std::vector<std::jthread> closers_;
 	// Touched only on secrets_worker_.

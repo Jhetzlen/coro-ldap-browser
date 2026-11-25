@@ -107,7 +107,7 @@ auto session::children(std::string_view dn) -> ldap::result<std::vector<tree_chi
 	auto found = conn_.search({
 	  .base = std::move(*base),
 	  .scope = ldap::search_scope::single_level,
-	  .attributes = { "hasSubordinates" },
+	  .attributes = { "hasSubordinates", "objectClass" },
 	});
 	if (!found) {
 		return std::unexpected(std::move(found.error()));
@@ -115,7 +115,7 @@ auto session::children(std::string_view dn) -> ldap::result<std::vector<tree_chi
 	std::vector<tree_child> out;
 	out.reserve(found->entries.size());
 	for (const auto &e : found->entries) {
-		tree_child c{ .dn = std::string(e.dn) };
+		tree_child c{ .dn = std::string(e.dn), .kind = kind_of(e.find("objectClass")) };
 		if (const auto *v = e.find("hasSubordinates"); v != nullptr && !v->empty()) {
 			c.has_children = iequals(v->front(), "TRUE");
 		}
@@ -124,28 +124,28 @@ auto session::children(std::string_view dn) -> ldap::result<std::vector<tree_chi
 	return out;
 }
 
-auto session::read(std::string_view dn, bool operational) -> ldap::result<ldap::entry>
+auto session::read(std::string_view dn) -> ldap::result<entry_data>
 {
 	auto base = parse_dn(dn);
 	if (!base) {
 		return std::unexpected(std::move(base.error()));
 	}
-	ldap::string_list attributes{ "*" };
-	if (operational) {
-		attributes.emplace_back("+");
+	entry_data out;
+	for (const auto *attributes : { "*", "+" }) {
+		auto found = conn_.search({
+		  .base = *base,
+		  .scope = ldap::search_scope::base_object,
+		  .attributes = { attributes },
+		});
+		if (!found) {
+			return std::unexpected(std::move(found.error()));
+		}
+		if (found->entries.empty()) {
+			return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", dn));
+		}
+		(std::string_view(attributes) == "*" ? out.user : out.operational) = std::move(found->entries.front());
 	}
-	auto found = conn_.search({
-	  .base = std::move(*base),
-	  .scope = ldap::search_scope::base_object,
-	  .attributes = std::move(attributes),
-	});
-	if (!found) {
-		return std::unexpected(std::move(found.error()));
-	}
-	if (found->entries.empty()) {
-		return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", dn));
-	}
-	return std::move(found->entries.front());
+	return out;
 }
 
 auto session::search(std::string_view base, ldap::search_scope scope, std::string_view filter)
@@ -163,7 +163,7 @@ auto session::search(std::string_view base, ldap::search_scope scope, std::strin
 	  .base = std::move(*b),
 	  .scope = scope,
 	  .filter = std::move(*f),
-	  .attributes = { "1.1" },
+	  .attributes = { "objectClass" },
 	  .size_limit = search_size_limit,
 	});
 	if (!found) {
@@ -171,7 +171,7 @@ auto session::search(std::string_view base, ldap::search_scope scope, std::strin
 	}
 	search_hits hits;
 	for (const auto &e : found->entries) {
-		hits.dns.emplace_back(e.dn);
+		hits.entries.push_back({ .dn = std::string(e.dn), .kind = kind_of(e.find("objectClass")) });
 	}
 	if (!found->is_success()) {
 		hits.note = std::format("Partial result: {}", found->code().message());

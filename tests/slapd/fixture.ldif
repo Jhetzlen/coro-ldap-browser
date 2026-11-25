@@ -22,16 +22,80 @@ objectClass: inetOrgPerson
 uid: jdoe
 cn: John Doe
 sn: Doe
+givenName: John
+displayName: John Doe
+title: Directory Engineer
+telephoneNumber: +1 555 0100
+mobile: +1 555 0199
+l: Springfield
 mail: jdoe@example.org
 mail: john.doe@example.org
 userPassword: jdoe-secret
-jpegPhoto:: /9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U
+jpegPhoto:: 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
+ Y7H5RMCZYQhIAf/9k=
 
 dn: cn=Jürgen Müller,ou=people,dc=example,dc=org
 objectClass: inetOrgPerson
 cn: Jürgen Müller
 sn: Müller
 givenName: Jürgen
+mail: juergen.mueller@example.org
+title: Ingénieur systèmes
+telephoneNumber: +49 30 1234567
 description: 日本語のテキスト, Ελληνικά, emoji 🌍
 
 dn: cn=Zoë\, the second,ou=people,dc=example,dc=org
@@ -44,3 +108,17 @@ objectClass: groupOfNames
 cn: admins
 member: uid=jdoe,ou=people,dc=example,dc=org
 member: cn=Jürgen Müller,ou=people,dc=example,dc=org
+
+dn: cn=Παναγιώτης Κωνσταντινόπουλος-Αλεξανδρόπουλος,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+cn: Παναγιώτης Κωνσταντινόπουλος-Αλεξανδρόπουλος
+sn: Κωνσταντινόπουλος-Αλεξανδρόπουλος
+givenName: Παναγιώτης
+mail: panagiotis@example.org
+
+dn: cn=développeurs,ou=groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: développeurs
+description: Équipe de développement
+member: cn=Jürgen Müller,ou=people,dc=example,dc=org
+member: cn=Zoë\, the second,ou=people,dc=example,dc=org

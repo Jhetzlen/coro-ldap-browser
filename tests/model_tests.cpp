@@ -35,11 +35,11 @@ TEST_CASE("format_value summarizes binary values and keeps their base64")
 	CHECK_FALSE(format_value("cn", "Zoë").binary);
 	const auto photo = format_value("jpegPhoto", "\xFF\xD8\xFF");
 	CHECK(photo.binary);
-	CHECK(photo.text == "<3 bytes, image/jpeg>");
+	CHECK(photo.text == "image/jpeg · 3 bytes");
 	CHECK(photo.full == "/9j/");
 	CHECK(format_value("userCertificate;binary", "text").binary);
 	const auto large = format_value("audio", std::string(500, '\0'));
-	CHECK(large.text == "<500 bytes>");
+	CHECK(large.text == "binary · 500 bytes");
 	CHECK(large.full.size() == 668);
 }
 
@@ -77,20 +77,54 @@ TEST_CASE("same_dn compares DNs, not strings")
 	CHECK_FALSE(same_dn("cn=a,dc=org", "cn=b,dc=org"));
 }
 
-TEST_CASE("attribute_rows gives one row per value")
+TEST_CASE("attribute_rows gives one row per value, grouped by section")
 {
 	ldap::entry e;
 	e.dn = "uid=jdoe,dc=example,dc=org";
 	e.attributes.emplace_back(
+	  ldap::attribute::unchecked("objectClass"), std::initializer_list<std::string_view>{ "inetOrgPerson" });
+	e.attributes.emplace_back(
 	  ldap::attribute::unchecked("mail"), std::initializer_list<std::string_view>{ "a@x", "b@x" });
 	e.attributes.emplace_back(ldap::attribute::unchecked("cn"), std::initializer_list<std::string_view>{ "John" });
-	const auto rows = attribute_rows(e);
-	REQUIRE(rows.size() == 3);
-	CHECK(rows[0].name == "mail");
-	CHECK(rows[0].first);
-	CHECK(rows[1].value == "b@x");
-	CHECK_FALSE(rows[1].first);
-	CHECK(rows[2].name == "cn");
+	e.attributes.emplace_back(ldap::attribute::unchecked("carLicense"), std::initializer_list<std::string_view>{ "X" });
+	ldap::entry op;
+	op.attributes.emplace_back(ldap::attribute::unchecked("entryUUID"), std::initializer_list<std::string_view>{ "u" });
+	const auto rows = attribute_rows(e, &op);
+	REQUIRE(rows.size() == 5);
+	CHECK(rows[0].name == "cn");
+	CHECK(rows[0].group == section::identity);
+	CHECK(rows[1].name == "mail");
+	CHECK(rows[1].first);
+	CHECK(rows[2].value == "b@x");
+	CHECK_FALSE(rows[2].first);
+	CHECK(rows[3].group == section::other);
+	CHECK(rows[4].group == section::operational);
+	CHECK(section_title(rows[4].group) == "Operational");
+	CHECK(display_name(e) == "John");
+	CHECK(kind_of(e.find("objectClass")) == entry_kind::person);
+}
+
+TEST_CASE("entry helpers for the card and the search box")
+{
+	CHECK(initials("Jürgen Müller") == "JM");
+	CHECK(initials("élodie") == "é");
+	CHECK(initials("Παναγιώτης Κωνσταντινόπουλος") == "ΠΚ");
+	CHECK(initials("") == "?");
+	CHECK(avatar_slot("x") == avatar_slot("x"));
+	CHECK(avatar_slot("x") >= 0);
+	CHECK(avatar_slot("x") < 8);
+	CHECK(parent_text("cn=Zoë\\, the second,ou=people,dc=org") == "ou=people,dc=org");
+	CHECK(parent_text("dc=org").empty());
+	CHECK(kind_of_dn("ou=people,dc=org") == entry_kind::unit);
+	CHECK(kind_of_dn("dc=example,dc=org") == entry_kind::domain);
+	CHECK(section_of("userPassword") == section::security);
+	CHECK(section_of("pwdChangedTime") == section::security);
+	CHECK(section_of("MAIL;lang-de") == section::contact);
+	CHECK(quick_filter("  (sn=x) ") == "(sn=x)");
+	CHECK(quick_filter("") == "(objectClass=*)");
+	CHECK(quick_filter("a*(b)") == "(|(cn=*a\\2a\\28b\\29*)(sn=*a\\2a\\28b\\29*)(givenName=*a\\2a\\28b\\29*)"
+								   "(displayName=*a\\2a\\28b\\29*)(uid=*a\\2a\\28b\\29*)(mail=*a\\2a\\28b\\29*)"
+								   "(ou=*a\\2a\\28b\\29*))");
 }
 
 TEST_CASE("rdn_label unescapes the leftmost RDN")
@@ -162,8 +196,9 @@ TEST_CASE("dit_tree reveals an entry, loading its ancestors one at a time")
 	step = t.reveal(target);
 	CHECK(step.load == "ou=people,dc=example,dc=org");
 	t.set_children(step.load, { { .dn = target, .has_children = false } });
-	step = t.reveal(target);
+	step = t.reveal("CN=Jürgen Müller,ou=people,dc=example,dc=org");
 	CHECK(step.visible);
+	CHECK(step.dn == target);
 	const auto rows = t.rows();
 	CHECK(std::ranges::find(rows, target, &tree_row::dn) != rows.end());
 

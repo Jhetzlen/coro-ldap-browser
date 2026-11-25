@@ -1,12 +1,22 @@
 # coro-ldap-browser
 
-A read-only desktop browser for LDAP directories, several at once: each
-connection gets a tab with its own tree, search and entry view. C++23 with the
+A read-only desktop browser for LDAP directories, several at once: each open
+connection has its own tree, search and entry view. C++23 with the
 [Slint](https://slint.dev) UI toolkit, on
 [coro-ldap](https://github.com/Jhetzlen/coro-ldap) (`jhetz::ldap`).
 
 ![screenshot](screenshot.png)
 
+| | |
+|---|---|
+| ![welcome](docs/screenshots/welcome.png) | ![connect](docs/screenshots/connect.png) |
+| ![search](docs/screenshots/search.png) | ![dark](docs/screenshots/browse-dark.png) |
+
+- **Look**: a sidebar of open and saved connections with status dots, a header
+  with the server, identity and a TLS badge, a resizable tree | entry split,
+  entry cards with photo or initials, attributes grouped into sections. Light
+  and dark themes (following the system, toggle in the sidebar), Inter and
+  JetBrains Mono bundled, Lucide icons.
 - **Connections**: `ldap://`, `ldap://` + StartTLS, `ldaps://`, `ldapi://` (Unix socket);
   anonymous, simple bind, SASL EXTERNAL (TLS client certificate or socket peer
   credentials), SASL SCRAM-SHA-256, and SASL GSSAPI when coro-ldap is built with
@@ -16,18 +26,19 @@ connection gets a tab with its own tree, search and entry view. C++23 with the
 - **Saved connections** in `~/.config/coro-ldap-browser/profiles.conf` (no password).
   "Remember the password" puts it in the system keyring (Secret Service on Linux,
   Credential Manager on Windows); without one, it is not saved anywhere.
-- **Tabs**: each connection has its own session and worker thread, so a slow
-  server never holds up another tab or the window. Closing a tab disconnects it.
+- **Connections side by side**: each has its own session and worker thread, so a
+  slow server never holds up another one or the window. Closing one disconnects it.
 - **Tree**: loaded on expand, a spinner per loading node, arrow keys
   (↑↓ move, → expand, ← collapse or go to the parent, Enter toggles), Refresh (F5).
-- **Search**: base, scope (base object, one level, subtree) and an RFC 4515 filter;
-  Enter runs it. Double-click a result, or "Show in tree", to expand the tree to it.
-- **Entry**: attribute name filter, operational attributes (`+`) on demand, one row
-  per value, long values cut to one line with the full text below on click, binary
-  values as `<51 bytes, image/jpeg>` with base64 on demand, copy DN / value (buttons
-  or right-click).
-- **Errors** in one sentence ("Invalid credentials: check the bind DN and password"),
-  the library's full message behind "Details".
+- **Search**: type a word (searched in cn, sn, givenName, displayName, uid, mail, ou)
+  or an RFC 4515 filter, pick the scope, Enter runs it; the base is behind the
+  filter button. Double-click a result, or "Show in tree", to expand the tree to it.
+- **Entry**: name, DN and objectClass chips; attributes in Identity, Contact,
+  Membership, Security and Other sections, operational ones (`+`) in a collapsed
+  section; a name filter; long values cut to one line with the full text on click;
+  binary values as `image/jpeg · 3098 bytes` with base64 on demand; copy on hover.
+- **Errors** in a dismissible banner, one sentence ("Invalid credentials: check the
+  bind DN and password") with the library's full message behind "Details".
 - Full UTF-8 in DNs, values and filters.
 
 ## Layout
@@ -39,7 +50,10 @@ connection gets a tab with its own tree, search and entry view. C++23 with the
 - `src/worker.*`: a thread that runs jobs one at a time
 - `src/app.*`: the UI glue, one tab per connection; `src/main.cpp`: options
 - `src/dump.*`: `--dump`; `src/screenshot.*`: offscreen rendering for `--screenshot`
-- `ui/app.slint`: the window
+- `ui/app.slint`: the window; `ui/theme.slint`: colour, spacing and type tokens, icons;
+  `ui/widgets.slint`: buttons, fields, segmented control, avatar, banner...
+- `ui/icons/` (Lucide, ISC) and `ui/fonts/` (Inter and JetBrains Mono, SIL OFL 1.1),
+  each with its licence file
 - `tests/`: Catch2 tests, and `run_test_server.sh` for a throwaway slapd
 
 The Slint event loop owns the main thread. Every tab has a worker thread for
@@ -76,8 +90,9 @@ build/coro-ldap-browser ldap://localhost:3389 --dump      # the tree and attribu
 Options: `URL`, `-D binddn`, `-w password`, `-Y EXTERNAL|SCRAM-SHA-256|GSSAPI`,
 `-U user`, `-b base`, `-Z` (StartTLS), `--allow-cleartext`, `--insecure`,
 `--ca file`, `--cert file`, `--key file`, `--name tab`, `--profiles file`,
-`--connect`, `--dump`, and `--screenshot file.ppm [--select dn | --screenshot-form]`
-(renders offscreen after opening two tabs; how `screenshot.png` was made).
+`--connect`, `--dump`, `--dark`, and `--screenshot file.ppm [--scene
+welcome|connect|browse|search] [--select dn] [--search text]` (renders offscreen;
+`tests/run_test_server.sh tests/screenshots.sh` makes `docs/screenshots/`).
 
 ## Tests
 

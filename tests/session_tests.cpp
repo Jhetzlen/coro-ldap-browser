@@ -116,6 +116,7 @@ TEST_CASE("session lists children with hasSubordinates")
 	auto children = s->children("dc=example,dc=org");
 	REQUIRE(children);
 	CHECK(children->size() == 3);
+	CHECK(has(*children, "ou=groups,dc=example,dc=org")->kind == entry_kind::unit);
 	const auto *people = has(*children, "ou=people,dc=example,dc=org");
 	REQUIRE(people != nullptr);
 	CHECK(people->has_children == true);
@@ -128,29 +129,29 @@ TEST_CASE("session reads UTF-8 and binary values")
 {
 	auto s = session::open(admin());
 	REQUIRE(s);
-	auto e = s->read("cn=Jürgen Müller,ou=people,dc=example,dc=org", false);
+	auto e = s->read("cn=Jürgen Müller,ou=people,dc=example,dc=org");
 	REQUIRE(e);
-	REQUIRE(e->find("sn") != nullptr);
-	CHECK(e->find("sn")->front() == "Müller");
-	CHECK(e->find("description")->front() == "日本語のテキスト, Ελληνικά, emoji 🌍");
-	CHECK(e->find("entryUUID") == nullptr);
+	REQUIRE(e->user.find("sn") != nullptr);
+	CHECK(e->user.find("sn")->front() == "Müller");
+	CHECK(e->user.find("description")->front() == "日本語のテキスト, Ελληνικά, emoji 🌍");
+	CHECK(e->user.find("entryUUID") == nullptr);
+	CHECK(e->operational.find("entryUUID") != nullptr);
+	CHECK(display_name(e->user) == "Jürgen Müller");
 
-	auto op = s->read("cn=Jürgen Müller,ou=people,dc=example,dc=org", true);
-	REQUIRE(op);
-	CHECK(op->find("entryUUID") != nullptr);
-
-	auto jdoe = s->read("uid=jdoe,ou=people,dc=example,dc=org", false);
+	auto jdoe = s->read("uid=jdoe,ou=people,dc=example,dc=org");
 	REQUIRE(jdoe);
-	const auto rows = attribute_rows(*jdoe);
+	const auto rows = attribute_rows(jdoe->user, &jdoe->operational);
+	CHECK(rows.front().group == section::identity);
+	CHECK(rows.back().group == section::operational);
 	CHECK(std::ranges::count(rows, std::string("mail"), &attribute_row::name) == 2);
 	const auto photo = std::ranges::find(rows, std::string("jpegPhoto"), &attribute_row::name);
 	REQUIRE(photo != rows.end());
 	CHECK(photo->binary);
-	CHECK(photo->value == "<51 bytes, image/jpeg>");
+	CHECK(photo->value.starts_with("image/jpeg · "));
 
-	auto big = s->read("cn=binary,ou=people,dc=example,dc=org", false);
+	auto big = s->read("cn=binary,ou=people,dc=example,dc=org");
 	REQUIRE(big);
-	CHECK(format_value("audio", big->find("audio")->front()).text == "<300 bytes>");
+	CHECK(format_value("audio", big->user.find("audio")->front()).text == "binary · 300 bytes");
 }
 
 TEST_CASE("session searches with a UTF-8 filter")
@@ -159,12 +160,17 @@ TEST_CASE("session searches with a UTF-8 filter")
 	REQUIRE(s);
 	auto hits = s->search("dc=example,dc=org", ldap::search_scope::whole_subtree, "(sn=müller)");
 	REQUIRE(hits);
-	CHECK(hits->dns == std::vector<std::string>{ "cn=Jürgen Müller,ou=people,dc=example,dc=org" });
+	REQUIRE(hits->entries.size() == 1);
+	CHECK(hits->entries.front().dn == "cn=Jürgen Müller,ou=people,dc=example,dc=org");
+	CHECK(hits->entries.front().kind == entry_kind::person);
+	auto quick = s->search("dc=example,dc=org", ldap::search_scope::whole_subtree, quick_filter("MÜLL"));
+	REQUIRE(quick);
+	CHECK(quick->entries.size() == 1);
 	CHECK(hits->note.empty());
 
 	auto all = s->search("ou=people,dc=example,dc=org", parse_scope("one"), "");
 	REQUIRE(all);
-	CHECK(all->dns.size() == 4);
+	CHECK(all->entries.size() == 5);
 
 	auto bad = s->search("dc=example,dc=org", ldap::search_scope::whole_subtree, "(sn=");
 	REQUIRE_FALSE(bad);
@@ -175,7 +181,7 @@ TEST_CASE("session errors read as one sentence")
 {
 	auto s = session::open(admin());
 	REQUIRE(s);
-	auto missing = s->read("cn=nobody,dc=example,dc=org", false);
+	auto missing = s->read("cn=nobody,dc=example,dc=org");
 	REQUIRE_FALSE(missing);
 	const auto why = explain(missing.error());
 	CHECK(why.summary == "No such entry (the closest existing one is dc=example,dc=org)");
@@ -216,7 +222,7 @@ TEST_CASE("session binds over StartTLS and ldaps, verifying the certificate")
 		REQUIRE(validate(p).ok());
 		auto s = session::open(p);
 		REQUIRE(s);
-		CHECK(s->read("dc=example,dc=org", false));
+		CHECK(s->read("dc=example,dc=org"));
 	}
 	auto untrusted = tls(transport::ldaps);
 	untrusted.ca_file.clear();
@@ -287,10 +293,10 @@ TEST_CASE("sessions on their own workers progress independently")
 		auto s = session::open(good);
 		auto all =
 		  s ? s->search("dc=example,dc=org", ldap::search_scope::whole_subtree, "") : std::unexpected(s.error());
-		good_done.set_value(all ? all->dns.size() : 0);
+		good_done.set_value(all ? all->entries.size() : 0);
 	});
 	auto slow_result = slow_done.get_future();
-	CHECK(good_done.get_future().get() == 9);
+	CHECK(good_done.get_future().get() == 11);
 	CHECK(bad_done.get_future().get() == "Invalid credentials: check the bind DN and password");
 	CHECK(slow_result.wait_for(std::chrono::milliseconds(200)) == std::future_status::timeout);
 	hanging.close();
@@ -309,6 +315,6 @@ TEST_CASE("dump prints the tree with its attributes")
 	CHECK(text.find("\n  ou=Équipe\n") != std::string::npos);
 	CHECK(text.find("\n    cn=Zoë, the second\n") != std::string::npos);
 	CHECK(text.find("description: 日本語のテキスト") != std::string::npos);
-	CHECK(text.find("audio:: <300 bytes>") != std::string::npos);
+	CHECK(text.find("audio:: binary · 300 bytes") != std::string::npos);
 	CHECK(err.str().empty());
 }

@@ -16,9 +16,16 @@
 
 namespace browser {
 
+// An entry's user attributes ("*") and operational ones ("+"), read apart.
+struct entry_data
+{
+	ldap::entry user{};
+	ldap::entry operational{};
+};
+
 struct search_hits
 {
-	std::vector<std::string> dns{};
+	std::vector<tree_child> entries{};
 	// Why the result is incomplete (a limit, references); empty if complete.
 	std::string note{};
 };
@@ -36,8 +43,8 @@ class session
 
 	// One-level search, (objectClass=*), asking only for hasSubordinates.
 	[[nodiscard]] auto children(std::string_view dn) -> ldap::result<std::vector<tree_child>>;
-	// Base-object read: user attributes, plus operational ones if asked.
-	[[nodiscard]] auto read(std::string_view dn, bool operational) -> ldap::result<ldap::entry>;
+	// Base-object reads of the user, then the operational attributes.
+	[[nodiscard]] auto read(std::string_view dn) -> ldap::result<entry_data>;
 	[[nodiscard]] auto search(std::string_view base, ldap::search_scope scope, std::string_view filter)
 	  -> ldap::result<search_hits>;
 
