@@ -1,4 +1,4 @@
-import { Button, CheckBox, ComboBox, LineEdit, ListView, Spinner, TabWidget, GroupBox, Palette } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ListView, Spinner, TabWidget, TextEdit, Palette } from "std-widgets.slint";
 
 export struct TreeRow {
     depth: int,
@@ -12,18 +12,495 @@ export struct TreeRow {
 export struct AttrRow {
     binary: bool,
     first: bool,
+    full: string,
     name: string,
     value: string,
 }
 
+export struct TabInfo {
+    busy: bool,
+    error: bool,
+    title: string,
+}
+
+export struct FormErrors {
+    auth: string,
+    base-dn: string,
+    bind-dn: string,
+    host: string,
+    password: string,
+    port: string,
+    tls: string,
+    username: string,
+}
+
+// Everything C++ reads and writes; the connection view shows the active tab.
+export global Browser {
+    // Tabs
+    in property <[TabInfo]> tabs;
+    in property <int> active-tab: -1;
+    in property <bool> show-form: true;
+    callback tab-selected(int);
+    callback tab-closed(int);
+    callback new-connection();
+
+    // Connect form
+    in property <[string]> profiles;
+    in-out property <int> profile-index: -1;
+    in-out property <string> form-name;
+    in-out property <int> form-security;// plain, StartTLS, ldaps, ldapi
+    in-out property <string> form-host;
+    in-out property <string> form-port;
+    in-out property <int> form-auth;// anonymous, simple, EXTERNAL, SCRAM, GSSAPI
+    in-out property <string> form-bind-dn;
+    in-out property <string> form-username;
+    in-out property <string> form-authz-id;
+    in-out property <string> form-password;
+    in-out property <bool> form-allow-cleartext;
+    in-out property <bool> form-verify: true;
+    in-out property <string> form-ca-file;
+    in-out property <string> form-cert-file;
+    in-out property <string> form-key-file;
+    in-out property <string> form-base-dn;
+    in-out property <bool> form-save: true;
+    in-out property <bool> form-remember-password;
+    in property <FormErrors> form-errors;
+    in property <bool> form-busy;
+    in property <string> form-message;
+    in property <string> form-details;
+    in property <bool> gssapi-available;
+    callback form-submit();
+    callback form-cancel();
+    callback profile-selected(int);
+    callback profile-deleted(int);
+
+    // The active connection
+    in property <[TreeRow]> tree;
+    in property <[AttrRow]> attributes;
+    in property <[string]> results;
+    in property <string> selected-dn;
+    in property <bool> busy;
+    in property <bool> entry-loading;
+    in property <string> status;
+    in property <string> status-details;
+    in property <bool> status-error;
+    in property <bool> searched;
+    in property <string> search-note;
+    in-out property <string> search-base;
+    in-out property <int> search-scope: 2;// base, one level, subtree
+    in-out property <string> search-filter: "(objectClass=*)";
+    in-out property <int> left-tab;
+    in-out property <bool> show-operational;
+    in-out property <string> attribute-filter;
+    callback toggle-node(string);
+    callback select-entry(string);
+    callback tree-key(string);
+    callback refresh();
+    callback reveal(string);
+    callback run-search();
+    callback operational-changed();
+    callback attribute-filter-changed();
+}
+
+component Caption inherits Text {
+    font-size: 11px;
+    color: Palette.foreground.with-alpha(0.7);
+}
+
+component ErrorText inherits Text {
+    font-size: 11px;
+    color: #c62828;
+    wrap: word-wrap;
+}
+
+// A labelled input with an inline error below it.
 component Field inherits VerticalLayout {
     in property <string> label;
+    in property <string> error;
     spacing: 2px;
     alignment: start;
-    Text {
+    Caption {
         text: root.label;
-        font-size: 11px;
-        color: Palette.foreground.with-alpha(0.7);
+    }
+    @children
+    if root.error != "": ErrorText {
+        text: root.error;
+    }
+}
+
+component Link inherits Text {
+    callback clicked();
+    color: area.has-hover ? Palette.accent-background.brighter(0.2) : Palette.accent-background;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component TabBar inherits Rectangle {
+    height: 34px;
+    background: Palette.alternate-background;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: 2px;
+        for tab[i] in Browser.tabs: Rectangle {
+            property <bool> active: !Browser.show-form && i == Browser.active-tab;
+            width: min(240px, max(120px, label.preferred-width + 60px));
+            background: active ? Palette.background : area.has-hover ? Palette.background.with-alpha(0.5) : transparent;
+            border-radius: 4px;
+            area := TouchArea {
+                clicked => { Browser.tab-selected(i); }
+            }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 4px;
+                spacing: 6px;
+                if tab.busy: Spinner {
+                    indeterminate: true;
+                    width: 14px;
+                }
+                if tab.error && !tab.busy: Text {
+                    text: "●";
+                    color: #c62828;
+                    vertical-alignment: center;
+                }
+                label := Text {
+                    text: tab.title;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    font-weight: active ? 600 : 400;
+                    horizontal-stretch: 1;
+                }
+                Rectangle {
+                    width: 22px;
+                    border-radius: 3px;
+                    background: close.has-hover ? Palette.border : transparent;
+                    Text {
+                        text: "×";
+                        font-size: 16px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    close := TouchArea {
+                        clicked => { Browser.tab-closed(i); }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            width: plus-label.preferred-width + 20px;
+            border-radius: 4px;
+            background: Browser.show-form ? Palette.background : plus.has-hover ? Palette.background.with-alpha(0.5) : transparent;
+            plus-label := Text {
+                text: "+ New connection";
+                vertical-alignment: center;
+                font-weight: Browser.show-form ? 600 : 400;
+            }
+            plus := TouchArea {
+                clicked => { Browser.new-connection(); }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+component ConnectPage inherits Rectangle {
+    property <bool> tls: Browser.form-security == 1 || Browser.form-security == 2;
+    property <bool> ldapi: Browser.form-security == 3;
+    property <bool> password-auth: Browser.form-auth == 1 || Browser.form-auth == 3;
+
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 16px;
+
+        // Saved connections
+        VerticalLayout {
+            width: 240px;
+            spacing: 6px;
+            Text {
+                text: "Saved connections";
+                font-weight: 600;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                border-width: 1px;
+                border-color: Palette.border;
+                border-radius: 4px;
+                if Browser.profiles.length == 0: Text {
+                    x: 10px;
+                    y: 10px;
+                    width: parent.width - 20px;
+                    text: "None yet. Tick \"Save this connection\" to keep one here.";
+                    wrap: word-wrap;
+                    color: Palette.foreground.with-alpha(0.6);
+                }
+                ListView {
+                    for name[i] in Browser.profiles: Rectangle {
+                        height: 30px;
+                        background: i == Browser.profile-index ? Palette.selection-background : pick.has-hover ? Palette.alternate-background : transparent;
+                        pick := TouchArea {
+                            clicked => { Browser.profile-selected(i); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 4px;
+                            Text {
+                                text: name;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                                color: i == Browser.profile-index ? Palette.selection-foreground : Palette.foreground;
+                            }
+                            Rectangle {
+                                width: 52px;
+                                Text {
+                                    text: "Delete";
+                                    font-size: 11px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    color: i == Browser.profile-index ? Palette.selection-foreground : Palette.foreground.with-alpha(0.6);
+                                }
+                                TouchArea {
+                                    clicked => { Browser.profile-deleted(i); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // The form
+        VerticalLayout {
+            horizontal-stretch: 1;
+            VerticalLayout {
+                spacing: 10px;
+                alignment: start;
+                Text {
+                    text: Browser.tabs.length == 0 ? "Not connected — create a connection" : "New connection";
+                    font-size: 20px;
+                    font-weight: 600;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Field {
+                        label: "Security";
+                        width: 250px;
+                        ComboBox {
+                            model: ["ldap:// (plain)", "ldap:// + StartTLS", "ldaps:// (TLS)", "ldapi:// (Unix socket)"];
+                            current-index <=> Browser.form-security;
+                        }
+                    }
+                    Field {
+                        label: root.ldapi ? "Socket path" : "Host";
+                        error: Browser.form-errors.host;
+                        horizontal-stretch: 1;
+                        LineEdit {
+                            text <=> Browser.form-host;
+                            placeholder-text: root.ldapi ? "/run/slapd/ldapi" : "ldap.example.org";
+                            accepted => { Browser.form-submit(); }
+                        }
+                    }
+                    if !root.ldapi: Field {
+                        label: "Port";
+                        error: Browser.form-errors.port;
+                        horizontal-stretch: 0.2;
+                        LineEdit {
+                            text <=> Browser.form-port;
+                            placeholder-text: Browser.form-security == 2 ? "636" : "389";
+                            accepted => { Browser.form-submit(); }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Field {
+                        label: "Authentication";
+                        error: Browser.form-errors.auth;
+                        width: 320px;
+                        ComboBox {
+                            model: Browser.gssapi-available
+                                ? ["Anonymous", "Simple bind (DN and password)", "SASL EXTERNAL (certificate or socket)", "SASL SCRAM-SHA-256", "SASL GSSAPI (Kerberos)"]
+                                : ["Anonymous", "Simple bind (DN and password)", "SASL EXTERNAL (certificate or socket)", "SASL SCRAM-SHA-256"];
+                            current-index <=> Browser.form-auth;
+                        }
+                    }
+                    if Browser.form-auth == 1: Field {
+                        label: "Bind DN";
+                        error: Browser.form-errors.bind-dn;
+                        horizontal-stretch: 1;
+                        LineEdit {
+                            text <=> Browser.form-bind-dn;
+                            placeholder-text: "cn=admin,dc=example,dc=org";
+                            accepted => { Browser.form-submit(); }
+                        }
+                    }
+                    if Browser.form-auth == 3 || Browser.form-auth == 4: Field {
+                        label: Browser.form-auth == 3 ? "User name" : "Principal (empty: default credentials)";
+                        error: Browser.form-errors.username;
+                        horizontal-stretch: 1;
+                        LineEdit {
+                            text <=> Browser.form-username;
+                            placeholder-text: Browser.form-auth == 3 ? "jdoe" : "jdoe@EXAMPLE.ORG";
+                            accepted => { Browser.form-submit(); }
+                        }
+                    }
+                    if Browser.form-auth == 0: Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    if Browser.form-auth == 2: Caption {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        text: root.ldapi ? "The server identifies you by the socket's peer credentials." : "The server identifies you by your TLS client certificate.";
+                    }
+                }
+
+                if root.password-auth: HorizontalLayout {
+                    spacing: 10px;
+                    Field {
+                        label: "Password";
+                        error: Browser.form-errors.password;
+                        width: 320px;
+                        LineEdit {
+                            text <=> Browser.form-password;
+                            input-type: InputType.password;
+                            accepted => { Browser.form-submit(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        if Browser.form-security == 0 && Browser.form-auth == 1: CheckBox {
+                            text: "Allow cleartext password (no TLS)";
+                            checked <=> Browser.form-allow-cleartext;
+                        }
+                    }
+                }
+
+                if Browser.form-auth >= 2: Field {
+                    label: "Authorization identity (optional, e.g. dn:uid=jdoe,dc=example,dc=org)";
+                    LineEdit {
+                        text <=> Browser.form-authz-id;
+                        accepted => { Browser.form-submit(); }
+                    }
+                }
+
+                if root.tls: VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "TLS";
+                        font-weight: 600;
+                    }
+                    CheckBox {
+                        text: "Verify the server certificate";
+                        checked <=> Browser.form-verify;
+                    }
+                    Field {
+                        label: "CA certificates, PEM (empty: the system store)";
+                        LineEdit {
+                            text <=> Browser.form-ca-file;
+                            placeholder-text: "/etc/ssl/certs/my-ca.pem";
+                        }
+                    }
+                    Field {
+                        error: Browser.form-errors.tls;
+                        label: Browser.form-auth == 2 ? "Client certificate and key, PEM" : "Client certificate and key, PEM (optional)";
+                        HorizontalLayout {
+                            spacing: 10px;
+                            LineEdit {
+                                text <=> Browser.form-cert-file;
+                                placeholder-text: "client.pem";
+                            }
+                            LineEdit {
+                                text <=> Browser.form-key-file;
+                                placeholder-text: "client.key";
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Field {
+                        label: "Base DN (empty: the server's naming contexts)";
+                        error: Browser.form-errors.base-dn;
+                        horizontal-stretch: 1;
+                        LineEdit {
+                            text <=> Browser.form-base-dn;
+                            placeholder-text: "dc=example,dc=org";
+                            accepted => { Browser.form-submit(); }
+                        }
+                    }
+                    Field {
+                        label: "Tab name (optional)";
+                        width: 220px;
+                        LineEdit {
+                            text <=> Browser.form-name;
+                            placeholder-text: "the host name";
+                            accepted => { Browser.form-submit(); }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    CheckBox {
+                        text: "Save this connection";
+                        checked <=> Browser.form-save;
+                    }
+                    if root.password-auth: CheckBox {
+                        text: "Remember the password (system keyring)";
+                        checked <=> Browser.form-remember-password;
+                        enabled: Browser.form-save;
+                    }
+                }
+
+                if Browser.form-message != "": Rectangle {
+                    background: #c628281a;
+                    border-radius: 4px;
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+                        Text {
+                            text: Browser.form-message;
+                            wrap: word-wrap;
+                            color: #c62828;
+                        }
+                        if Browser.form-details != "": Caption {
+                            text: Browser.form-details;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    Button {
+                        text: Browser.form-busy ? "Connecting…" : "Connect";
+                        primary: true;
+                        enabled: !Browser.form-busy;
+                        clicked => { Browser.form-submit(); }
+                    }
+                    if Browser.form-busy || Browser.tabs.length > 0: Button {
+                        text: "Cancel";
+                        clicked => { Browser.form-cancel(); }
+                    }
+                    if Browser.form-busy: Spinner {
+                        indeterminate: true;
+                        width: 20px;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -45,8 +522,13 @@ component TreeItem inherits Rectangle {
         spacing: 4px;
         Rectangle {
             width: 16px;
-            Text {
-                text: root.node.loading ? "…" : !root.node.expandable ? "" : root.node.expanded ? "▾" : "▸";
+            if root.node.loading: Spinner {
+                indeterminate: true;
+                width: 14px;
+                height: 14px;
+            }
+            if !root.node.loading: Text {
+                text: !root.node.expandable ? "" : root.node.expanded ? "▾" : "▸";
                 vertical-alignment: center;
                 horizontal-alignment: center;
                 color: root.selected ? Palette.selection-foreground : Palette.foreground;
@@ -64,191 +546,147 @@ component TreeItem inherits Rectangle {
     }
 }
 
-export component AppWindow inherits Window {
-    title: "coro-ldap browser";
-    preferred-width: 1200px;
-    preferred-height: 760px;
+component Placeholder inherits Text {
+    color: Palette.foreground.with-alpha(0.55);
+    horizontal-alignment: center;
+    vertical-alignment: center;
+    wrap: word-wrap;
+}
 
-    in-out property <string> url: "ldap://localhost";
-    in-out property <bool> start-tls;
-    in-out property <bool> allow-cleartext;
-    in-out property <bool> verify-certificate: true;
-    in-out property <string> bind-dn;
-    in-out property <string> password;
-    in-out property <string> base-dn;
+component ConnectionView inherits VerticalLayout {
+    callback copy(string);
+    property <int> value-index: -1;
+    property <bool> show-base64;
+    property <bool> show-details;
+    padding: 8px;
+    spacing: 8px;
 
-    in property <bool> connected;
-    in property <bool> busy;
-    in property <string> status: "Not connected";
-    in property <bool> status-error;
-
-    in property <[TreeRow]> tree;
-    in property <string> selected-dn;
-    in property <[AttrRow]> attributes;
-    in-out property <bool> show-operational;
-
-    in-out property <string> search-base;
-    in-out property <int> search-scope: 2;
-    in-out property <string> search-filter: "(objectClass=*)";
-    in property <[string]> search-results;
-    in property <string> search-note;
-    in-out property <int> left-tab;
-
-    callback connect();
-    callback disconnect();
-    callback toggle-node(string);
-    callback select-entry(string);
-    callback operational-changed();
-    callback run-search();
-
-    VerticalLayout {
-        padding: 8px;
+    // Search bar
+    HorizontalLayout {
         spacing: 8px;
+        Field {
+            label: "Search base";
+            horizontal-stretch: 2;
+            LineEdit {
+                text <=> Browser.search-base;
+                accepted => { Browser.run-search(); }
+            }
+        }
+        Field {
+            label: "Scope";
+            width: 160px;
+            ComboBox {
+                model: ["Base object", "One level", "Subtree"];
+                current-index <=> Browser.search-scope;
+            }
+        }
+        Field {
+            label: "Filter (press Enter to search)";
+            horizontal-stretch: 3;
+            LineEdit {
+                text <=> Browser.search-filter;
+                placeholder-text: "(&(objectClass=person)(cn=J*))";
+                accepted => { Browser.run-search(); }
+            }
+        }
+        VerticalLayout {
+            alignment: end;
+            Button {
+                text: "Search";
+                clicked => { Browser.run-search(); }
+            }
+        }
+    }
 
-        GroupBox {
-            title: "Connection";
-            vertical-stretch: 0;
-            VerticalLayout {
-                spacing: 6px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    Field {
-                        label: "LDAP URL (ldap://, ldaps://, ldapi://)";
-                        horizontal-stretch: 1;
-                        LineEdit {
-                            text <=> root.url;
-                            enabled: !root.connected;
+    HorizontalLayout {
+        spacing: 8px;
+        vertical-stretch: 1;
+
+        // Tree and results
+        TabWidget {
+            width: 360px;
+            current-index <=> Browser.left-tab;
+            Tab {
+                title: "Directory";
+                VerticalLayout {
+                    HorizontalLayout {
+                        padding: 4px;
+                        spacing: 6px;
+                        Caption {
+                            text: "↑↓ move · → expand · ← collapse";
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Button {
+                            text: "Refresh";
+                            clicked => { Browser.refresh(); }
                         }
                     }
-                    Field {
-                        label: "Bind DN (empty: anonymous)";
-                        horizontal-stretch: 1;
-                        LineEdit {
-                            text <=> root.bind-dn;
-                            enabled: !root.connected;
-                        }
-                    }
-                    Field {
-                        label: "Password";
-                        horizontal-stretch: 1;
-                        LineEdit {
-                            text <=> root.password;
-                            input-type: InputType.password;
-                            enabled: !root.connected;
-                        }
-                    }
-                    Field {
-                        label: "Base DN (empty: namingContexts)";
-                        horizontal-stretch: 1;
-                        LineEdit {
-                            text <=> root.base-dn;
-                            enabled: !root.connected;
-                            accepted => { root.connect(); }
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 16px;
-                    CheckBox {
-                        text: "StartTLS";
-                        checked <=> root.start-tls;
-                        enabled: !root.connected;
-                    }
-                    CheckBox {
-                        text: "Allow password without TLS";
-                        checked <=> root.allow-cleartext;
-                        enabled: !root.connected;
-                    }
-                    CheckBox {
-                        text: "Verify server certificate";
-                        checked <=> root.verify-certificate;
-                        enabled: !root.connected;
-                    }
-                    Rectangle {
-                        horizontal-stretch: 1;
-                    }
-                    Button {
-                        text: root.connected ? "Disconnect" : "Connect";
-                        primary: !root.connected;
-                        clicked => {
-                            if (root.connected) {
-                                root.disconnect();
-                            } else {
-                                root.connect();
+                    keys := FocusScope {
+                        key-pressed(event) => {
+                            if event.text == Key.UpArrow {
+                                Browser.tree-key("up");
+                                return accept;
                             }
-                        }
-                    }
-                }
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 8px;
-            Field {
-                label: "Search base";
-                horizontal-stretch: 2;
-                LineEdit {
-                    text <=> root.search-base;
-                }
-            }
-            Field {
-                label: "Scope";
-                width: 120px;
-                ComboBox {
-                    model: ["base", "one", "sub", "children"];
-                    current-index <=> root.search-scope;
-                }
-            }
-            Field {
-                label: "Filter (RFC 4515)";
-                horizontal-stretch: 3;
-                LineEdit {
-                    text <=> root.search-filter;
-                    accepted => { root.run-search(); }
-                }
-            }
-            VerticalLayout {
-                alignment: end;
-                Button {
-                    text: "Search";
-                    enabled: root.connected;
-                    clicked => { root.run-search(); }
-                }
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 8px;
-            vertical-stretch: 1;
-
-            TabWidget {
-                width: 380px;
-                current-index <=> root.left-tab;
-                Tab {
-                    title: "Directory";
-                    ListView {
-                        for row in root.tree: TreeItem {
-                            node: row;
-                            selected: row.dn == root.selected-dn;
-                            toggle => { root.toggle-node(row.dn); }
-                            select => { root.select-entry(row.dn); }
-                        }
-                    }
-                }
-                Tab {
-                    title: "Search results (\{root.search-results.length})";
-                    VerticalLayout {
-                        if root.search-note != "": Text {
-                            text: root.search-note;
-                            wrap: word-wrap;
-                            color: #b36b00;
+                            if event.text == Key.DownArrow {
+                                Browser.tree-key("down");
+                                return accept;
+                            }
+                            if event.text == Key.RightArrow {
+                                Browser.tree-key("right");
+                                return accept;
+                            }
+                            if event.text == Key.LeftArrow {
+                                Browser.tree-key("left");
+                                return accept;
+                            }
+                            if event.text == Key.Return || event.text == " " {
+                                Browser.tree-key("toggle");
+                                return accept;
+                            }
+                            if event.text == Key.F5 {
+                                Browser.refresh();
+                                return accept;
+                            }
+                            reject
                         }
                         ListView {
-                            for dn in root.search-results: Rectangle {
+                            for row in Browser.tree: TreeItem {
+                                node: row;
+                                selected: row.dn == Browser.selected-dn;
+                                toggle => {
+                                    keys.focus();
+                                    Browser.toggle-node(row.dn);
+                                }
+                                select => {
+                                    keys.focus();
+                                    Browser.select-entry(row.dn);
+                                }
+                            }
+                        }
+                        if Browser.tree.length == 0: Placeholder {
+                            text: "No entries";
+                        }
+                    }
+                }
+            }
+            Tab {
+                title: Browser.searched ? "Search results (\{Browser.results.length})" : "Search results";
+                VerticalLayout {
+                    if Browser.search-note != "": Text {
+                        text: Browser.search-note;
+                        wrap: word-wrap;
+                        color: #b36b00;
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        ListView {
+                            for dn in Browser.results: Rectangle {
                                 height: 24px;
-                                background: dn == root.selected-dn ? Palette.selection-background : hit.has-hover ? Palette.alternate-background : transparent;
+                                background: dn == Browser.selected-dn ? Palette.selection-background : hit.has-hover ? Palette.alternate-background : transparent;
                                 hit := TouchArea {
-                                    clicked => { root.select-entry(dn); }
+                                    clicked => { Browser.select-entry(dn); }
+                                    double-clicked => { Browser.reveal(dn); }
                                 }
                                 Text {
                                     x: 6px;
@@ -256,84 +694,221 @@ export component AppWindow inherits Window {
                                     text: dn;
                                     vertical-alignment: center;
                                     overflow: elide;
-                                    color: dn == root.selected-dn ? Palette.selection-foreground : Palette.foreground;
+                                    color: dn == Browser.selected-dn ? Palette.selection-foreground : Palette.foreground;
                                 }
                             }
                         }
-                    }
-                }
-            }
-
-            VerticalLayout {
-                spacing: 6px;
-                horizontal-stretch: 1;
-                HorizontalLayout {
-                    spacing: 8px;
-                    Field {
-                        label: "Entry";
-                        horizontal-stretch: 1;
-                        LineEdit {
-                            text: root.selected-dn;
-                            read-only: true;
-                            placeholder-text: "Select an entry";
-                        }
-                    }
-                    VerticalLayout {
-                        alignment: end;
-                        CheckBox {
-                            text: "Operational attributes";
-                            checked <=> root.show-operational;
-                            toggled => { root.operational-changed(); }
-                        }
-                    }
-                }
-                Rectangle {
-                    vertical-stretch: 1;
-                    border-width: 1px;
-                    border-color: Palette.border;
-                    border-radius: 4px;
-                    ListView {
-                        for attr[i] in root.attributes: Rectangle {
-                            background: Math.mod(i, 2) == 0 ? transparent : Palette.alternate-background;
-                            HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                padding-top: 3px;
-                                padding-bottom: 3px;
-                                spacing: 12px;
-                                Text {
-                                    width: 200px;
-                                    text: attr.first ? attr.name : "";
-                                    font-weight: 600;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    horizontal-stretch: 1;
-                                    text: attr.value;
-                                    wrap: word-wrap;
-                                    font-italic: attr.binary;
-                                    color: attr.binary ? Palette.foreground.with-alpha(0.6) : Palette.foreground;
-                                }
-                            }
+                        if Browser.results.length == 0: Placeholder {
+                            text: Browser.searched ? "No results" : "Enter a filter above and press Enter";
                         }
                     }
                 }
             }
         }
 
-        HorizontalLayout {
-            spacing: 8px;
-            height: 22px;
-            if root.busy: Spinner {
-                indeterminate: true;
-                width: 18px;
+        // Entry
+        VerticalLayout {
+            spacing: 6px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 6px;
+                LineEdit {
+                    text: Browser.selected-dn;
+                    read-only: true;
+                    placeholder-text: "No entry selected";
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: "Copy DN";
+                    enabled: Browser.selected-dn != "";
+                    clicked => { root.copy(Browser.selected-dn); }
+                }
+                Button {
+                    text: "Show in tree";
+                    enabled: Browser.selected-dn != "";
+                    clicked => { Browser.reveal(Browser.selected-dn); }
+                }
             }
-            Text {
-                text: root.status;
-                vertical-alignment: center;
-                overflow: elide;
-                color: root.status-error ? #c62828 : Palette.foreground;
+            HorizontalLayout {
+                spacing: 10px;
+                LineEdit {
+                    text <=> Browser.attribute-filter;
+                    placeholder-text: "Filter attributes by name";
+                    horizontal-stretch: 1;
+                    edited => {
+                        root.value-index = -1;
+                        Browser.attribute-filter-changed();
+                    }
+                }
+                CheckBox {
+                    text: "Operational attributes";
+                    checked <=> Browser.show-operational;
+                    toggled => {
+                        root.value-index = -1;
+                        Browser.operational-changed();
+                    }
+                }
             }
+            Rectangle {
+                vertical-stretch: 1;
+                border-width: 1px;
+                border-color: Palette.border;
+                border-radius: 4px;
+                ListView {
+                    for attr[i] in Browser.attributes: ContextMenuArea {
+                        height: 24px;
+                        Menu {
+                            MenuItem {
+                                title: "Copy value";
+                                activated => { root.copy(attr.full); }
+                            }
+                            MenuItem {
+                                title: "Copy attribute name";
+                                activated => { root.copy(attr.name); }
+                            }
+                            MenuItem {
+                                title: "Copy DN";
+                                activated => { root.copy(Browser.selected-dn); }
+                            }
+                        }
+                        Rectangle {
+                            width: parent.width;
+                            height: parent.height;
+                            background: i == root.value-index ? Palette.selection-background : Math.mod(i, 2) == 0 ? transparent : Palette.alternate-background;
+                            TouchArea {
+                                clicked => {
+                                    root.value-index = i;
+                                    root.show-base64 = false;
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 12px;
+                                Text {
+                                    width: 200px;
+                                    text: attr.first ? attr.name : "";
+                                    font-weight: 600;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                    color: i == root.value-index ? Palette.selection-foreground : Palette.foreground;
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: attr.value;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                    font-italic: attr.binary;
+                                    color: i == root.value-index ? Palette.selection-foreground : attr.binary ? Palette.foreground.with-alpha(0.6) : Palette.foreground;
+                                }
+                            }
+                        }
+                    }
+                }
+                if Browser.selected-dn == "": Placeholder {
+                    text: "Select an entry in the tree or in the search results";
+                }
+                if Browser.selected-dn != "" && Browser.attributes.length == 0 && !Browser.entry-loading: Placeholder {
+                    text: Browser.attribute-filter != "" ? "No attribute matches the filter" : "No attributes";
+                }
+            }
+            // The selected value in full
+            if root.value-index >= 0 && root.value-index < Browser.attributes.length: Rectangle {
+                property <AttrRow> attr: Browser.attributes[root.value-index];
+                height: 150px;
+                border-width: 1px;
+                border-color: Palette.border;
+                border-radius: 4px;
+                VerticalLayout {
+                    padding: 6px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: attr.name;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Caption {
+                            text: attr.binary ? attr.value : "\{attr.full.character-count} characters";
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        if attr.binary: Button {
+                            text: root.show-base64 ? "Hide base64" : "Show base64";
+                            clicked => { root.show-base64 = !root.show-base64; }
+                        }
+                        Button {
+                            text: attr.binary ? "Copy base64" : "Copy value";
+                            clicked => { root.copy(attr.full); }
+                        }
+                        Button {
+                            text: "Close";
+                            clicked => { root.value-index = -1; }
+                        }
+                    }
+                    TextEdit {
+                        read-only: true;
+                        wrap: word-wrap;
+                        text: attr.binary && !root.show-base64 ? "Binary value \{attr.value}: Show base64 to see its content." : attr.full;
+                    }
+                }
+            }
+        }
+    }
+
+    // Status bar
+    HorizontalLayout {
+        spacing: 8px;
+        height: 24px;
+        if Browser.busy: Spinner {
+            indeterminate: true;
+            width: 18px;
+        }
+        Text {
+            text: Browser.status;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            color: Browser.status-error ? #c62828 : Palette.foreground;
+        }
+        if Browser.status-details != "": Link {
+            text: root.show-details ? "Hide details" : "Details";
+            vertical-alignment: center;
+            clicked => { root.show-details = !root.show-details; }
+        }
+    }
+    if root.show-details && Browser.status-details != "": Caption {
+        text: Browser.status-details;
+        wrap: word-wrap;
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "coro-ldap browser";
+    preferred-width: 1200px;
+    preferred-height: 780px;
+
+    // Copies through an invisible text input, Slint's way to the clipboard.
+    clip := TextInput {
+        visible: false;
+        width: 0px;
+        height: 0px;
+    }
+    function copy-text(text: string) {
+        clip.text = text;
+        clip.select-all();
+        clip.copy();
+    }
+
+    VerticalLayout {
+        TabBar { }
+        if Browser.show-form: ConnectPage {
+            vertical-stretch: 1;
+        }
+        if !Browser.show-form: ConnectionView {
+            vertical-stretch: 1;
+            copy(text) => { root.copy-text(text); }
         }
     }
 }
