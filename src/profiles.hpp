@@ -1,0 +1,30 @@
+// Saved connections: a key=value text file, one [profile] section each.
+// Passwords are never written there (see secret_store.hpp).
+#pragma once
+
+#include "connect_params.hpp"
+
+#include <expected>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace browser {
+
+struct profile
+{
+	std::string name{};
+	connect_params params{};// password ignored
+	bool remember_password = false;
+};
+
+// $XDG_CONFIG_HOME/coro-ldap-browser/profiles.conf, or under ~/.config.
+[[nodiscard]] auto default_profiles_path() -> std::filesystem::path;
+
+// Empty for a missing file; unknown keys are ignored.
+[[nodiscard]] auto load_profiles(const std::filesystem::path &file) -> std::vector<profile>;
+// Writes the file (mode 0600) and its directory.
+[[nodiscard]] auto save_profiles(const std::filesystem::path &file, const std::vector<profile> &profiles)
+  -> std::expected<void, std::string>;
+
+}// namespace browser

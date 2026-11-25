@@ -2,7 +2,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 using namespace browser;
 
@@ -27,17 +29,52 @@ TEST_CASE("base64 pads")
 	CHECK(base64("foobar") == "Zm9vYmFy");
 }
 
-TEST_CASE("format_value shows binary values as base64 or a size")
+TEST_CASE("format_value summarizes binary values and keeps their base64")
 {
 	CHECK(format_value("cn", "Zoë").text == "Zoë");
 	CHECK_FALSE(format_value("cn", "Zoë").binary);
-	const auto small = format_value("jpegPhoto", "\xFF\xD8\xFF");
-	CHECK(small.binary);
-	CHECK(small.text == "/9j/");
+	const auto photo = format_value("jpegPhoto", "\xFF\xD8\xFF");
+	CHECK(photo.binary);
+	CHECK(photo.text == "<3 bytes, image/jpeg>");
+	CHECK(photo.full == "/9j/");
 	CHECK(format_value("userCertificate;binary", "text").binary);
 	const auto large = format_value("audio", std::string(500, '\0'));
-	CHECK(large.binary);
 	CHECK(large.text == "<500 bytes>");
+	CHECK(large.full.size() == 668);
+}
+
+TEST_CASE("format_value keeps long and multi-line text to one line")
+{
+	const auto lines = format_value("description", "first line\nsecond");
+	CHECK(lines.text == "first line…");
+	CHECK(lines.full == "first line\nsecond");
+	std::string longer;
+	for (int i = 0; i < 300; ++i) {
+		longer += "é";
+	}
+	const auto cut = format_value("description", longer);
+	CHECK(cut.text.size() == max_line_chars * 2 + std::string_view("…").size());
+	CHECK(cut.full == longer);
+}
+
+TEST_CASE("filter_rows matches attribute names ignoring case")
+{
+	const std::vector<attribute_row> rows{
+		{ .name = "objectClass", .value = "top" },
+		{ .name = "mail", .value = "a@x" },
+		{ .name = "mail", .value = "b@x", .first = false },
+		{ .name = "givenName", .value = "Zoë" },
+	};
+	CHECK(filter_rows(rows, "").size() == 4);
+	CHECK(filter_rows(rows, "MAI").size() == 2);
+	CHECK(filter_rows(rows, "name").front().name == "givenName");
+	CHECK(filter_rows(rows, "zzz").empty());
+}
+
+TEST_CASE("same_dn compares DNs, not strings")
+{
+	CHECK(same_dn("cn=Zoë,DC=Example,dc=org", "CN=Zoë, dc=example,dc=org"));
+	CHECK_FALSE(same_dn("cn=a,dc=org", "cn=b,dc=org"));
 }
 
 TEST_CASE("attribute_rows gives one row per value")
@@ -111,4 +148,39 @@ TEST_CASE("dit_tree retries a failed load")
 	CHECK_FALSE(t.rows()[0].loading);
 	CHECK(t.toggle("dc=example,dc=org") == toggle_result::needs_load);
 	CHECK(t.toggle("ou=missing") == toggle_result::none);
+}
+
+TEST_CASE("dit_tree reveals an entry, loading its ancestors one at a time")
+{
+	dit_tree t;
+	t.reset({ "dc=example,dc=org" });
+	const std::string target = "cn=Jürgen Müller,ou=people,dc=example,dc=org";
+	auto step = t.reveal(target);
+	CHECK_FALSE(step.visible);
+	CHECK(step.load == "dc=example,dc=org");
+	t.set_children(step.load, { { .dn = "ou=people,dc=example,dc=org" }, { .dn = "ou=groups,dc=example,dc=org" } });
+	step = t.reveal(target);
+	CHECK(step.load == "ou=people,dc=example,dc=org");
+	t.set_children(step.load, { { .dn = target, .has_children = false } });
+	step = t.reveal(target);
+	CHECK(step.visible);
+	const auto rows = t.rows();
+	CHECK(std::ranges::find(rows, target, &tree_row::dn) != rows.end());
+
+	CHECK_FALSE(t.reveal("cn=x,dc=elsewhere").visible);
+	CHECK(t.reveal("cn=x,dc=elsewhere").load.empty());
+	CHECK(t.reveal("cn=gone,ou=people,dc=example,dc=org").load.empty());
+}
+
+TEST_CASE("dit_tree reload forgets the children")
+{
+	dit_tree t;
+	t.reset({ "dc=example,dc=org" });
+	CHECK(t.toggle("dc=example,dc=org") == toggle_result::needs_load);
+	t.set_children("dc=example,dc=org", { { .dn = "ou=a,dc=example,dc=org" } });
+	REQUIRE(t.rows().size() == 2);
+	CHECK(t.reload("dc=example,dc=org"));
+	CHECK(t.rows().size() == 1);
+	CHECK(t.rows()[0].loading);
+	CHECK_FALSE(t.reload("dc=nowhere"));
 }

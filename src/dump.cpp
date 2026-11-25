@@ -18,7 +18,7 @@ namespace {
 		out << indent << label << '\n';
 		auto e = s.read(dn, false);
 		if (!e) {
-			err << dn << ": " << describe(e.error()) << '\n';
+			err << dn << ": " << explain(e.error()).summary << '\n';
 			return false;
 		}
 		for (const auto &row : attribute_rows(*e)) {
@@ -26,7 +26,7 @@ namespace {
 		}
 		auto children = s.children(dn);
 		if (!children) {
-			err << dn << ": " << describe(children.error()) << '\n';
+			err << dn << ": " << explain(children.error()).summary << '\n';
 			return false;
 		}
 		dit_tree sorted;
@@ -46,7 +46,7 @@ auto dump(const connect_params &p, std::ostream &out, std::ostream &err) -> int
 {
 	auto s = session::open(p);
 	if (!s) {
-		err << describe(s.error()) << '\n';
+		err << explain(s.error()).summary << '\n';
 		return 1;
 	}
 	for (const auto &root : s->roots()) {

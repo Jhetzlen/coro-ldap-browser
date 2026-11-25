@@ -98,15 +98,51 @@ auto base64(std::string_view bytes) -> std::string
 	return out;
 }
 
+auto sniff_media_type(std::string_view bytes) noexcept -> std::string_view
+{
+	struct magic
+	{
+		std::string_view prefix;
+		std::string_view type;
+	};
+	static constexpr magic known[] = {
+		{ .prefix = "\xFF\xD8\xFF", .type = "image/jpeg" },
+		{ .prefix = "\x89PNG\r\n\x1A\n", .type = "image/png" },
+		{ .prefix = "GIF8", .type = "image/gif" },
+		{ .prefix = "%PDF-", .type = "application/pdf" },
+		{ .prefix = "PK\x03\x04", .type = "application/zip" },
+		{ .prefix = "\x30\x82", .type = "DER" },
+	};
+	for (const auto &m : known) {
+		if (bytes.starts_with(m.prefix)) {
+			return m.type;
+		}
+	}
+	return {};
+}
+
 auto format_value(std::string_view type, std::string_view value) -> display_value
 {
-	if (!has_binary_option(type) && is_text(value)) {
-		return { .text = std::string(value) };
+	if (has_binary_option(type) || !is_text(value)) {
+		const auto media = sniff_media_type(value);
+		return {
+			.text = media.empty() ? std::format("<{} bytes>", value.size())
+								  : std::format("<{} bytes, {}>", value.size(), media),
+			.full = base64(value),
+			.binary = true,
+		};
 	}
-	if (value.size() <= max_base64_bytes) {
-		return { .text = base64(value), .binary = true };
+	std::size_t end = 0;
+	std::size_t chars = 0;
+	while (end < value.size() && value[end] != '\n' && value[end] != '\r' && chars < max_line_chars) {
+		end += utf8_length(value, end);
+		++chars;
 	}
-	return { .text = std::format("<{} bytes>", value.size()), .binary = true };
+	display_value shown{ .text = std::string(value.substr(0, end)), .full = std::string(value) };
+	if (end < value.size()) {
+		shown.text += "…";
+	}
+	return shown;
 }
 
 auto attribute_rows(const ldap::entry &e) -> std::vector<attribute_row>
@@ -119,12 +155,40 @@ auto attribute_rows(const ldap::entry &e) -> std::vector<attribute_row>
 			rows.push_back({
 			  .name = std::string(a.type.name()),
 			  .value = std::move(shown.text),
+			  .full = std::move(shown.full),
 			  .binary = shown.binary,
 			  .first = std::exchange(first, false),
 			});
 		}
 	}
 	return rows;
+}
+
+auto filter_rows(const std::vector<attribute_row> &rows, std::string_view needle) -> std::vector<attribute_row>
+{
+	const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
+	std::vector<attribute_row> out;
+	for (const auto &r : rows) {
+		if (!std::ranges::search(r.name, needle, {}, lower, lower).empty() || needle.empty()) {
+			out.push_back(r);
+		}
+	}
+	return out;
+}
+
+auto same_dn(std::string_view a, std::string_view b) -> bool
+{
+	const auto canonical = [](std::string_view text) {
+		auto parsed = ldap::dn::parse(text);
+		std::string out = parsed ? std::string(parsed->to_string()) : std::string(text);
+		for (char &c : out) {
+			if (c >= 'A' && c <= 'Z') {
+				c = static_cast<char>(c + ('a' - 'A'));
+			}
+		}
+		return out;
+	};
+	return a == b || canonical(a) == canonical(b);
 }
 
 auto rdn_label(std::string_view dn) -> std::string
@@ -224,6 +288,60 @@ void dit_tree::set_failed(std::string_view dn)
 		n->loading = false;
 		n->expanded = false;
 	}
+}
+
+auto dit_tree::reload(std::string_view dn) -> bool
+{
+	node *n = find(dn);
+	if (n == nullptr) {
+		return false;
+	}
+	n->children.clear();
+	n->loaded = false;
+	n->expanded = false;
+	n->has_children.reset();
+	n->loading = true;
+	return true;
+}
+
+auto dit_tree::reveal(std::string_view dn) -> reveal_result
+{
+	std::vector<std::string> chain;// dn first, then its ancestors
+	if (auto parsed = ldap::dn::parse(dn)) {
+		for (ldap::dn d = std::move(*parsed); !d.empty(); d = d.parent()) {
+			chain.emplace_back(d.to_string());
+		}
+	}
+	node *n = nullptr;
+	while (!chain.empty() && n == nullptr) {
+		for (const auto &r : roots_) {
+			if (same_dn(r->dn, chain.back())) {
+				n = r.get();
+			}
+		}
+		chain.pop_back();
+	}
+	if (n == nullptr) {
+		return {};
+	}
+	while (!chain.empty()) {
+		if (n->loading) {
+			return {};
+		}
+		if (!n->loaded) {
+			n->loading = true;
+			return { .load = n->dn };
+		}
+		const auto next =
+		  std::ranges::find_if(n->children, [&](const auto &c) { return same_dn(c->dn, chain.back()); });
+		if (next == n->children.end()) {
+			return {};
+		}
+		n->expanded = true;
+		n = next->get();
+		chain.pop_back();
+	}
+	return { .visible = true };
 }
 
 void dit_tree::flatten(const node &n, int depth, std::vector<tree_row> &out)

@@ -24,6 +24,7 @@ cn: John Doe
 sn: Doe
 mail: jdoe@example.org
 mail: john.doe@example.org
+userPassword: jdoe-secret
 jpegPhoto:: /9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U
 
 dn: cn=Jürgen Müller,ou=people,dc=example,dc=org

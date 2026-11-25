@@ -1,0 +1,144 @@
+#include "connect_params.hpp"
+#include "profiles.hpp"
+#include "secret_store.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+using namespace browser;
+
+TEST_CASE("validate checks the fields of the chosen combination")
+{
+	connect_params p{ .host = "ldap.example.org" };
+	CHECK(validate(p).ok());
+
+	p.host = "ldap://ldap.example.org";
+	CHECK_FALSE(validate(p).host.empty());
+	p.host = "ldap.example.org";
+	p.port = "70000";
+	CHECK_FALSE(validate(p).port.empty());
+	p.port = "";
+
+	p.auth = auth_method::simple;
+	p.bind_dn = "cn=admin,dc=example,dc=org";
+	CHECK_FALSE(validate(p).password.empty());
+	p.password = "pw";
+	CHECK_FALSE(validate(p).password.empty());// cleartext on plain ldap://
+	p.allow_cleartext_passwords = true;
+	CHECK(validate(p).ok());
+	p.allow_cleartext_passwords = false;
+	p.security = transport::start_tls;
+	CHECK(validate(p).ok());
+	p.bind_dn = "not a dn";
+	CHECK_FALSE(validate(p).bind_dn.empty());
+
+	p = { .security = transport::plain, .host = "h", .auth = auth_method::external };
+	CHECK_FALSE(validate(p).auth.empty());
+	p.security = transport::ldaps;
+	CHECK_FALSE(validate(p).tls.empty());
+	p.cert_file = "client.pem";
+	p.key_file = "client.key";
+	CHECK(validate(p).ok());
+	p = { .security = transport::ldapi, .host = "/run/slapd/ldapi", .auth = auth_method::external };
+	CHECK(validate(p).ok());
+	p.host = "";
+	CHECK_FALSE(validate(p).host.empty());
+
+	p = { .host = "h", .auth = auth_method::scram };
+	CHECK_FALSE(validate(p).username.empty());
+	CHECK_FALSE(validate(p).password.empty());
+}
+
+TEST_CASE("server_url builds the URL from the transport")
+{
+	CHECK(server_url({ .host = "ldap.example.org" }) == "ldap://ldap.example.org");
+	CHECK(server_url({ .security = transport::ldaps, .host = "::1", .port = "1636" }) == "ldaps://[::1]:1636");
+	CHECK(server_url({ .security = transport::ldapi, .host = "/run/slapd/ldapi" }) == "ldapi://%2Frun%2Fslapd%2Fldapi");
+	CHECK(server_url({ .host = "h", .port = "x" }).empty());
+	CHECK(connection_title({ .host = "ldap.example.org" }, "") == "ldap.example.org");
+	CHECK(connection_title({ .host = "h" }, "Prod") == "Prod");
+}
+
+TEST_CASE("profiles round-trip and never hold a password")
+{
+	const auto file = std::filesystem::current_path() / "profile_tests" / "profiles.conf";
+	std::filesystem::remove_all(file.parent_path());
+	const std::vector<profile> saved{
+		{
+		  .name = "Prüfung «prod»",
+		  .params = { .security = transport::start_tls,
+			.host = "ldap.example.org",
+			.port = "3389",
+			.auth = auth_method::simple,
+			.bind_dn = "cn=Jürgen Müller,dc=example,dc=org",
+			.password = "very-secret-password",
+			.ca_file = "/etc/ssl/ca.pem",
+			.base_dn = "dc=example,dc=org" },
+		  .remember_password = true,
+		},
+		{
+		  .name = "socket\nwith newline",
+		  .params = { .security = transport::ldapi,
+			.host = "/run/slapd/ldapi",
+			.auth = auth_method::external,
+			.verify_certificate = false },
+		},
+	};
+	REQUIRE(save_profiles(file, saved));
+	std::ifstream in(file);
+	const std::string text{ std::istreambuf_iterator<char>(in), {} };
+	CHECK(text.find("very-secret-password") == std::string::npos);
+	CHECK(text.find("\npassword=") == std::string::npos);
+	CHECK((std::filesystem::status(file).permissions() & std::filesystem::perms::others_read)
+		  == std::filesystem::perms::none);
+
+	const auto loaded = load_profiles(file);
+	REQUIRE(loaded.size() == 2);
+	CHECK(loaded[0].name == "Prüfung «prod»");
+	CHECK(loaded[0].remember_password);
+	CHECK(loaded[0].params.security == transport::start_tls);
+	CHECK(loaded[0].params.port == "3389");
+	CHECK(loaded[0].params.auth == auth_method::simple);
+	CHECK(loaded[0].params.bind_dn == "cn=Jürgen Müller,dc=example,dc=org");
+	CHECK(loaded[0].params.password.empty());
+	CHECK(loaded[0].params.ca_file == "/etc/ssl/ca.pem");
+	CHECK(loaded[1].name == "socket\nwith newline");
+	CHECK(loaded[1].params.security == transport::ldapi);
+	CHECK(loaded[1].params.auth == auth_method::external);
+	CHECK_FALSE(loaded[1].params.verify_certificate);
+	CHECK(load_profiles(file.parent_path() / "missing.conf").empty());
+	std::filesystem::remove_all(file.parent_path());
+}
+
+TEST_CASE("memory_secret_store keys passwords by URL and identity")
+{
+	memory_secret_store store;
+	const connect_params p{ .host = "h", .auth = auth_method::simple, .bind_dn = "cn=a", .password = "pw" };
+	const auto id = secret_for(p);
+	CHECK(id.url == "ldap://h");
+	CHECK(id.user == "cn=a");
+	REQUIRE(store.store(id, "pw"));
+	CHECK(store.load(id).value() == "pw");
+	CHECK(store.load({ .url = "ldap://h", .user = "cn=b" }).value() == std::nullopt);
+	REQUIRE(store.erase(id));
+	CHECK(store.load(id).value() == std::nullopt);
+}
+
+TEST_CASE("the system secret store, opt-in")
+{
+	const char *opt_in = std::getenv("BROWSER_TEST_SECRET_SERVICE");// NOLINT(concurrency-mt-unsafe)
+	if (opt_in == nullptr || std::string_view(opt_in) != "1") {
+		SKIP("set BROWSER_TEST_SECRET_SERVICE=1 to write and erase one test item in the real store");
+	}
+	const auto store = make_system_secret_store();
+	const secret_id id{ .url = "ldap://coro-ldap-browser.test", .user = "cn=Prüfung,dc=test" };
+	REQUIRE(store->store(id, "pässwörd"));
+	CHECK(store->load(id).value() == "pässwörd");
+	REQUIRE(store->erase(id));
+	CHECK(store->load(id).value() == std::nullopt);
+}

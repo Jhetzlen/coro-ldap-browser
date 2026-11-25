@@ -5,7 +5,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <future>
 #include <sstream>
@@ -21,16 +27,34 @@ auto env(const char *name) -> std::string
 	return v != nullptr ? v : "";
 }
 
-auto server(bool bind = true) -> connect_params
+// Anonymous on plain ldap://.
+auto server() -> connect_params
 {
-	connect_params p{ .url = env("BROWSER_TEST_URL"), .allow_cleartext_passwords = true };
-	if (p.url.empty()) {
-		SKIP("BROWSER_TEST_URL not set: run under tests/run_test_server.sh");
+	connect_params p{ .host = env("BROWSER_TEST_HOST"), .port = env("BROWSER_TEST_PORT") };
+	if (p.host.empty()) {
+		SKIP("BROWSER_TEST_HOST not set: run under tests/run_test_server.sh");
 	}
-	if (bind) {
-		p.bind_dn = env("BROWSER_TEST_BIND_DN");
-		p.password = env("BROWSER_TEST_PASSWORD");
+	return p;
+}
+
+auto admin() -> connect_params
+{
+	auto p = server();
+	p.auth = auth_method::simple;
+	p.bind_dn = env("BROWSER_TEST_BIND_DN");
+	p.password = env("BROWSER_TEST_PASSWORD");
+	p.allow_cleartext_passwords = true;
+	return p;
+}
+
+auto tls(transport t) -> connect_params
+{
+	auto p = server();
+	p.security = t;
+	if (t == transport::ldaps) {
+		p.port = env("BROWSER_TEST_TLS_PORT");
 	}
+	p.ca_file = env("BROWSER_TEST_CA");
 	return p;
 }
 
@@ -40,18 +64,52 @@ auto has(const std::vector<tree_child> &children, std::string_view dn) -> const 
 	return it != children.end() ? &*it : nullptr;
 }
 
+// Accepts connections (in the kernel's backlog) and never answers.
+class silent_server
+{
+  public:
+	silent_server() : fd_(::socket(AF_INET, SOCK_STREAM, 0))
+	{
+		sockaddr_in a{};
+		a.sin_family = AF_INET;
+		a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		socklen_t size = sizeof a;
+		REQUIRE(::bind(fd_, reinterpret_cast<sockaddr *>(&a), size) == 0);
+		REQUIRE(::listen(fd_, 4) == 0);
+		REQUIRE(::getsockname(fd_, reinterpret_cast<sockaddr *>(&a), &size) == 0);
+		port_ = ntohs(a.sin_port);
+	}
+	silent_server(const silent_server &) = delete;
+	auto operator=(const silent_server &) -> silent_server & = delete;
+	~silent_server() { close(); }
+
+	[[nodiscard]] auto port() const noexcept -> int { return port_; }
+	// Resets the connections waiting in the backlog.
+	void close()
+	{
+		if (fd_ >= 0) {
+			::close(fd_);
+			fd_ = -1;
+		}
+	}
+
+  private:
+	int fd_;
+	int port_ = 0;
+};
+
 }// namespace
 
 TEST_CASE("session reads the naming contexts from the root DSE")
 {
-	auto s = session::open(server(false));
+	auto s = session::open(server());
 	REQUIRE(s);
 	CHECK(s->roots() == std::vector<std::string>{ "dc=example,dc=org" });
 }
 
 TEST_CASE("session lists children with hasSubordinates")
 {
-	auto p = server();
+	auto p = admin();
 	p.base_dn = "dc=example,dc=org";
 	auto s = session::open(p);
 	REQUIRE(s);
@@ -68,7 +126,7 @@ TEST_CASE("session lists children with hasSubordinates")
 
 TEST_CASE("session reads UTF-8 and binary values")
 {
-	auto s = session::open(server());
+	auto s = session::open(admin());
 	REQUIRE(s);
 	auto e = s->read("cn=Jürgen Müller,ou=people,dc=example,dc=org", false);
 	REQUIRE(e);
@@ -88,6 +146,7 @@ TEST_CASE("session reads UTF-8 and binary values")
 	const auto photo = std::ranges::find(rows, std::string("jpegPhoto"), &attribute_row::name);
 	REQUIRE(photo != rows.end());
 	CHECK(photo->binary);
+	CHECK(photo->value == "<51 bytes, image/jpeg>");
 
 	auto big = s->read("cn=binary,ou=people,dc=example,dc=org", false);
 	REQUIRE(big);
@@ -96,7 +155,7 @@ TEST_CASE("session reads UTF-8 and binary values")
 
 TEST_CASE("session searches with a UTF-8 filter")
 {
-	auto s = session::open(server());
+	auto s = session::open(admin());
 	REQUIRE(s);
 	auto hits = s->search("dc=example,dc=org", ldap::search_scope::whole_subtree, "(sn=müller)");
 	REQUIRE(hits);
@@ -108,50 +167,142 @@ TEST_CASE("session searches with a UTF-8 filter")
 	CHECK(all->dns.size() == 4);
 
 	auto bad = s->search("dc=example,dc=org", ldap::search_scope::whole_subtree, "(sn=");
-	CHECK_FALSE(bad);
+	REQUIRE_FALSE(bad);
+	CHECK(explain(bad.error()).summary == "Not a valid search filter");
 }
 
-TEST_CASE("session reports LDAP result codes")
+TEST_CASE("session errors read as one sentence")
 {
-	auto s = session::open(server());
+	auto s = session::open(admin());
 	REQUIRE(s);
 	auto missing = s->read("cn=nobody,dc=example,dc=org", false);
 	REQUIRE_FALSE(missing);
-	CHECK(describe(missing.error()).starts_with("LDAP 32"));
+	const auto why = explain(missing.error());
+	CHECK(why.summary == "No such entry (the closest existing one is dc=example,dc=org)");
+	CHECK(why.details.find("[ldap.result:32]") != std::string::npos);
 
-	auto p = server();
+	auto p = admin();
 	p.password = "wrong";
 	auto refused = session::open(p);
 	REQUIRE_FALSE(refused);
-	CHECK(describe(refused.error()).starts_with("LDAP 49"));
+	CHECK(explain(refused.error()).summary == "Invalid credentials: check the bind DN and password");
+
+	silent_server closed;
+	p = server();
+	p.host = "127.0.0.1";
+	p.port = std::to_string(closed.port());
+	closed.close();
+	auto nobody = session::open(p);
+	REQUIRE_FALSE(nobody);
+	CHECK(explain(nobody.error()).summary == "Connection refused: no LDAP server listens at that address");
 }
 
 TEST_CASE("session refuses a cleartext password unless allowed")
 {
-	auto p = server();
+	auto p = admin();
 	p.allow_cleartext_passwords = false;
 	auto s = session::open(p);
 	REQUIRE_FALSE(s);
 	CHECK(s.error().code == ldap::client_errc::tls_required);
 }
 
-TEST_CASE("the worker runs a session off the calling thread")
+TEST_CASE("session binds over StartTLS and ldaps, verifying the certificate")
+{
+	for (const auto t : { transport::start_tls, transport::ldaps }) {
+		auto p = tls(t);
+		p.auth = auth_method::simple;
+		p.bind_dn = env("BROWSER_TEST_BIND_DN");
+		p.password = env("BROWSER_TEST_PASSWORD");
+		REQUIRE(validate(p).ok());
+		auto s = session::open(p);
+		REQUIRE(s);
+		CHECK(s->read("dc=example,dc=org", false));
+	}
+	auto untrusted = tls(transport::ldaps);
+	untrusted.ca_file.clear();
+	auto refused = session::open(untrusted);
+	REQUIRE_FALSE(refused);
+	CHECK(explain(refused.error()).summary.starts_with("TLS failure"));
+	untrusted.verify_certificate = false;
+	CHECK(session::open(untrusted));
+}
+
+TEST_CASE("session binds with SASL EXTERNAL over TLS and ldapi")
+{
+	auto p = tls(transport::ldaps);
+	p.auth = auth_method::external;
+	p.cert_file = env("BROWSER_TEST_CLIENT_CERT");
+	p.key_file = env("BROWSER_TEST_CLIENT_KEY");
+	REQUIRE(validate(p).ok());
+	CHECK(session::open(p));
+
+	connect_params local{
+		.security = transport::ldapi, .host = env("BROWSER_TEST_LDAPI"), .auth = auth_method::external
+	};
+	REQUIRE(validate(local).ok());
+	auto s = session::open(local);
+	REQUIRE(s);
+	CHECK(s->roots() == std::vector<std::string>{ "dc=example,dc=org" });
+}
+
+TEST_CASE("session binds with SASL SCRAM-SHA-256")
 {
 	auto p = server();
-	worker w;
-	std::promise<std::size_t> roots;
-	w.post([&] {
-		auto s = session::open(p);
-		roots.set_value(s ? s->roots().size() : 0);
+	p.auth = auth_method::scram;
+	p.username = env("BROWSER_TEST_SCRAM_USER");
+	p.password = env("BROWSER_TEST_SCRAM_PASSWORD");
+	REQUIRE(validate(p).ok());
+	auto s = session::open(p);
+	if (!s) {
+		FAIL(explain(s.error()).details);
+	}
+	p.password = "wrong";
+	auto refused = session::open(p);
+	REQUIRE_FALSE(refused);
+	CHECK(explain(refused.error()).summary == "Invalid credentials: check the bind DN and password");
+}
+
+TEST_CASE("sessions on their own workers progress independently")
+{
+	silent_server hanging;
+	auto slow = server();
+	slow.host = "127.0.0.1";
+	slow.port = std::to_string(hanging.port());
+	auto bad = admin();
+	bad.password = "wrong";
+	const auto good = admin();
+
+	worker a;
+	worker b;
+	worker c;
+	std::promise<bool> slow_done;
+	std::promise<std::string> bad_done;
+	std::promise<std::size_t> good_done;
+	a.post([&] { slow_done.set_value(session::open(slow).has_value()); });
+	b.post([&] {
+		auto s = session::open(bad);
+		bad_done.set_value(s ? std::string("bound") : explain(s.error()).summary);
 	});
-	CHECK(roots.get_future().get() == 1);
+	c.post([&] {
+		auto s = session::open(good);
+		auto all =
+		  s ? s->search("dc=example,dc=org", ldap::search_scope::whole_subtree, "") : std::unexpected(s.error());
+		good_done.set_value(all ? all->dns.size() : 0);
+	});
+	auto slow_result = slow_done.get_future();
+	CHECK(good_done.get_future().get() == 9);
+	CHECK(bad_done.get_future().get() == "Invalid credentials: check the bind DN and password");
+	CHECK(slow_result.wait_for(std::chrono::milliseconds(200)) == std::future_status::timeout);
+	hanging.close();
+	REQUIRE(slow_result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+	CHECK_FALSE(slow_result.get());
 }
 
 TEST_CASE("dump prints the tree with its attributes")
 {
 	std::ostringstream out;
 	std::ostringstream err;
-	const auto p = server();
+	const auto p = admin();
 	REQUIRE(dump(p, out, err) == 0);
 	const std::string text = out.str();
 	CHECK(text.find("dc=example,dc=org\n") == 0);

@@ -1,6 +1,10 @@
 #include "session.hpp"
 
+#include "jhetz/ldap/sasl_scram.hpp"
+
+#include <cctype>
 #include <format>
+#include <system_error>
 #include <utility>
 
 namespace browser {
@@ -25,25 +29,47 @@ namespace {
 
 auto session::open(const connect_params &p) -> ldap::result<session>
 {
-	ldap::connection_options options{
-		.allow_cleartext_passwords = p.allow_cleartext_passwords,
-		.start_tls = p.start_tls,
-	};
-	if (!p.verify_certificate) {
-		options.tls.verification = ldap::net::certificate_verification::insecure_accept_any;
+	const auto url = server_url(p);
+	if (url.empty()) {
+		return ldap::fail(ldap::client_errc::invalid_url, "no usable host, port or socket path");
 	}
-	auto conn = ldap::sync::connect(p.url, std::move(options));
+	auto conn = ldap::sync::connect(url, connection_options(p));
 	if (!conn) {
 		return std::unexpected(std::move(conn.error()));
 	}
-	if (!p.bind_dn.empty() || !p.password.empty()) {
+	ldap::result<void> bound;
+	switch (p.auth) {
+	case auth_method::anonymous:
+		break;
+	case auth_method::simple: {
 		auto name = parse_dn(p.bind_dn);
 		if (!name) {
 			return std::unexpected(std::move(name.error()));
 		}
-		if (auto bound = conn->simple_bind(std::move(*name), p.password); !bound) {
-			return std::unexpected(std::move(bound.error()));
+		bound = conn->simple_bind(std::move(*name), p.password);
+		break;
+	}
+	case auth_method::external: {
+		ldap::sasl_external mechanism(p.authz_id);
+		bound = conn->sasl_bind(mechanism);
+		break;
+	}
+	case auth_method::scram: {
+		ldap::sasl_scram_sha256 mechanism(p.username, p.password, p.authz_id);
+		bound = conn->sasl_bind(mechanism);
+		break;
+	}
+	case auth_method::gssapi: {
+		auto mechanism = gssapi_mechanism(p);
+		if (!mechanism) {
+			return ldap::fail(ldap::client_errc::unsupported_operation, "built without SASL GSSAPI");
 		}
+		bound = conn->sasl_bind(*mechanism);
+		break;
+	}
+	}
+	if (!bound) {
+		return std::unexpected(std::move(bound.error()));
 	}
 	session s;
 	s.conn_ = std::move(*conn);
@@ -148,7 +174,7 @@ auto session::search(std::string_view base, ldap::search_scope scope, std::strin
 		hits.dns.emplace_back(e.dn);
 	}
 	if (!found->is_success()) {
-		hits.note = std::format("partial result: LDAP {} ({})", found->result_code, found->code().message());
+		hits.note = std::format("Partial result: {}", found->code().message());
 		if (!found->diagnostic_message.empty()) {
 			hits.note += std::format(": {}", found->diagnostic_message);
 		}
@@ -166,12 +192,77 @@ void session::close()
 	conn_ = {};
 }
 
-auto describe(const ldap::error &e) -> std::string
+auto explain(const ldap::error &e) -> friendly_error
 {
+	friendly_error out{ .details = std::string(e.message()) };
+	const auto with_diagnostic = [&e](std::string text) {
+		if (!e.diagnostic_message.empty()) {
+			text += std::format(" (server: {})", e.diagnostic_message);
+		}
+		return text;
+	};
 	if (e.code.category() == ldap::result_category()) {
-		return std::format("LDAP {}: {}", e.code.value(), e.message());
+		switch (static_cast<ldap::errc>(e.code.value())) {
+		case ldap::errc::invalid_credentials:
+			out.summary = "Invalid credentials: check the bind DN and password";
+			break;
+		case ldap::errc::no_such_object:
+			out.summary = e.matched_dn.empty()
+							? std::string("No such entry")
+							: std::format("No such entry (the closest existing one is {})", e.matched_dn);
+			break;
+		case ldap::errc::insufficient_access_rights:
+			out.summary = with_diagnostic("Access denied for this bind DN");
+			break;
+		case ldap::errc::confidentiality_required:
+			out.summary = "The server requires an encrypted connection: use StartTLS or ldaps://";
+			break;
+		case ldap::errc::inappropriate_authentication:
+		case ldap::errc::stronger_auth_required:
+			out.summary = with_diagnostic("The server refuses this kind of bind");
+			break;
+		case ldap::errc::invalid_dn_syntax:
+			out.summary = with_diagnostic("The server rejected the DN syntax");
+			break;
+		case ldap::errc::size_limit_exceeded:
+		case ldap::errc::time_limit_exceeded:
+		case ldap::errc::admin_limit_exceeded:
+			out.summary = with_diagnostic("The server stopped at a limit");
+			break;
+		case ldap::errc::busy:
+		case ldap::errc::unavailable:
+		case ldap::errc::unwilling_to_perform:
+			out.summary = with_diagnostic("The server is busy or unwilling to answer");
+			break;
+		default:
+			out.summary = with_diagnostic(std::format("The server answered: {}", e.code.message()));
+			break;
+		}
+		return out;
 	}
-	return std::string(e.message());
+	if (e.code == ldap::client_errc::tls_required) {
+		out.summary = "The password would cross the network unencrypted: use ldaps:// or StartTLS, or allow it";
+	} else if (e.code == ldap::client_errc::invalid_url) {
+		out.summary = "Not a valid LDAP URL";
+	} else if (e.code == ldap::client_errc::invalid_dn) {
+		out.summary = "Not a valid DN";
+	} else if (e.code == ldap::client_errc::invalid_filter) {
+		out.summary = "Not a valid search filter";
+	} else if (e.code == std::errc::connection_refused) {
+		out.summary = "Connection refused: no LDAP server listens at that address";
+	} else if (e.code == ldap::cond::tls_failure) {
+		out.summary = "TLS failure: the certificate was not trusted or the handshake failed";
+	} else if (e.code == ldap::cond::timeout) {
+		out.summary = "The server did not answer in time";
+	} else if (e.code == ldap::cond::connection_lost) {
+		out.summary = "The connection to the server was lost";
+	} else {
+		out.summary = e.code.message();
+		if (!out.summary.empty()) {
+			out.summary.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(out.summary.front())));
+		}
+	}
+	return out;
 }
 
 auto parse_scope(std::string_view text) noexcept -> ldap::search_scope

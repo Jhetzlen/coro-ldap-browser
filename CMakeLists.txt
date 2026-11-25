@@ -33,13 +33,31 @@ endif()
 
 # The LDAP and model layer: no UI, unit-testable without a display.
 add_library(browser_core STATIC
+    src/connect_params.cpp
+    src/dump.cpp
     src/model.cpp
+    src/profiles.cpp
+    src/secret_id.cpp
     src/session.cpp
     src/worker.cpp
-    src/dump.cpp
 )
 target_include_directories(browser_core PUBLIC src)
 target_link_libraries(browser_core PUBLIC jhetz::ldap)
+if(JHETZ_LDAP_WITH_GSSAPI)
+    target_sources(browser_core PRIVATE src/gssapi_on.cpp)
+else()
+    target_sources(browser_core PRIVATE src/gssapi_off.cpp)
+endif()
+# Saved passwords: Credential Manager on Windows, the Secret Service (libsecret) elsewhere.
+if(WIN32)
+    target_sources(browser_core PRIVATE src/secret_store_wincred.cpp)
+    target_link_libraries(browser_core PRIVATE advapi32)
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1)
+    target_sources(browser_core PRIVATE src/secret_store_libsecret.cpp)
+    target_link_libraries(browser_core PRIVATE PkgConfig::LIBSECRET)
+endif()
 target_compile_options(browser_core PRIVATE -Wall -Wextra -Wpedantic)
 
 if(BROWSER_BUILD_GUI)
@@ -70,7 +88,7 @@ if(BROWSER_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(Catch2)
     enable_testing()
-    add_executable(browser_tests tests/model_tests.cpp tests/session_tests.cpp)
+    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/session_tests.cpp)
     target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain)
     target_compile_options(browser_tests PRIVATE -Wall -Wextra)
     add_test(NAME browser_tests COMMAND browser_tests)

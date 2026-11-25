@@ -2,26 +2,19 @@
 // reads from the directory. Call it from one worker thread at a time.
 #pragma once
 
+#include "connect_params.hpp"
 #include "model.hpp"
 
+#include "jhetz/ldap/sasl.hpp"
 #include "jhetz/ldap/sync.hpp"
+
+#include <memory>
 
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace browser {
-
-struct connect_params
-{
-	std::string url{};
-	bool start_tls = false;
-	bool allow_cleartext_passwords = false;
-	bool verify_certificate = true;
-	std::string bind_dn{};// empty: anonymous
-	std::string password{};
-	std::string base_dn{};// empty: the root DSE's namingContexts
-};
 
 struct search_hits
 {
@@ -55,9 +48,17 @@ class session
 	std::vector<std::string> roots_{};
 };
 
-// "LDAP 32 (noSuchObject): ..." for a server result, the client's message
-// otherwise.
-[[nodiscard]] auto describe(const ldap::error &e) -> std::string;
+// An error in a sentence for the status bar, and the library's full message.
+struct friendly_error
+{
+	std::string summary{};
+	std::string details{};
+};
+
+[[nodiscard]] auto explain(const ldap::error &e) -> friendly_error;
+
+// SASL GSSAPI for `p`; null without GSSAPI support.
+[[nodiscard]] auto gssapi_mechanism(const connect_params &p) -> std::unique_ptr<ldap::sasl_mechanism>;
 
 // "base", "one", "sub" or "children"; whole_subtree for anything else.
 [[nodiscard]] auto parse_scope(std::string_view text) noexcept -> ldap::search_scope;

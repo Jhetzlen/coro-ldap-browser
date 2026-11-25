@@ -19,14 +19,20 @@ namespace ldap = jhetz::ldap;
 [[nodiscard]] auto is_text(std::string_view value) noexcept -> bool;
 [[nodiscard]] auto base64(std::string_view bytes) -> std::string;
 
+// What a binary value looks like ("image/jpeg"), empty if unknown.
+[[nodiscard]] auto sniff_media_type(std::string_view bytes) noexcept -> std::string_view;
+
+// `text` fits one line: the first line of a text value, cut at
+// max_line_chars code points, or "<n bytes, image/jpeg>" for a binary one.
+// `full` is the whole text, or the base64 of a binary value.
 struct display_value
 {
 	std::string text{};
+	std::string full{};
 	bool binary = false;
 };
 
-// Values up to this size are shown as base64, larger ones as "<n bytes>".
-inline constexpr std::size_t max_base64_bytes = 96;
+inline constexpr std::size_t max_line_chars = 200;
 
 [[nodiscard]] auto format_value(std::string_view type, std::string_view value) -> display_value;
 
@@ -35,11 +41,18 @@ struct attribute_row
 {
 	std::string name{};
 	std::string value{};
+	std::string full{};
 	bool binary = false;
 	bool first = true;
 };
 
 [[nodiscard]] auto attribute_rows(const ldap::entry &e) -> std::vector<attribute_row>;
+// The rows whose attribute name contains `needle`, ignoring ASCII case.
+[[nodiscard]] auto filter_rows(const std::vector<attribute_row> &rows, std::string_view needle)
+  -> std::vector<attribute_row>;
+
+// The same DN, compared on its RFC 4514 form ignoring ASCII case.
+[[nodiscard]] auto same_dn(std::string_view a, std::string_view b) -> bool;
 
 // The leftmost RDN with its values unescaped ("cn=Jürgen Müller"); the text
 // itself if it does not parse, "Root DSE" for the empty DN.
@@ -63,6 +76,14 @@ struct tree_row
 	bool loading = false;
 };
 
+// What reveal() did: `load` is the node to search next (now loading), empty
+// when there is nothing to load; `visible` once the DN's row is shown.
+struct reveal_result
+{
+	bool visible = false;
+	std::string load{};
+};
+
 enum class toggle_result {
 	none,// no such node, or a leaf
 	expanded,
@@ -83,6 +104,11 @@ class dit_tree
 	void set_children(std::string_view dn, std::vector<tree_child> children);
 	// Ends a failed load: collapsed, to be retried on the next toggle.
 	void set_failed(std::string_view dn);
+	// Forgets the children of `dn` and marks it loading; false if unknown.
+	[[nodiscard]] auto reload(std::string_view dn) -> bool;
+	// Expands the loaded ancestors of `dn` under its root; call again after
+	// loading `load`. Neither visible nor a load: not under any root, or gone.
+	[[nodiscard]] auto reveal(std::string_view dn) -> reveal_result;
 
 	// The visible rows, depth first.
 	[[nodiscard]] auto rows() const -> std::vector<tree_row>;
