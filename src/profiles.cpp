@@ -123,8 +123,17 @@ auto default_profiles_path() -> std::filesystem::path
 	// NOLINTBEGIN(concurrency-mt-unsafe): nothing calls setenv
 	const char *config = std::getenv("XDG_CONFIG_HOME");
 	const char *home = std::getenv("HOME");
+#ifdef _WIN32
+	// Windows sets neither variable: %APPDATA% (the roaming profile) instead of the current directory.
+	const char *appdata = std::getenv("APPDATA");
+#endif
 	// NOLINTEND(concurrency-mt-unsafe)
 	std::filesystem::path base;
+#ifdef _WIN32
+	if ((config == nullptr || *config == '\0') && appdata != nullptr && *appdata != '\0') {
+		return std::filesystem::path(appdata) / "coro-ldap-browser" / "profiles.conf";
+	}
+#endif
 	if (config != nullptr && *config != '\0') {
 		base = config;
 	} else if (home != nullptr) {

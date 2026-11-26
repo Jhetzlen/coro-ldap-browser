@@ -5,10 +5,15 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -75,8 +80,9 @@ auto has(const std::vector<tree_child> &children, std::string_view dn) -> const 
 class silent_server
 {
   public:
-	silent_server() : fd_(::socket(AF_INET, SOCK_STREAM, 0))
+	silent_server() : fd_(open_socket())
 	{
+		REQUIRE(fd_ != invalid);
 		sockaddr_in a{};
 		a.sin_family = AF_INET;
 		a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -94,14 +100,33 @@ class silent_server
 	// Resets the connections waiting in the backlog.
 	void close()
 	{
-		if (fd_ >= 0) {
+		if (fd_ != invalid) {
+#ifdef _WIN32
+			::closesocket(fd_);
+#else
 			::close(fd_);
-			fd_ = -1;
+#endif
+			fd_ = invalid;
 		}
 	}
 
   private:
-	int fd_;
+#ifdef _WIN32
+	using socket_t = SOCKET;
+	using socklen_t = int;
+	static constexpr socket_t invalid = INVALID_SOCKET;
+	static auto open_socket() -> socket_t
+	{
+		WSADATA data;
+		::WSAStartup(MAKEWORD(2, 2), &data);// reference-counted; balanced by process exit
+		return ::socket(AF_INET, SOCK_STREAM, 0);
+	}
+#else
+	using socket_t = int;
+	static constexpr socket_t invalid = -1;
+	static auto open_socket() -> socket_t { return ::socket(AF_INET, SOCK_STREAM, 0); }
+#endif
+	socket_t fd_;
 	int port_ = 0;
 };
 

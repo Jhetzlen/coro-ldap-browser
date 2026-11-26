@@ -74,7 +74,7 @@ else()
     target_sources(browser_core PRIVATE src/secret_store_libsecret.cpp)
     target_link_libraries(browser_core PRIVATE PkgConfig::LIBSECRET)
 endif()
-target_compile_options(browser_core PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(browser_core PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor,-Wall;-Wextra;-Wpedantic>")
 
 if(BROWSER_BUILD_GUI)
     # An installed Slint 1.19+ if found, else built from source with cargo.
@@ -90,8 +90,18 @@ if(BROWSER_BUILD_GUI)
     FetchContent_MakeAvailable(Slint)
     add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/screenshot.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
-    target_compile_options(coro-ldap-browser PRIVATE -Wall -Wextra)
+    target_compile_options(coro-ldap-browser PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor,-Wall;-Wextra>")
+    # Icons and fonts inside the executable: Slint's default loads them at run time from
+    # their absolute paths in this source tree, which do not exist on another machine.
+    set_property(TARGET coro-ldap-browser PROPERTY SLINT_EMBED_RESOURCES embed-files)
     slint_target_sources(coro-ldap-browser ui/app.slint)
+    if(WIN32)
+        # No rpath on Windows: slint_cpp.dll (and any other imported DLL) next to the executable.
+        add_custom_command(TARGET coro-ldap-browser POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_RUNTIME_DLLS:coro-ldap-browser> $<TARGET_FILE_DIR:coro-ldap-browser>
+            COMMAND_EXPAND_LISTS)
+    endif()
 endif()
 
 if(BROWSER_BUILD_TESTS)
@@ -106,6 +116,13 @@ if(BROWSER_BUILD_TESTS)
     enable_testing()
     add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp tests/compare_tests.cpp)
     target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain OpenSSL::Crypto)
-    target_compile_options(browser_tests PRIVATE -Wall -Wextra)
+    target_compile_options(browser_tests PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor,-Wall;-Wextra>")
     add_test(NAME browser_tests COMMAND browser_tests)
+    if(WIN32)
+        # Slint turns BUILD_SHARED_LIBS on, so Catch2 may be a DLL: next to the test executable.
+        add_custom_command(TARGET browser_tests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_RUNTIME_DLLS:browser_tests> $<TARGET_FILE_DIR:browser_tests>
+            COMMAND_EXPAND_LISTS)
+    endif()
 endif()

@@ -90,12 +90,18 @@ TEST_CASE("profiles round-trip and never hold a password")
 		},
 	};
 	REQUIRE(save_profiles(file, saved));
-	std::ifstream in(file);
-	const std::string text{ std::istreambuf_iterator<char>(in), {} };
-	CHECK(text.find("very-secret-password") == std::string::npos);
-	CHECK(text.find("\npassword=") == std::string::npos);
+	{
+		// Closed before remove_all below: Windows does not delete an open file.
+		std::ifstream in(file);
+		const std::string text{ std::istreambuf_iterator<char>(in), {} };
+		CHECK(text.find("very-secret-password") == std::string::npos);
+		CHECK(text.find("\npassword=") == std::string::npos);
+	}
+#ifndef _WIN32
+	// POSIX mode bits only: on Windows, std::filesystem maps ACLs to read-only or not.
 	CHECK((std::filesystem::status(file).permissions() & std::filesystem::perms::others_read)
 		  == std::filesystem::perms::none);
+#endif
 
 	const auto loaded = load_profiles(file);
 	REQUIRE(loaded.size() == 2);
