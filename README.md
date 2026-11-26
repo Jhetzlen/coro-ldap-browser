@@ -50,6 +50,9 @@ connection has its own tree, search and entry view. C++23 with the
   each attribute's syntax as a hint. Changes collect as a diff (+ / − / ~) and "Apply"
   sends one modify request asserting the entry's entryCSN (or modifyTimestamp) as read:
   if someone else changed it, the edits stay and "Reload" lets you apply them again.
+  Leaving an entry with changes not applied (another entry anywhere, Refresh, Done,
+  a rename, move, delete or new entry, closing the tab, quitting) asks first:
+  Apply, Discard or Cancel.
   Binary values (jpegPhoto, certificates) from a file, with a preview.
 - **Set password…** with the Password Modify operation (RFC 3062), typed or generated
   by the server; userPassword is never written through a modify.

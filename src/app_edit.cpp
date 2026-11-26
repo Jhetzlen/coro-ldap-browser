@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <unordered_set>
+#include <utility>
 
 namespace browser {
 
@@ -171,7 +172,47 @@ void app::connect_edit_callbacks()
 			}
 		};
 	};
-	b.on_edit_toggled(with_active([this](const auto &t) { toggle_editing(t); }));
+	b.on_edit_toggled(with_active([this](const auto &t) {
+		if (t->editing) {
+			leave_entry(t, [this](const std::shared_ptr<tab> &t) { toggle_editing(t); });
+			return;
+		}
+		toggle_editing(t);
+	}));
+	b.on_guard_apply([this] {
+		const auto t = guarded_.lock();
+		if (!t || !after_guard_) {
+			close_dialog();
+			return;
+		}
+		ui_->global<Browser>().set_dialog_busy(true);
+		ui_->global<Browser>().set_dialog_error("");
+		apply_edit(t, [this, weak = guarded_, then = after_guard_] {
+			if (ui_->global<Browser>().get_dialog() != "unsaved") {
+				return;
+			}
+			close_dialog();
+			if (const auto t = weak.lock()) {
+				then(t);
+			}
+		});
+	});
+	b.on_guard_discard([this] {
+		const auto t = guarded_.lock();
+		auto then = std::exchange(after_guard_, {});
+		close_dialog();
+		if (!t || !then) {
+			return;
+		}
+		if (t->edit) {
+			t->edit->discard();
+		}
+		t->edit_error.clear();
+		t->conflict = false;
+		push_attributes(*t);
+		push_edit(*t);
+		then(t);
+	});
 	b.on_value_edited(
 	  with_active([this](const auto &t, const slint::SharedString &name, int index, const slint::SharedString &text) {
 		  if (t->edit) {
@@ -275,13 +316,40 @@ void app::toggle_editing(const std::shared_ptr<tab> &t)
 	push_edit(*t);
 }
 
-void app::apply_edit(const std::shared_ptr<tab> &t)
+void app::leave_entry(const std::shared_ptr<tab> &t, std::function<void(const std::shared_ptr<tab> &)> proceed)
+{
+	if (!unsaved(*t)) {
+		proceed(t);
+		return;
+	}
+	const auto &b = ui_->global<Browser>();
+	guarded_ = t;
+	after_guard_ = std::move(proceed);
+	b.set_dialog_error("");
+	b.set_dialog_busy(false);
+	b.set_target_dn(slint::SharedString(t->edit->dn()));
+	b.set_target_label(slint::SharedString(rdn_label(t->edit->dn())));
+	b.set_dialog("unsaved");
+}
+
+void app::open_entry(const std::shared_ptr<tab> &t, const std::string &dn)
+{
+	if (same_dn(dn, t->selected) && unsaved(*t)) {
+		return;
+	}
+	leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) { select(t, dn); });
+}
+
+void app::apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then)
 {
 	if (!t->edit || t->applying) {
 		return;
 	}
 	auto changes = t->edit->changes();
 	if (changes.empty()) {
+		if (then) {
+			then();
+		}
 		return;
 	}
 	t->applying = true;
@@ -291,18 +359,33 @@ void app::apply_edit(const std::shared_ptr<tab> &t)
 	  t,
 	  [dn = t->edit->dn(), changes = std::move(changes), guard = change_guard(t->current)](
 		std::unique_ptr<session> &s) { return s->modify(dn, changes, guard); },
-	  [this, dn = t->edit->dn()](const std::shared_ptr<tab> &t, ldap::result<void> done) {
+	  [this, dn = t->edit->dn(), then = std::move(then)](const std::shared_ptr<tab> &t, ldap::result<void> done) {
 		  t->applying = false;
 		  if (!done) {
 			  t->conflict = done.error().code == ldap::errc::assertion_failed;
 			  t->edit_error = t->conflict ? std::string() : explain(done.error()).summary;
 			  push_edit(*t);
+			  if (then) {
+				  const auto &b = ui_->global<Browser>();
+				  b.set_dialog_busy(false);
+				  b.set_dialog_error(slint::SharedString(
+					t->conflict ? std::string("Someone else changed this entry: Cancel, then Reload and apply again")
+								: t->edit_error));
+			  }
 			  return;
 		  }
 		  t->conflict = false;
+		  if (t->edit) {
+			  t->edit->committed();
+		  }
 		  set_status(*t, "Changes applied");
 		  push_edit(*t);
-		  select(t, dn);
+		  if (same_dn(t->selected, dn)) {
+			  select(t, t->selected);
+		  }
+		  if (then) {
+			  then();
+		  }
 	  });
 }
 
@@ -329,6 +412,12 @@ void app::reload_entry(const std::shared_ptr<tab> &t)
 
 void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::string dn)
 {
+	if ((kind == "new-entry" || kind == "rename" || kind == "move" || kind == "delete") && unsaved(*t)) {
+		leave_entry(t, [this, kind = std::move(kind), dn = std::move(dn)](const std::shared_ptr<tab> &t) {
+			open_dialog(t, kind, dn);
+		});
+		return;
+	}
 	const auto &b = ui_->global<Browser>();
 	if (kind == "file") {
 		const auto nl = dn.find('\n');
@@ -416,6 +505,8 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 void app::close_dialog()
 {
 	const auto &b = ui_->global<Browser>();
+	guarded_.reset();
+	after_guard_ = {};
 	b.set_dialog("");
 	b.set_new_password("");
 	b.set_confirm_password("");

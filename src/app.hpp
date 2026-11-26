@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -48,10 +49,15 @@ class app
 	void set_search_text(std::string_view text);
 	// The welcome page, as with no connection open.
 	void show_welcome();
+	// The window's close button: asks first about pending edits.
+	[[nodiscard]] auto close_requested() -> slint::CloseRequestResponse;
 
   private:
 	struct backend;
 	struct tab;
+
+	// Edits made and not applied (nor being applied).
+	[[nodiscard]] static auto unsaved(const tab &t) -> bool;
 
 	template<class Work, class Done> void run(const std::shared_ptr<tab> &t, Work work, Done done);
 
@@ -70,7 +76,13 @@ class app
 	// app_edit.cpp: editing and its dialogs.
 	void connect_edit_callbacks();
 	void toggle_editing(const std::shared_ptr<tab> &t);
-	void apply_edit(const std::shared_ptr<tab> &t);
+	// `then` runs once the changes are applied.
+	void apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then = {});
+	// Runs `proceed` now, or once the user applies or discards t's pending
+	// edits ("unsaved" dialog); never if they cancel.
+	void leave_entry(const std::shared_ptr<tab> &t, std::function<void(const std::shared_ptr<tab> &)> proceed);
+	// select() behind leave_entry(); nothing for the entry already shown.
+	void open_entry(const std::shared_ptr<tab> &t, const std::string &dn);
 	void reload_entry(const std::shared_ptr<tab> &t);
 	void open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::string dn);
 	void close_dialog();
@@ -109,6 +121,7 @@ class app
 	void tree_key(const std::shared_ptr<tab> &t, std::string_view key);
 	void refresh(const std::shared_ptr<tab> &t);
 	void close_tab(std::size_t index);
+	void close_tab_now(const std::shared_ptr<tab> &t);
 	void retire(const std::shared_ptr<tab> &t);
 
 	[[nodiscard]] auto read_form() const -> connect_params;
@@ -145,6 +158,9 @@ class app
 	std::string file_attribute_{};
 	int file_index_ = -1;
 	std::vector<std::string> delete_list_{};
+	// The "unsaved" dialog: whose edits, and what to do once they are settled.
+	std::weak_ptr<tab> guarded_{};
+	std::function<void(const std::shared_ptr<tab> &)> after_guard_{};
 	// Closed tabs' backends, released off the UI thread.
 	std::vector<std::jthread> closers_;
 	// Touched only on secrets_worker_.

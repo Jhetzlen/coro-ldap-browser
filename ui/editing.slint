@@ -893,6 +893,71 @@ component AddAttributeDialog inherits VerticalLayout {
     }
 }
 
+// Pending edits before leaving the entry: apply them, drop them, or stay.
+component UnsavedDialog inherits VerticalLayout {
+    spacing: 14px;
+    DialogHeader {
+        title: "Unsaved changes to " + Browser.target-label;
+        subtitle: Browser.target-dn;
+        icon: Icons.warning;
+        tint: Theme.warning;
+    }
+    Text {
+        text: (Browser.pending.length == 1 ? "1 change is" : "\{Browser.pending.length} changes are") + " not applied yet. Apply them before leaving the entry, or discard them.";
+        color: Theme.text-secondary;
+        wrap: word-wrap;
+    }
+    Rectangle {
+        border-radius: Theme.radius-md;
+        background: Theme.sunken;
+        border-width: 1px;
+        border-color: Theme.border;
+        height: min(Browser.pending.length * 24px, 144px) + 20px;
+        Flickable {
+            x: 10px;
+            y: 10px;
+            width: parent.width - 20px;
+            height: parent.height - 20px;
+            content-height: unsaved-lines.preferred-height;
+            unsaved-lines := VerticalLayout {
+                spacing: 2px;
+                for line in Browser.pending: DiffLine {
+                    line: line;
+                }
+            }
+        }
+    }
+    if Browser.dialog-error != "": DialogError { }
+    HorizontalLayout {
+        spacing: 10px;
+        if Browser.dialog-busy: LoadingDot {
+            y: (parent.height - self.height) / 2;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Button {
+            text: "Cancel";
+            kind: "ghost";
+            clicked => { Browser.dialog-closed(); }
+        }
+        Button {
+            text: "Discard";
+            kind: "danger";
+            has-icon: true;
+            icon: Icons.undo;
+            enabled: !Browser.dialog-busy;
+            clicked => { Browser.guard-discard(); }
+        }
+        Button {
+            text: Browser.dialog-busy ? "Applying…" : "Apply";
+            kind: "primary";
+            enabled: !Browser.dialog-busy;
+            clicked => { Browser.guard-apply(); }
+        }
+    }
+}
+
 // The open dialog, over a dimmed window.
 export component Dialogs inherits Rectangle {
     background: #0a0d1499;
@@ -914,6 +979,7 @@ export component Dialogs inherits Rectangle {
             if Browser.dialog == "password": PasswordDialog { }
             if Browser.dialog == "file": FileDialog { }
             if Browser.dialog == "add-attribute": AddAttributeDialog { }
+            if Browser.dialog == "unsaved": UnsavedDialog { }
         }
     }
 }

@@ -128,6 +128,7 @@ struct app::tab
 	std::set<std::string> flashing{};// tree rows highlighted for a moment
 };
 
+inline auto app::unsaved(const tab &t) -> bool { return t.editing && t.edit && !t.applying && t.edit->dirty(); }
 
 // Runs work(session) on the tab's worker, then done(tab, result) on the UI
 // thread if the tab still exists and was not reconnected in between.

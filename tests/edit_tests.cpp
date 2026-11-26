@@ -181,3 +181,17 @@ TEST_CASE("new entries: DN, templates, attributes")
 	CHECK(attrs[0].name == "objectClass");
 	CHECK(attrs[1].values == std::vector<std::string>{ "Équipe", "Team" });
 }
+
+TEST_CASE("entry_edit is dirty until its edits are discarded or committed")
+{
+	entry_edit e(person(), schema());
+	CHECK_FALSE(e.dirty());
+	CHECK(e.set_value("mail", 0, "b@example.org").empty());
+	CHECK(e.dirty());
+	e.discard();
+	CHECK_FALSE(e.dirty());
+	CHECK(e.set_value("mail", 0, "b@example.org").empty());
+	e.committed();
+	CHECK_FALSE(e.dirty());
+	CHECK(e.attributes().size() == entry_edit(person(), schema()).attributes().size());
+}

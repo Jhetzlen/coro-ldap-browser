@@ -98,11 +98,19 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		};
 	};
 	b.on_toggle_node(with_active([this](const auto &t, const slint::SharedString &dn) { toggle(t, to_string(dn)); }));
-	b.on_select_entry(with_active([this](const auto &t, const slint::SharedString &dn) {
-		select(t, to_string(dn));
-		narrow_search(*t, to_string(dn));
+	b.on_select_entry(with_active([this](const auto &t, const slint::SharedString &text) {
+		const std::string dn = to_string(text);
+		if (same_dn(dn, t->selected) && unsaved(*t)) {
+			narrow_search(*t, dn);
+			return;
+		}
+		leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) {
+			select(t, dn);
+			narrow_search(*t, dn);
+		});
 	}));
-	b.on_select_result(with_active([this](const auto &t, const slint::SharedString &dn) { select(t, to_string(dn)); }));
+	b.on_select_result(
+	  with_active([this](const auto &t, const slint::SharedString &dn) { open_entry(t, to_string(dn)); }));
 	b.on_scope_cleared(with_active([this](const auto &t) {
 		t->scope_dn.clear();
 		push_scope(*t);
@@ -110,10 +118,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	}));
 	b.on_tree_key(with_active([this](const auto &t, const slint::SharedString &key) { tree_key(t, to_string(key)); }));
 	b.on_refresh(with_active([this](const auto &t) { refresh(t); }));
-	b.on_reveal(with_active([this](const auto &t, const slint::SharedString &dn) {
-		t->reveal_target = to_string(dn);
-		continue_reveal(t);
-	}));
+	b.on_reveal([this](const slint::SharedString &dn) { reveal(to_string(dn)); });
 	b.on_run_search([this](bool typed) { search(typed); });
 	b.on_attribute_filter_changed(with_active([this](const auto &t) {
 		stash(*t);
@@ -133,6 +138,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	}));
 	connect_edit_callbacks();
 	connect_live_callbacks();
+	ui_->window().on_close_requested([this] { return close_requested(); });
 	reset_form();
 	set_page(profiles_.empty() ? page_form : page_welcome);
 }
@@ -428,10 +434,19 @@ void app::continue_reveal(const std::shared_ptr<tab> &t)
 
 void app::reveal(std::string dn)
 {
-	if (const auto t = active()) {
-		t->reveal_target = std::move(dn);
-		continue_reveal(t);
+	const auto t = active();
+	if (!t) {
+		return;
 	}
+	const auto go = [this, dn = std::move(dn)](const std::shared_ptr<tab> &t) {
+		t->reveal_target = dn;
+		continue_reveal(t);
+	};
+	if (same_dn(dn, t->selected)) {
+		go(t);
+		return;
+	}
+	leave_entry(t, go);
 }
 
 void app::tree_key(const std::shared_ptr<tab> &t, std::string_view key)
@@ -442,20 +457,20 @@ void app::tree_key(const std::shared_ptr<tab> &t, std::string_view key)
 	}
 	const auto it = std::ranges::find(rows, t->selected, &tree_row::dn);
 	if (it == rows.end()) {
-		select(t, rows.front().dn);
+		open_entry(t, rows.front().dn);
 		return;
 	}
 	const auto i = static_cast<std::size_t>(it - rows.begin());
 	const tree_row &row = *it;
 	if (key == "up" && i > 0) {
-		select(t, rows[i - 1].dn);
+		open_entry(t, rows[i - 1].dn);
 	} else if (key == "down" && i + 1 < rows.size()) {
-		select(t, rows[i + 1].dn);
+		open_entry(t, rows[i + 1].dn);
 	} else if (key == "right") {
 		if (row.expandable && !row.expanded) {
 			toggle(t, row.dn);
 		} else if (row.expanded && i + 1 < rows.size()) {
-			select(t, rows[i + 1].dn);
+			open_entry(t, rows[i + 1].dn);
 		}
 	} else if (key == "left") {
 		if (row.expanded) {
@@ -464,7 +479,7 @@ void app::tree_key(const std::shared_ptr<tab> &t, std::string_view key)
 		}
 		for (std::size_t j = i; j-- > 0;) {
 			if (rows[j].depth < row.depth) {
-				select(t, rows[j].dn);
+				open_entry(t, rows[j].dn);
 				return;
 			}
 		}
@@ -475,6 +490,10 @@ void app::tree_key(const std::shared_ptr<tab> &t, std::string_view key)
 
 void app::refresh(const std::shared_ptr<tab> &t)
 {
+	if (unsaved(*t)) {
+		leave_entry(t, [this](const std::shared_ptr<tab> &t) { refresh(t); });
+		return;
+	}
 	if (t->selected.empty()) {
 		t->tree.reset(t->roots);
 		push_tree(*t);
@@ -596,12 +615,25 @@ void app::close_tab(std::size_t index)
 	if (index >= tabs_.size()) {
 		return;
 	}
+	const auto closing = tabs_[index];
+	if (unsaved(*closing) && !shown(*closing)) {
+		activate(index);
+	}
+	leave_entry(closing, [this](const std::shared_ptr<tab> &t) { close_tab_now(t); });
+}
+
+void app::close_tab_now(const std::shared_ptr<tab> &closing)
+{
+	const auto it = std::ranges::find(tabs_, closing);
+	if (it == tabs_.end()) {
+		return;
+	}
+	const auto index = static_cast<std::size_t>(it - tabs_.begin());
 	if (const auto a = active()) {
 		stash(*a);
 	}
 	const bool browsing = ui_->global<Browser>().get_page() == page_browse;
-	const auto closing = tabs_[index];
-	tabs_.erase(tabs_.begin() + static_cast<std::ptrdiff_t>(index));
+	tabs_.erase(it);
 	retire(closing);
 	if (tabs_.empty()) {
 		active_ = -1;
@@ -628,6 +660,27 @@ void app::retire(const std::shared_ptr<tab> &t)
 	if (t->io) {
 		closers_.emplace_back([io = std::move(t->io)]() mutable { io.reset(); });
 	}
+}
+
+auto app::close_requested() -> slint::CloseRequestResponse
+{
+	for (std::size_t i = 0; i < tabs_.size(); ++i) {
+		const auto t = tabs_[i];
+		if (!unsaved(*t)) {
+			continue;
+		}
+		if (!shown(*t)) {
+			activate(i);
+		}
+		leave_entry(t, [this](const std::shared_ptr<tab> &) {
+			if (close_requested() == slint::CloseRequestResponse::HideWindow) {
+				(void)ui_->hide();
+				slint::quit_event_loop();
+			}
+		});
+		return slint::CloseRequestResponse::KeepWindowShown;
+	}
+	return slint::CloseRequestResponse::HideWindow;
 }
 
 auto app::read_form() const -> connect_params

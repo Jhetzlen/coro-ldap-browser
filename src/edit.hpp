@@ -46,6 +46,8 @@ class entry_edit
 	[[nodiscard]] auto add_value(std::string_view attribute, std::string value = {}) -> std::string;
 	[[nodiscard]] auto remove_value(std::string_view attribute, std::size_t index) -> std::string;
 	void discard() { current_ = original_; }
+	// The edits were written: they become the original.
+	void committed() { original_ = current_; }
 
 	[[nodiscard]] auto editable(std::string_view attribute) const -> bool;
 	[[nodiscard]] auto required(std::string_view attribute) const -> bool;

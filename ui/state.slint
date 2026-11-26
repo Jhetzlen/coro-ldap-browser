@@ -211,12 +211,15 @@ export global Browser {
     callback discard();
     callback reload-entry();
 
-    // Dialogs: "", "new-entry", "rename", "move", "delete", "password", "file", "add-attribute"
+    // Dialogs: "", "new-entry", "rename", "move", "delete", "password", "file", "add-attribute",
+    // "unsaved" (pending edits before leaving the entry: Apply / Discard / Cancel)
     in property <string> dialog;
     in property <string> dialog-error;
     in property <bool> dialog-busy;
     callback dialog-closed();
     callback open-dialog(string, string);// kind, DN (empty: the selected entry)
+    callback guard-apply();
+    callback guard-discard();
 
     // add-attribute and file
     in property <[Choice]> addable;
