@@ -24,6 +24,7 @@ export struct TreeRow {
     dn: string,
     expandable: bool,
     expanded: bool,
+    flash: bool,// just added, renamed or modified by the live feed
     kind: int,
     label: string,
     loading: bool,
@@ -80,6 +81,25 @@ export struct ResultRow {
     kind: int,
     match: string,
     parent: string,
+    title: string,
+}
+
+// One changed attribute of a live event: the values gone, the values come.
+export struct LiveChange {
+    after: string,
+    before: string,
+    name: string,
+}
+
+// A live event: kind 0 add, 1 modify, 2 rename, 3 delete.
+export struct LiveRow {
+    changes: [LiveChange],
+    dn: string,
+    entry-kind: int,
+    kind: int,
+    more: int,// changed attributes not shown
+    old-dn: string,
+    time: string,
     title: string,
 }
 
@@ -249,6 +269,31 @@ export global Browser {
     callback move-entry();
     callback delete-entry();
     callback set-password();
+
+    // Live changes: state 0 stopped, 1 connecting, 2 loading, 3 live, 4 waiting, 5 failed
+    in property <[LiveRow]> live-events;
+    in property <int> live-state;
+    in property <string> live-message;
+    in property <string> live-details;
+    in property <string> live-mode;
+    in property <[int]> live-counts: [0, 0, 0, 0];
+    in property <[bool]> live-shown: [true, true, true, true];
+    in property <bool> live-paused;
+    in property <int> live-unseen;// events come while paused
+    in property <int> live-total;
+    in-out property <string> live-base;
+    in-out property <int> live-scope: 2;
+    in-out property <string> live-filter;
+    in-out property <string> live-search;
+    in-out property <string> live-export-path;
+    callback live-start();
+    callback live-stop();
+    callback live-search-changed();
+    callback live-kind-toggled(int);
+    callback live-pause-toggled();
+    callback live-clear();
+    callback live-export();
+    callback live-open(string);
 
     // Copy requests, carried out by the window
     in-out property <string> copy-text;

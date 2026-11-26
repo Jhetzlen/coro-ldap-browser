@@ -8,6 +8,7 @@ import { Avatar, Banner, Button, Card, Checkbox, Chip, EmptyState, Field, Hint, 
 
 import { Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice } from "state.slint";
 import { EditActions, PendingPanel, Dialogs, AttributeEditor } from "editing.slint";
+import { LivePane } from "live.slint";
 
 export { Theme, Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice }
 
@@ -891,8 +892,8 @@ component TreeItem inherits Rectangle {
         }
     }
     border-radius: Theme.radius-sm;
-    background: selected ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
-    animate background { duration: 100ms; }
+    background: root.node.flash ? Theme.success-soft : selected ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
+    animate background { duration: 400ms; }
     area := TouchArea {
         clicked => { root.select(); }
         double-clicked => { root.toggle(); }
@@ -1035,7 +1036,7 @@ component NavigatorPane inherits Card {
         Segmented {
             horizontal-stretch: 1;
             item-height: 26px;
-            options: ["Directory", Browser.searched ? "Results · \{Browser.results.length}" : "Results"];
+            options: ["Directory", Browser.searched ? "Results · \{Browser.results.length}" : "Results", Browser.live-state >= 1 && Browser.live-state <= 4 ? "Live ●" : "Live"];
             current <=> Browser.left-tab;
         }
         if Browser.left-tab == 0: keys := FocusScope {
@@ -1111,6 +1112,9 @@ component NavigatorPane inherits Card {
                 title: Browser.searched ? "No results" : "Search the directory";
                 hint: Browser.searched ? "Nothing matches. Try fewer words, \"Contains\", a wider scope, or an LDAP filter." : "Type two letters or more in the search box: results come as you type.";
             }
+        }
+        if Browser.left-tab == 2: LivePane {
+            vertical-stretch: 1;
         }
     }
 }
@@ -1437,7 +1441,7 @@ component BrowsePage inherits Rectangle {
             padding: 20px;
             padding-top: 14px;
             NavigatorPane {
-                width: root.tree-width;
+                width: Browser.left-tab == 2 ? Math.max(root.tree-width, 480px) : root.tree-width;
             }
             // Splitter
             Rectangle {

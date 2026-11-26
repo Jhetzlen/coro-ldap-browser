@@ -6,6 +6,7 @@
 
 #include "app.h"
 #include "connect_params.hpp"
+#include "live_feed.hpp"
 #include "profiles.hpp"
 #include "secret_store.hpp"
 #include "session.hpp"
@@ -85,6 +86,18 @@ class app
 	// Reloads `parent`'s children in the tree, then shows `dn` there.
 	void refresh_and_reveal(const std::shared_ptr<tab> &t, const std::string &parent, const std::string &dn);
 	void narrow_search(tab &t, const std::string &dn);
+
+	// app_live.cpp: the Live tab.
+	void connect_live_callbacks();
+	void push_live(const tab &t, bool fields = false);
+	void stash_live(tab &t);
+	void start_live(const std::shared_ptr<tab> &t);
+	void stop_live(tab &t);
+	void live_status(const std::shared_ptr<tab> &t, feed_status s);
+	void live_events(const std::shared_ptr<tab> &t, std::vector<live_event> events);
+	void rebuild_live(tab &t);
+	void export_live(tab &t);
+	void flash(const std::shared_ptr<tab> &t, const std::string &dn);
 	void refresh_tabs();
 	void set_status(tab &t, std::string text, bool error = false, std::string details = {});
 	void fail(tab &t, const ldap::error &e);

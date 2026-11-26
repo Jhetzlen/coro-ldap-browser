@@ -99,6 +99,10 @@ export global Icons {
     out property <image> file-plus: @image-url("icons/file-plus.svg");
     out property <image> undo: @image-url("icons/undo-2.svg");
     out property <image> warning: @image-url("icons/triangle-exclamation-point.svg");
+    out property <image> activity: @image-url("icons/activity.svg");
+    out property <image> pause: @image-url("icons/pause.svg");
+    out property <image> play: @image-url("icons/play.svg");
+    out property <image> download: @image-url("icons/download.svg");
 
     // By entry kind: other, person, group, unit, domain (entry_kind's order).
     out property <[image]> kinds: [
@@ -108,6 +112,34 @@ export global Icons {
         @image-url("icons/folder.svg"),
         @image-url("icons/globe.svg"),
     ];
+}
+
+// Live event kinds: add, modify, rename, delete.
+export global Changes {
+    public pure function color(kind: int) -> color {
+        if kind == 0 {
+            return Theme.success;
+        }
+        if kind == 1 {
+            return Theme.accent;
+        }
+        if kind == 2 {
+            return Theme.warning;
+        }
+        return Theme.danger;
+    }
+    public pure function label(kind: int) -> string {
+        if kind == 0 {
+            return "Added";
+        }
+        if kind == 1 {
+            return "Modified";
+        }
+        if kind == 2 {
+            return "Renamed";
+        }
+        return "Deleted";
+    }
 }
 
 // entry_kind (other, person, group, unit, domain) to Theme.kind-colors' order.

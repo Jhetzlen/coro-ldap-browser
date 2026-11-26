@@ -29,13 +29,18 @@ namespace {
 
 }// namespace
 
-auto session::open(const connect_params &p) -> ldap::result<session>
+auto open_connection(const connect_params &p, std::optional<std::chrono::milliseconds> connect_timeout)
+  -> ldap::result<ldap::sync::connection>
 {
 	const auto url = server_url(p);
 	if (url.empty()) {
 		return ldap::fail(ldap::client_errc::invalid_url, "no usable host, port or socket path");
 	}
-	auto conn = ldap::sync::connect(url, connection_options(p));
+	auto options = connection_options(p);
+	if (connect_timeout) {
+		options.timeout = std::min(options.timeout, *connect_timeout);
+	}
+	auto conn = ldap::sync::connect(url, options);
 	if (!conn) {
 		return std::unexpected(std::move(conn.error()));
 	}
@@ -72,6 +77,15 @@ auto session::open(const connect_params &p) -> ldap::result<session>
 	}
 	if (!bound) {
 		return std::unexpected(std::move(bound.error()));
+	}
+	return std::move(*conn);
+}
+
+auto session::open(const connect_params &p) -> ldap::result<session>
+{
+	auto conn = open_connection(p);
+	if (!conn) {
+		return std::unexpected(std::move(conn.error()));
 	}
 	session s;
 	s.conn_ = std::move(*conn);

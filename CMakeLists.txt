@@ -37,6 +37,8 @@ add_library(browser_core STATIC
     src/directory_schema.cpp
     src/dump.cpp
     src/edit.cpp
+    src/live.cpp
+    src/live_feed.cpp
     src/model.cpp
     src/profiles.cpp
     src/search.cpp
@@ -46,7 +48,7 @@ add_library(browser_core STATIC
 )
 target_include_directories(browser_core PUBLIC src)
 find_package(ICU REQUIRED COMPONENTS uc)
-target_link_libraries(browser_core PUBLIC jhetz::ldap PRIVATE ICU::uc)
+target_link_libraries(browser_core PUBLIC jhetz::ldap PRIVATE jhetz::ldap_ad ICU::uc)
 if(JHETZ_LDAP_WITH_GSSAPI)
     target_sources(browser_core PRIVATE src/gssapi_on.cpp)
 else()
@@ -76,7 +78,7 @@ if(BROWSER_BUILD_GUI)
         FIND_PACKAGE_ARGS 1.19
     )
     FetchContent_MakeAvailable(Slint)
-    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/screenshot.cpp)
+    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/screenshot.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
     target_compile_options(coro-ldap-browser PRIVATE -Wall -Wextra)
     slint_target_sources(coro-ldap-browser ui/app.slint)
@@ -92,7 +94,7 @@ if(BROWSER_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(Catch2)
     enable_testing()
-    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp)
+    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp)
     target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain)
     target_compile_options(browser_tests PRIVATE -Wall -Wextra)
     add_test(NAME browser_tests COMMAND browser_tests)

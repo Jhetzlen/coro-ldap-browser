@@ -1,0 +1,139 @@
+// The live changes feed's model: entries cached to diff, the events made from
+// RFC 4533 sync messages or DirSync results, the timeline filter and JSON.
+// No I/O.
+#pragma once
+
+#include "model.hpp"
+
+#include "jhetz/ldap/content_sync.hpp"
+#include "jhetz/ldap/error.hpp"
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace browser {
+
+enum class change_kind : std::uint8_t { added, modified, renamed, deleted };
+inline constexpr std::size_t change_kinds = 4;
+
+// "add", "modify", "rename", "delete".
+[[nodiscard]] auto change_label(change_kind k) noexcept -> std::string_view;
+
+struct cached_attribute
+{
+	std::string name{};
+	std::vector<std::string> values{};
+};
+
+// An entry as last seen, attributes sorted by lowercased name.
+struct cached_entry
+{
+	std::string dn{};
+	std::vector<cached_attribute> attributes{};
+
+	[[nodiscard]] auto find(std::string_view name) const -> const cached_attribute *;
+};
+
+[[nodiscard]] auto cache_entry(const ldap::entry &e) -> cached_entry;
+[[nodiscard]] auto kind_of(const cached_entry &e) -> entry_kind;
+
+// One attribute's change: the values that went away and those that came.
+struct attribute_change
+{
+	std::string name{};
+	std::vector<std::string> before{};
+	std::vector<std::string> after{};
+};
+
+// Attribute names compared ignoring ASCII case, values byte for byte.
+[[nodiscard]] auto diff_entries(const cached_entry &before, const cached_entry &after) -> std::vector<attribute_change>;
+
+struct live_event
+{
+	change_kind kind = change_kind::modified;
+	std::chrono::system_clock::time_point time{};
+	std::string dn{};
+	std::string old_dn{};// renamed: the DN before
+	entry_kind entry = entry_kind::other;
+	std::vector<attribute_change> changes{};
+};
+
+// The content of a syncrepl search, by entryUUID. A refresh with nothing
+// cached and no cookie only fills the cache; any later one, and the persist
+// stage, turn what the server sends into events.
+class sync_tracker
+{
+  public:
+	void begin_refresh();
+	[[nodiscard]] auto on_entry(const ldap::sync_state &state, cached_entry e) -> std::optional<live_event>;
+	[[nodiscard]] auto on_info(const ldap::sync_info &info) -> std::vector<live_event>;
+	// e-syncRefreshRequired: resume from `cookie`, or else reload all, still
+	// diffed against the cache.
+	void refresh_required(std::optional<std::string> cookie);
+	void set_cookie(std::optional<std::string> cookie);
+
+	[[nodiscard]] auto cookie() const noexcept -> const std::optional<std::string> & { return cookie_; }
+	[[nodiscard]] auto refreshing() const noexcept -> bool { return refreshing_; }
+	[[nodiscard]] auto size() const noexcept -> std::size_t { return cache_.size(); }
+	// Null if not cached.
+	[[nodiscard]] auto find(const std::string &uuid) const -> const cached_entry *;
+
+  private:
+	[[nodiscard]] auto removed(const std::string &uuid, std::string_view dn) -> std::optional<live_event>;
+
+	std::unordered_map<std::string, cached_entry> cache_{};
+	std::unordered_set<std::string> seen_{};
+	std::optional<std::string> cookie_{};
+	bool refreshing_ = false;
+	bool silent_ = false;
+};
+
+// Active Directory DirSync results, by objectGUID: each result holds only
+// the changed attributes. The first poll (no cookie) only fills the cache.
+class dirsync_tracker
+{
+  public:
+	[[nodiscard]] auto apply(const ldap::entry &e) -> std::optional<live_event>;
+	// The poll's last round: later results are changes.
+	void finish_poll(std::string cookie, bool more_results);
+
+	[[nodiscard]] auto cookie() const noexcept -> const std::string & { return cookie_; }
+	[[nodiscard]] auto loaded() const noexcept -> bool { return loaded_; }
+	[[nodiscard]] auto size() const noexcept -> std::size_t { return cache_.size(); }
+
+  private:
+	std::unordered_map<std::string, cached_entry> cache_{};
+	std::string cookie_{};
+	bool loaded_ = false;
+};
+
+// DirSync refused for want of the "Replicating Directory Changes" right.
+[[nodiscard]] auto missing_replication_right(const ldap::error &e) -> bool;
+// A lost connection or a busy server, as opposed to a refusal.
+[[nodiscard]] auto worth_retrying(const ldap::error &e) -> bool;
+// 1 s, doubled per attempt, at most 60 s.
+[[nodiscard]] auto backoff_delay(int attempt) noexcept -> std::chrono::seconds;
+
+struct live_filter
+{
+	std::array<bool, change_kinds> kinds{ true, true, true, true };
+	std::string text{};// in the DN, an attribute name or a value, case folded
+};
+
+[[nodiscard]] auto matches(const live_event &e, const live_filter &f) -> bool;
+
+// "14:03:27", local time.
+[[nodiscard]] auto clock_time(std::chrono::system_clock::time_point t) -> std::string;
+// A JSON array; binary values as {"base64": ...}.
+[[nodiscard]] auto to_json(std::span<const live_event> events) -> std::string;
+
+}// namespace browser

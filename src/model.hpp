@@ -145,6 +145,12 @@ class dit_tree
 	// loading `load`. Neither visible nor a load: not under any root, or gone.
 	[[nodiscard]] auto reveal(std::string_view dn) -> reveal_result;
 
+	// Live changes: `dn` under its parent, if that parent's children are
+	// loaded (else the parent only becomes expandable). False if nothing shows.
+	auto insert(std::string_view dn, entry_kind kind, std::optional<bool> has_children = false) -> bool;
+	// Forgets `dn` and what is below it; false if it was not in the tree.
+	auto erase(std::string_view dn) -> bool;
+
 	// The visible rows, depth first.
 	[[nodiscard]] auto rows() const -> std::vector<tree_row>;
 
@@ -162,6 +168,8 @@ class dit_tree
 	};
 
 	[[nodiscard]] auto find(std::string_view dn) const -> node *;
+	// As find(), comparing DNs with same_dn().
+	[[nodiscard]] auto find_same(std::string_view dn) const -> node *;
 	static void flatten(const node &n, int depth, std::vector<tree_row> &out);
 
 	std::vector<std::unique_ptr<node>> roots_{};

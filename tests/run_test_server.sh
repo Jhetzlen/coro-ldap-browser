@@ -4,6 +4,7 @@
 #   tests/run_test_server.sh ctest --test-dir build --output-on-failure
 # Without a command it prints how to connect and waits for Ctrl-C.
 #
+# The database has the syncprov overlay (RFC 4533, for the live feed).
 # slapd listens on ldap:// (StartTLS too), ldaps:// and an ldapi:// socket,
 # with a throwaway CA. The command sees:
 #   BROWSER_TEST_HOST, BROWSER_TEST_PORT, BROWSER_TEST_TLS_PORT, BROWSER_TEST_LDAPI,
@@ -56,6 +57,7 @@ include /etc/ldap/schema/cosine.schema
 include /etc/ldap/schema/inetorgperson.schema
 modulepath /usr/lib/ldap
 moduleload back_mdb
+moduleload syncprov
 pidfile $dir/slapd.pid
 TLSCACertificateFile $dir/ca.pem
 TLSCertificateFile $dir/server.pem
@@ -69,6 +71,11 @@ suffix "dc=example,dc=org"
 rootdn "cn=admin,dc=example,dc=org"
 rootpw secret
 directory $dir/data
+index objectClass eq
+index entryCSN,entryUUID eq
+overlay syncprov
+syncprov-checkpoint 100 10
+syncprov-sessionlog 100
 access to attrs=userPassword by self read by anonymous auth by * none
 access to * by * read
 CONF

@@ -132,6 +132,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		refresh_tabs();
 	}));
 	connect_edit_callbacks();
+	connect_live_callbacks();
 	reset_form();
 	set_page(profiles_.empty() ? page_form : page_welcome);
 }
@@ -186,6 +187,7 @@ void app::show(const tab &t)
 	push_scope(t);
 	push_entry(t);
 	push_edit(t);
+	push_live(t, true);
 	push_status(t);
 }
 
@@ -201,6 +203,7 @@ void app::stash(tab &t)
 	t.scope = std::clamp(b.get_search_scope(), 0, 2);
 	t.left_tab = b.get_left_tab();
 	t.attribute_filter = to_string(b.get_attribute_filter());
+	stash_live(t);
 }
 
 void app::push_status(const tab &t)
@@ -244,6 +247,7 @@ void app::push_tree(tab &t)
 		  .dn = slint::SharedString(r.dn),
 		  .expandable = r.expandable,
 		  .expanded = r.expanded,
+		  .flash = t.flashing.contains(r.dn),
 		  .kind = static_cast<int>(r.kind),
 		  .label = slint::SharedString(r.label),
 		  .loading = r.loading,
@@ -620,6 +624,7 @@ void app::close_tab(std::size_t index)
 void app::retire(const std::shared_ptr<tab> &t)
 {
 	++t->generation;
+	stop_live(*t);
 	if (t->io) {
 		closers_.emplace_back([io = std::move(t->io)]() mutable { io.reset(); });
 	}
@@ -747,6 +752,7 @@ void app::submit()
 	auto t = std::make_shared<tab>();
 	t->title = connection_title(p, name);
 	t->params = p;
+	t->password = p.password;
 	t->params.password.clear();
 	connecting_ = t;
 	b.set_form_busy(true);
@@ -784,6 +790,7 @@ void app::submit()
 void app::connected(const std::shared_ptr<tab> &t, const std::vector<std::string> &roots)
 {
 	t->roots = roots;
+	t->live.base = roots.empty() ? std::string() : roots.front();
 	t->tree.reset(roots);
 	push_tree(*t);
 	tabs_.push_back(t);

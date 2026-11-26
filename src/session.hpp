@@ -56,6 +56,10 @@ struct delete_report
 	std::string failed_dn{};
 };
 
+// Connected and bound as `p` says; `connect_timeout` caps the connect.
+[[nodiscard]] auto open_connection(const connect_params &p,
+  std::optional<std::chrono::milliseconds> connect_timeout = std::nullopt) -> ldap::result<ldap::sync::connection>;
+
 // The entryCSN (or else modifyTimestamp) an update asserts, as read.
 [[nodiscard]] auto change_guard(const entry_data &e) -> std::optional<std::pair<std::string, std::string>>;
 

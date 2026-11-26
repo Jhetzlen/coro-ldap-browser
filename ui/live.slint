@@ -1,0 +1,348 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons, Kinds, Changes } from "theme.slint";
+import { Button, Chip, EmptyState, Icon, IconButton, LoadingDot, Segmented, TextField } from "widgets.slint";
+import { Browser, LiveRow, LiveChange } from "state.slint";
+
+component KindToggle inherits Rectangle {
+    in property <int> kind;
+    in property <int> count;
+    in property <bool> shown;
+    height: 24px;
+    min-width: row.preferred-width;
+    border-radius: 12px;
+    background: shown ? Changes.color(kind).with-alpha(Theme.dark ? 0.18 : 0.12) : area.has-hover ? Theme.hover : transparent;
+    border-width: 1px;
+    border-color: shown ? Changes.color(kind).with-alpha(0.35) : Theme.border-strong;
+    animate background { duration: 120ms; }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Browser.live-kind-toggled(root.kind); }
+    }
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 9px;
+        spacing: 5px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: root.shown ? Changes.color(root.kind) : Theme.text-muted;
+        }
+        Text {
+            text: Changes.label(root.kind) + " " + root.count;
+            font-size: Theme.text-xs;
+            font-weight: 500;
+            color: root.shown ? Theme.text : Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component LiveItem inherits Rectangle {
+    in property <LiveRow> item;
+    in property <bool> selected;
+    height: layout.preferred-height;
+    border-radius: Theme.radius-sm;
+    background: selected ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: root.item.kind == 3 ? MouseCursor.default : MouseCursor.pointer;
+        clicked => {
+            if root.item.kind != 3 {
+                Browser.live-open(root.item.dn);
+            }
+        }
+        double-clicked => {
+            if root.item.kind != 3 {
+                Browser.reveal(root.item.dn);
+            }
+        }
+    }
+    layout := HorizontalLayout {
+        padding: 8px;
+        spacing: 10px;
+        alignment: stretch;
+        Rectangle {
+            width: 68px;
+            VerticalLayout {
+                alignment: start;
+                Rectangle {
+                    height: 20px;
+                    border-radius: 10px;
+                    background: Changes.color(root.item.kind).with-alpha(Theme.dark ? 0.2 : 0.13);
+                    Text {
+                        text: Changes.label(root.item.kind);
+                        font-size: Theme.text-xs;
+                        font-weight: 600;
+                        color: Changes.color(root.item.kind);
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 3px;
+            HorizontalLayout {
+                spacing: 6px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    width: 13px;
+                    height: 13px;
+                    source: Icons.kinds[root.item.entry-kind];
+                    tint: Kinds.color(root.item.entry-kind);
+                }
+                Text {
+                    text: root.item.title;
+                    font-size: Theme.text-md;
+                    font-weight: 600;
+                    color: root.item.kind == 3 ? Theme.text-secondary : root.selected ? Theme.accent : Theme.text;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.item.time;
+                    font-size: Theme.text-xs;
+                    font-family: Theme.mono;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: root.item.dn;
+                font-size: Theme.text-xs;
+                font-family: Theme.mono;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+            if root.item.old-dn != "": Text {
+                text: "from " + root.item.old-dn;
+                font-size: Theme.text-xs;
+                font-family: Theme.mono;
+                color: Theme.warning;
+                overflow: elide;
+            }
+            for change in root.item.changes: HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    width: 104px;
+                    text: change.name;
+                    font-size: Theme.text-xs;
+                    font-family: Theme.mono;
+                    color: Theme.text-secondary;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if change.before != "": Text {
+                    text: change.before;
+                    font-size: Theme.text-sm;
+                    color: Theme.danger;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    max-width: 150px;
+                }
+                if change.before != "" && change.after != "": Text {
+                    text: "→";
+                    font-size: Theme.text-sm;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                if change.after != "": Text {
+                    text: change.after;
+                    font-size: Theme.text-sm;
+                    color: Theme.success;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if change.after == "": Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+            if root.item.more > 0: Text {
+                text: "+" + root.item.more + " more attributes";
+                font-size: Theme.text-xs;
+                color: Theme.text-muted;
+            }
+        }
+    }
+}
+
+// The Live tab of the navigator: the feed's controls, counters and timeline.
+export component LivePane inherits VerticalLayout {
+    property <bool> running: Browser.live-state >= 1 && Browser.live-state <= 4;
+    spacing: 8px;
+    // Query
+    HorizontalLayout {
+        spacing: 6px;
+        TextField {
+            height: 32px;
+            horizontal-stretch: 1;
+            mono: true;
+            font-size: Theme.text-sm;
+            read-only: root.running;
+            has-icon: true;
+            icon: Icons.folder;
+            placeholder: "Base DN";
+            text <=> Browser.live-base;
+        }
+        Segmented {
+            item-height: 24px;
+            options: ["Base", "One", "Sub"];
+            current <=> Browser.live-scope;
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        TextField {
+            height: 32px;
+            horizontal-stretch: 1;
+            mono: true;
+            font-size: Theme.text-sm;
+            read-only: root.running;
+            placeholder: "(objectClass=*)";
+            text <=> Browser.live-filter;
+            accepted => {
+                if !root.running {
+                    Browser.live-start();
+                }
+            }
+        }
+        Button {
+            height: 32px;
+            text: root.running ? "Stop" : "Start";
+            kind: root.running ? "secondary" : "primary";
+            has-icon: true;
+            icon: root.running ? Icons.close : Icons.activity;
+            clicked => {
+                if root.running {
+                    Browser.live-stop();
+                } else {
+                    Browser.live-start();
+                }
+            }
+        }
+    }
+    // Status
+    if Browser.live-message != "": Rectangle {
+        height: status-row.preferred-height;
+        border-radius: Theme.radius-sm;
+        background: Browser.live-state == 5 ? Theme.danger-soft : Browser.live-state == 3 ? Theme.success-soft : Browser.live-state == 0 ? Theme.hover : Theme.warning-soft;
+        status-row := HorizontalLayout {
+            padding: 7px;
+            padding-left: 9px;
+            spacing: 8px;
+            if Browser.live-state >= 1 && Browser.live-state <= 2: LoadingDot {
+                y: (parent.height - self.height) / 2;
+                size: 12px;
+            }
+            if Browser.live-state == 3: Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.success;
+                property <float> pulse: Math.mod(animation-tick() / 1ms, 1600) / 1600;
+                opacity: 0.55 + 0.45 * abs(cos(pulse * 180deg));
+            }
+            if Browser.live-state == 4 || Browser.live-state == 5: Icon {
+                y: (parent.height - self.height) / 2;
+                width: 14px;
+                height: 14px;
+                source: Icons.alert;
+                tint: Browser.live-state == 5 ? Theme.danger : Theme.warning;
+            }
+            Text {
+                text: Browser.live-message;
+                font-size: Theme.text-sm;
+                color: Theme.text;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            if Browser.live-mode != "": Chip {
+                y: (parent.height - self.height) / 2;
+                text: Browser.live-mode;
+                mono: true;
+            }
+        }
+    }
+    // Counters (each a type filter), pause
+    HorizontalLayout {
+        spacing: 5px;
+        for kind in [0, 1, 2, 3]: KindToggle {
+            kind: kind;
+            count: Browser.live-counts[kind];
+            shown: Browser.live-shown[kind];
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        IconButton {
+            size: 26px;
+            icon: Browser.live-paused ? Icons.play : Icons.pause;
+            active: Browser.live-paused;
+            clicked => { Browser.live-pause-toggled(); }
+        }
+        IconButton {
+            size: 26px;
+            icon: Icons.trash;
+            clicked => { Browser.live-clear(); }
+        }
+    }
+    TextField {
+        height: 32px;
+        font-size: Theme.text-sm;
+        has-icon: true;
+        icon: Icons.search;
+        placeholder: "Filter by DN, attribute or value";
+        text <=> Browser.live-search;
+        edited => { Browser.live-search-changed(); }
+    }
+    if Browser.live-paused: Chip {
+        text: Browser.live-unseen > 0 ? "Paused · " + Browser.live-unseen + " new" : "Paused";
+        has-icon: true;
+        icon: Icons.pause;
+        tint: Theme.warning;
+        fill: Theme.warning-soft;
+    }
+    // Timeline
+    Rectangle {
+        vertical-stretch: 1;
+        ListView {
+            for row in Browser.live-events: LiveItem {
+                item: row;
+                selected: row.dn == Browser.selected-dn;
+            }
+        }
+        if Browser.live-events.length == 0: EmptyState {
+            icon: Icons.activity;
+            title: Browser.live-total > 0 ? "No matching changes" : root.running ? "Waiting for changes" : "Watch changes live";
+            hint: Browser.live-total > 0 ? "Change the filter to see the other events." : root.running ? "Adds, modifications, renames and deletes show here as they happen." : "Start follows this base on a connection of its own (syncrepl, or DirSync on Active Directory).";
+        }
+    }
+    // Export
+    HorizontalLayout {
+        spacing: 6px;
+        TextField {
+            height: 30px;
+            horizontal-stretch: 1;
+            mono: true;
+            font-size: Theme.text-xs;
+            placeholder: "~/live-changes.json";
+            text <=> Browser.live-export-path;
+            accepted => { Browser.live-export(); }
+        }
+        Button {
+            height: 30px;
+            text: "Export JSON";
+            font-size: Theme.text-sm;
+            has-icon: true;
+            icon: Icons.download;
+            enabled: Browser.live-total > 0;
+            clicked => { Browser.live-export(); }
+        }
+    }
+}

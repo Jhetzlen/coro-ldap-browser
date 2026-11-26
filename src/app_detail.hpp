@@ -3,10 +3,14 @@
 
 #include "app.hpp"
 #include "edit.hpp"
+#include "live_feed.hpp"
 
 #include <algorithm>
+#include <array>
+#include <deque>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -43,10 +47,31 @@ struct app::backend
 	worker thread{};
 };
 
+// A tab's live feed and timeline.
+struct live_view
+{
+	std::unique_ptr<live_feed> feed{};
+	int generation = 0;
+	bool running = false;// from start to the feed's last status
+	std::shared_ptr<feed_resume> resume{};
+	feed_status status{ .state = feed_state::stopped };
+	std::deque<live_event> events{};// newest first
+	std::array<int, change_kinds> counts{};
+	live_filter filter{};
+	bool paused = false;
+	int unseen = 0;
+	std::string base{};
+	int scope = 2;
+	std::string query_filter{};
+	std::string export_path{};
+	std::shared_ptr<slint::VectorModel<LiveRow>> model = std::make_shared<slint::VectorModel<LiveRow>>();
+};
+
 struct app::tab
 {
 	std::string title{};
 	connect_params params{};
+	std::string password{};// kept for the live feed's own bind
 	std::unique_ptr<backend> io = std::make_unique<backend>();
 	int generation = 0;
 	int pending = 0;
@@ -98,6 +123,9 @@ struct app::tab
 	bool applying = false;
 	bool conflict = false;
 	std::string edit_error{};
+
+	live_view live{};
+	std::set<std::string> flashing{};// tree rows highlighted for a moment
 };
 
 

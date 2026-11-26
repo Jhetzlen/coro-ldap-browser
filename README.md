@@ -59,6 +59,16 @@ connection has its own tree, search and entry view. C++23 with the
 - **Rename…, Move to…** (ModifyDN) and **Delete…**: an entry with entries below it asks
   a second time ("Delete N entries"), then deletes the deepest first with a progress bar
   and stops at the first error, saying how far it got.
+- **Live** (third tab of the navigator): follows a base, scope and filter on a connection
+  of its own, with the tab's credentials: RFC 4533 syncrepl refreshAndPersist (OpenLDAP's
+  syncprov), or on Active Directory DirSync polls woken by change notifications (with a
+  clear message when the account lacks "Replicating Directory Changes"). A timeline of
+  adds, modifications (each attribute's values before → after, from a cache of the
+  entries), renames and deletes, with counters that filter by type, a text filter, pause,
+  click to open the entry, double-click to show it in the tree, and export as JSON to a
+  typed path. The tree follows adds, deletes and renames with a brief highlight. Stopping
+  keeps the cookie: Start again catches up on what changed meanwhile. A lost connection
+  is retried after 1, 2, 4… up to 60 s; a refresh-required restarts the sync.
 - **Errors** in a dismissible banner, one sentence ("Invalid credentials: check the
   bind DN and password") with the library's full message behind "Details".
 - Full UTF-8 in DNs, values and filters.
@@ -69,12 +79,14 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/directory_schema.*`, `src/edit.*`: schema rules, pending edits and the modify they make, templates
 - `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
+- `src/live.*`: the live feed's model: entry cache and diffs, syncrepl and DirSync trackers, filter, JSON
+- `src/live_feed.*`: the live feed's thread and connection, reconnecting with backoff
 - `src/session.*`: the LDAP calls over `ldap::sync::connection`, friendly errors
 - `src/profiles.*`, `src/secret_store*`: saved connections and the keyring
 - `src/worker.*`: a thread that runs jobs one at a time
-- `src/app.*`, `src/app_edit.cpp`: the UI glue, one tab per connection, editing and dialogs; `src/main.cpp`: options
+- `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab; `src/main.cpp`: options
 - `src/dump.*`: `--dump`; `src/screenshot.*`: offscreen rendering for `--screenshot`
-- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/theme.slint`: colour, spacing and type tokens, icons;
+- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/theme.slint`: colour, spacing and type tokens, icons;
   `ui/widgets.slint`: buttons, fields, segmented control, avatar, banner...
 - `ui/icons/` (Lucide, ISC) and `ui/fonts/` (Inter and JetBrains Mono, SIL OFL 1.1),
   each with its licence file
@@ -83,7 +95,9 @@ connection has its own tree, search and entry view. C++23 with the
 The Slint event loop owns the main thread. Every tab has a worker thread for
 its LDAP calls, and one more thread talks to the keyring; results come back
 with `slint::invoke_from_event_loop`. A closed tab's worker is joined on a
-thread of its own.
+thread of its own. A running live feed has a thread and
+connection of its own; stopping closes the connection, and that thread too is joined
+off the UI thread.
 
 ## Build
 
@@ -122,7 +136,7 @@ welcome|connect|browse|search|edit|new-entry|delete] [--select dn] [--search tex
 
 `tests/run_test_server.sh` starts Debian's slapd in Docker with a throwaway
 CA: `ldap://localhost:3389` (StartTLS too), `ldaps://localhost:3390`, and an
-`ldapi://` socket under `build/`. Bind `cn=admin,dc=example,dc=org` / `secret`,
+`ldapi://` socket under `build/`, with the syncprov overlay. Bind `cn=admin,dc=example,dc=org` / `secret`,
 or SCRAM-SHA-256 as `jdoe` / `jdoe-secret`; the entries are in
 `tests/slapd/fixture.ldif`, some non-ASCII, some binary. It runs the command
 given and removes the container:

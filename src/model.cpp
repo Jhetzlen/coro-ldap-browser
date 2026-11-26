@@ -499,6 +499,70 @@ auto dit_tree::find(std::string_view dn) const -> node *
 	return nullptr;
 }
 
+auto dit_tree::find_same(std::string_view dn) const -> node *
+{
+	if (node *n = find(dn)) {
+		return n;
+	}
+	std::vector<node *> pending;
+	for (const auto &r : roots_) {
+		pending.push_back(r.get());
+	}
+	while (!pending.empty()) {
+		node *n = pending.back();
+		pending.pop_back();
+		if (same_dn(n->dn, dn)) {
+			return n;
+		}
+		for (const auto &c : n->children) {
+			pending.push_back(c.get());
+		}
+	}
+	return nullptr;
+}
+
+auto dit_tree::insert(std::string_view dn, entry_kind kind, std::optional<bool> has_children) -> bool
+{
+	if (find_same(dn) != nullptr) {
+		return false;
+	}
+	node *parent = find_same(parent_text(dn));
+	if (parent == nullptr) {
+		return false;
+	}
+	if (!parent->loaded) {
+		const bool changed = parent->has_children != true;
+		parent->has_children = true;
+		return changed;
+	}
+	auto label = rdn_label(dn);
+	auto child = std::make_unique<node>(
+	  node{ .dn = std::string(dn), .label = std::move(label), .has_children = has_children, .kind = kind });
+	const auto at = std::ranges::upper_bound(
+	  parent->children, child->label, {}, [](const auto &c) -> const std::string & { return c->label; });
+	parent->children.insert(at, std::move(child));
+	parent->has_children = true;
+	return parent->expanded;
+}
+
+auto dit_tree::erase(std::string_view dn) -> bool
+{
+	node *gone = find_same(dn);
+	if (gone == nullptr) {
+		return false;
+	}
+	node *parent = find_same(parent_text(gone->dn));
+	if (parent == nullptr) {
+		return false;
+	}
+	std::erase_if(parent->children, [gone](const auto &c) { return c.get() == gone; });
+	if (parent->children.empty() && parent->loaded) {
+		parent->has_children = false;
+		parent->expanded = false;
+	}
+	return true;
+}
+
 auto dit_tree::toggle(std::string_view dn) -> toggle_result
 {
 	node *n = find(dn);
