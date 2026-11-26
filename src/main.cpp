@@ -16,6 +16,11 @@
 
 namespace {
 
+// Screenshot scenes: no step before this time (a step may wait for the world).
+std::chrono::steady_clock::time_point scene_resume_at{};
+
+void scene_sleep(std::chrono::seconds d) { scene_resume_at = std::chrono::steady_clock::now() + d; }
+
 namespace ldap = jhetz::ldap;
 using browser::auth_method;
 using browser::transport;
@@ -47,7 +52,7 @@ struct options
 				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
 				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|search|edit|new-entry|delete] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|edit|new-entry|delete] "
 				 "[--select dn] [--search text] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
@@ -232,6 +237,13 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 		});
 	}
 	const auto browser = [&a]() -> const Browser & { return a.window()->global<Browser>(); };
+	if (o.scene == "lost") {
+		// Connected; the server stops (outside, within 8 s), an entry is opened:
+		// the connection is found lost; the server comes back (within 25 s).
+		steps.emplace_back([] { scene_sleep(std::chrono::seconds(8)); });
+		steps.emplace_back([browser] { browser().invoke_open_dn("dc=example,dc=org"); });
+		steps.emplace_back([] { scene_sleep(std::chrono::seconds(25)); });
+	}
 	if (o.scene == "upgrade") {
 		// Connected over plain LDAP, then a click on "Not encrypted".
 		steps.emplace_back([browser] { browser().invoke_upgrade_tls(); });
@@ -344,9 +356,23 @@ auto main(int argc, char **argv) -> int
 	int status = 1;
 	auto steps = screenshot_steps(a, o);
 	std::size_t next = 0;
+	// "lost": every status line shown, sampled while the steps wait on the server.
+	std::vector<std::string> seen_status;
+	slint::Timer sampler;
+	if (o.scene == "lost") {
+		sampler.start(slint::TimerMode::Repeated, std::chrono::milliseconds(200), [&] {
+			std::string now(std::string_view(a.window()->global<Browser>().get_status()));
+			if (const std::string error(std::string_view(a.window()->global<Browser>().get_error())); !error.empty()) {
+				now += " | error: " + error;
+			}
+			if (seen_status.empty() || seen_status.back() != now) {
+				seen_status.push_back(std::move(now));
+			}
+		});
+	}
 	slint::Timer timer;
 	timer.start(slint::TimerMode::Repeated, std::chrono::milliseconds(50), [&] {
-		if (!a.idle()) {
+		if (!a.idle() || std::chrono::steady_clock::now() < scene_resume_at) {
 			return;
 		}
 		if (next < steps.size()) {
@@ -358,6 +384,9 @@ auto main(int argc, char **argv) -> int
 		  && o.scene != "settings" && o.scene != "delete-saved";
 		status = browser::headless::save_ppm(o.screenshot) && (checked || a.tab_count() == tabs) ? 0 : 1;
 		std::cout << std::string_view(a.window()->global<Browser>().get_status()) << '\n';
+		for (const auto &line : seen_status) {
+			std::cerr << "status: " << line << '\n';
+		}
 		slint::quit_event_loop();
 	});
 	a.window()->show();

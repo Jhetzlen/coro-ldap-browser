@@ -55,7 +55,8 @@ namespace {
 		std::string cookie{};// empty: the last page
 	};
 
-	auto fetch_page(ldap::sync::connection &c,
+	template<class C>
+	auto fetch_page(C &c,
 	  ldap::search_params params,
 	  std::int32_t size,
 	  std::string cookie,
@@ -77,7 +78,8 @@ namespace {
 
 	// The page `from` points to; from the start, skipping what was loaded,
 	// when the server refuses its cookie.
-	auto page_from(ldap::sync::connection &c,
+	template<class C>
+	auto page_from(C &c,
 	  const ldap::search_params &params,
 	  std::int32_t size,
 	  const page_token *from,
@@ -142,7 +144,8 @@ namespace {
 	}
 
 	// A sorted window of `size` entries from position `offset` (from 1).
-	auto vlv_page(ldap::sync::connection &c,
+	template<class C>
+	auto vlv_page(C &c,
 	  const ldap::dn &base,
 	  std::int32_t offset,
 	  std::int32_t count,
@@ -225,6 +228,91 @@ namespace {
 
 }// namespace
 
+namespace {
+
+	// The SASL mechanism of `p`, new each time (a pool binds every connection);
+	// null for anonymous and simple binds, and for GSSAPI without support.
+	auto make_mechanism(const connect_params &p) -> std::unique_ptr<ldap::sasl_mechanism>
+	{
+		switch (p.auth) {
+		case auth_method::anonymous:
+		case auth_method::simple:
+			return nullptr;
+		case auth_method::external:
+			return std::make_unique<ldap::sasl_external>(p.authz_id);
+		case auth_method::scram:
+			return std::make_unique<ldap::sasl_scram_sha256>(p.username, p.password, p.authz_id);
+		case auth_method::ntlm: {
+			ldap::sasl_ntlm_options options;
+			if (!uses_tls(p.security) && p.security != transport::ldapi) {
+				// Plain ldap://: NTLM signs and seals instead (Active Directory requires signing).
+				options.require_tls = false;
+				options.security_layer = ldap::sasl_protection::confidentiality;
+			}
+			return std::make_unique<ldap::sasl_ntlm>(p.username, p.password, std::move(options));
+		}
+		case auth_method::gssapi:
+			return gssapi_mechanism(p);
+		}
+		return nullptr;
+	}
+
+	// What the pool runs on each new connection: the same bind.
+	auto session_setup_for(const connect_params &p) -> ldap::result<ldap::session_setup>
+	{
+		switch (p.auth) {
+		case auth_method::anonymous:
+			return ldap::session_setup{};
+		case auth_method::simple: {
+			auto name = parse_dn(p.bind_dn);
+			if (!name) {
+				return std::unexpected(std::move(name.error()));
+			}
+			return ldap::simple_bind_setup(std::move(*name), p.password);
+		}
+		default:
+			return ldap::sasl_bind_setup([p] { return make_mechanism(p); });
+		}
+	}
+
+}// namespace
+
+// The pool's reconnections, as a sentence for the status line.
+class session::notices final : public ldap::client_observer
+{
+  public:
+	explicit notices(std::function<void(std::string)> out) : out_(std::move(out)) {}
+	void on_retry(const ldap::url &, const ldap::error &failure, std::chrono::milliseconds delay) override
+	{
+		if (!out_) {
+			return;
+		}
+		const auto why = explain(failure).summary;
+		const auto ms = delay.count();
+		out_(ms < 1000 ? std::format("Connection lost: reconnecting… ({})", why)
+					   : std::format("Connection lost: reconnecting in {} s ({})", (ms + 999) / 1000, why));
+	}
+
+  private:
+	std::function<void(std::string)> out_;
+};
+
+session::session() = default;
+session::session(session &&) noexcept = default;
+auto session::operator=(session &&) noexcept -> session & = default;
+session::~session() = default;
+
+auto session::find(const ldap::search_params &request) -> ldap::result<ldap::search_result>
+{
+	return on_lease(true, [&](ldap::sync::lease &conn) { return conn.search(ldap::search_params(request)); });
+}
+
+auto session::find_paged(const ldap::search_params &request, std::int32_t page_size) -> ldap::result<ldap::search_result>
+{
+	return on_lease(
+	  true, [&](ldap::sync::lease &conn) { return ldap::sync::search_paged(conn, ldap::search_params(request), page_size); });
+}
+
 auto open_connection(const connect_params &p, std::optional<std::chrono::milliseconds> connect_timeout)
   -> ldap::result<ldap::sync::connection>
 {
@@ -257,29 +345,11 @@ auto open_connection(const connect_params &p, std::optional<std::chrono::millise
 		bound = conn->simple_bind(std::move(*name), p.password).transform(bound_only);
 		break;
 	}
-	case auth_method::external: {
-		ldap::sasl_external mechanism(p.authz_id);
-		bound = conn->sasl_bind(mechanism).transform(bound_only);
-		break;
-	}
-	case auth_method::scram: {
-		ldap::sasl_scram_sha256 mechanism(p.username, p.password, p.authz_id);
-		bound = conn->sasl_bind(mechanism).transform(bound_only);
-		break;
-	}
-	case auth_method::ntlm: {
-		ldap::sasl_ntlm_options options;
-		if (!uses_tls(p.security) && p.security != transport::ldapi) {
-			// Plain ldap://: NTLM signs and seals instead (Active Directory requires signing).
-			options.require_tls = false;
-			options.security_layer = ldap::sasl_protection::confidentiality;
-		}
-		ldap::sasl_ntlm mechanism(p.username, p.password, std::move(options));
-		bound = conn->sasl_bind(mechanism).transform(bound_only);
-		break;
-	}
+	case auth_method::external:
+	case auth_method::scram:
+	case auth_method::ntlm:
 	case auth_method::gssapi: {
-		auto mechanism = gssapi_mechanism(p);
+		auto mechanism = make_mechanism(p);
 		if (!mechanism) {
 			return ldap::fail(ldap::client_errc::unsupported_operation, "built without SASL GSSAPI");
 		}
@@ -293,15 +363,30 @@ auto open_connection(const connect_params &p, std::optional<std::chrono::millise
 	return std::move(*conn);
 }
 
-auto session::open(const connect_params &p) -> ldap::result<session>
+auto session::open(const connect_params &p, std::function<void(std::string)> notice) -> ldap::result<session>
 {
 	auto conn = open_connection(p);
 	if (!conn) {
 		return std::unexpected(std::move(conn.error()));
 	}
+	auto setup = session_setup_for(p);
+	if (!setup) {
+		return std::unexpected(std::move(setup.error()));
+	}
+	ldap::client_options pool;
+	pool.server_urls = { server_url(p) };
+	pool.connection = connection_options(p);
+	if (auto material = add_certificates(p, pool.connection.tls); !material) {
+		return ldap::fail(std::make_error_code(std::errc::invalid_argument), material.error());
+	}
+	pool.setup = std::move(*setup);
+	pool.max_connections = 1;// paged and VLV cookies stay on it
+	pool.acquire_timeout = std::chrono::seconds(15);
 	session s;
-	s.conn_ = std::move(*conn);
-	auto dse = s.conn_.search(
+	s.observer_ = std::make_unique<notices>(std::move(notice));
+	pool.observer = s.observer_.get();
+	s.client_ = std::make_unique<ldap::sync::client>(std::move(pool));
+	auto dse = conn->search(
 	  ldap::root_dse({ "namingContexts", "subschemaSubentry", "supportedCapabilities", "supportedControl" }));
 	if (!dse && p.base_dn.empty()) {
 		return std::unexpected(std::move(dse.error()));
@@ -332,11 +417,14 @@ auto session::open(const connect_params &p) -> ldap::result<session>
 			.vlv = lists(ldap::vlv_request_oid),
 		};
 	}
-	s.load_schema(root);
+	s.load_schema(*conn, root);
+	if (conn->is_open()) {
+		(void)conn->unbind();
+	}
 	return s;
 }
 
-void session::load_schema(const ldap::entry *root_dse)
+void session::load_schema(ldap::sync::connection &c, const ldap::entry *root_dse)
 {
 	search_attributes_ = default_search_attributes();
 	if (root_dse == nullptr) {
@@ -356,7 +444,7 @@ void session::load_schema(const ldap::entry *root_dse)
 	if (!base) {
 		return;
 	}
-	auto schema = conn_.search({
+	auto schema = c.search({
 	  .base = std::move(*base),
 	  .scope = ldap::search_scope::base_object,
 	  .filter = ldap::filters::attr("objectClass") == "subschema",
@@ -399,12 +487,13 @@ auto session::children_page(std::string_view dn, const page_token *from, std::in
 	if (!base) {
 		return std::unexpected(std::move(base.error()));
 	}
+	return on_lease(true, [&](ldap::sync::lease &conn) -> ldap::result<browser::children_page> {
 	const auto paged = [&](const std::string &key, const page_token *at) -> ldap::result<browser::children_page> {
 		auto params = one_level(*base);
 		if (!key.empty()) {
 			params.controls.emplace_back(sort_on(key, false));
 		}
-		auto page = page_from(conn_, params, page_size, at, {});
+		auto page = page_from(conn, params, page_size, at, {});
 		if (!page) {
 			return std::unexpected(std::move(page.error()));
 		}
@@ -422,7 +511,7 @@ auto session::children_page(std::string_view dn, const page_token *from, std::in
 	};
 	if (from != nullptr && from->offset > 0) {
 		auto window =
-		  vlv_page(conn_, *base, from->offset, from->total, from->context, from->sort_key, from->loaded, page_size);
+		  vlv_page(conn, *base, from->offset, from->total, from->context, from->sort_key, from->loaded, page_size);
 		if (window || window.error().code.category() != ldap::result_category()) {
 			return window;
 		}
@@ -445,9 +534,9 @@ auto session::children_page(std::string_view dn, const page_token *from, std::in
 		return first;
 	}
 	// Ends the unsorted paged search (a page size of 0, RFC 2696 section 3).
-	(void)fetch_page(conn_, one_level(*base), 0, first->next->cookie, {});
+	(void)fetch_page(conn, one_level(*base), 0, first->next->cookie, {});
 	if (support_.vlv) {
-		if (auto window = vlv_page(conn_, *base, 1, 0, {}, key, 0, page_size)) {
+		if (auto window = vlv_page(conn, *base, 1, 0, {}, key, 0, page_size)) {
 			return window;
 		}
 	}
@@ -457,6 +546,7 @@ auto session::children_page(std::string_view dn, const page_token *from, std::in
 	// The first page's cookie may be gone: the next page restarts and skips.
 	first->next = page_token{ .loaded = first->children.size() };
 	return first;
+	});
 }
 
 auto session::read(std::string_view dn) -> ldap::result<entry_data>
@@ -465,9 +555,10 @@ auto session::read(std::string_view dn) -> ldap::result<entry_data>
 	if (!base) {
 		return std::unexpected(std::move(base.error()));
 	}
+	return on_lease(true, [&](ldap::sync::lease &conn) -> ldap::result<entry_data> {
 	entry_data out;
 	for (const auto *attributes : { "*", "+" }) {
-		auto found = conn_.search({
+		auto found = conn.search({
 		  .base = *base,
 		  .scope = ldap::search_scope::base_object,
 		  .attributes = { attributes },
@@ -481,6 +572,7 @@ auto session::read(std::string_view dn) -> ldap::result<entry_data>
 		(std::string_view(attributes) == "*" ? out.user : out.operational) = std::move(found->entries.front());
 	}
 	return out;
+	});
 }
 
 auto session::search(std::string_view base, ldap::search_scope scope, std::string_view filter)
@@ -541,7 +633,7 @@ auto session::run_search(std::string_view base,
 		.size_limit = support_.paged ? 0 : size_limit,
 		.time_limit = search_time_limit,
 	};
-	auto page = page_from(conn_, params, size_limit, from, stop);
+	auto page = on_lease(true, [&](ldap::sync::lease &conn) { return page_from(conn, params, size_limit, from, stop); });
 	if (!page) {
 		return std::unexpected(std::move(page.error()));
 	}
@@ -592,7 +684,7 @@ auto session::modify(std::string_view dn,
 		request.controls.push_back(
 		  ldap::assertion{ .filter = ldap::filters::attr(ldap::attribute::unchecked(guard->first)) == guard->second });
 	}
-	auto done = conn_.modify(std::move(request));
+	auto done = on_lease(false, [&](ldap::sync::lease &conn) { return conn.modify(ldap::modify_params(request)); });
 	if (!done) {
 		return std::unexpected(std::move(done.error()));
 	}
@@ -609,7 +701,7 @@ auto session::add(std::string_view dn, const std::vector<edit_attribute> &attrib
 	for (const auto &a : attributes) {
 		request.attributes.emplace_back(a.name, a.values);
 	}
-	auto done = conn_.add(std::move(request));
+	auto done = on_lease(false, [&](ldap::sync::lease &conn) { return conn.add(ldap::add_params(request)); });
 	if (!done) {
 		return std::unexpected(std::move(done.error()));
 	}
@@ -641,7 +733,8 @@ auto session::rename(std::string_view dn, std::string_view new_rdn, bool delete_
 	if (!moved) {
 		return std::unexpected(std::move(moved.error()));
 	}
-	if (auto done = conn_.modify_dn(std::move(request)); !done) {
+	if (auto done = on_lease(false, [&](ldap::sync::lease &conn) { return conn.modify_dn(ldap::modify_dn_params(request)); });
+	  !done) {
 		return std::unexpected(std::move(done.error()));
 	}
 	return std::string(moved->to_string());
@@ -653,7 +746,9 @@ auto session::set_password(std::string_view dn, std::string new_password) -> lda
 	if (!new_password.empty()) {
 		request.new_password = std::move(new_password);
 	}
-	return ldap::sync::password_modify(conn_, std::move(request));
+	return on_lease(false, [&](ldap::sync::lease &conn) {
+		return ldap::sync::password_modify(conn, ldap::password_modify_params(request));
+	});
 }
 
 auto session::subtree(std::string_view dn) -> ldap::result<std::vector<std::string>>
@@ -662,7 +757,9 @@ auto session::subtree(std::string_view dn) -> ldap::result<std::vector<std::stri
 	if (!base) {
 		return std::unexpected(std::move(base.error()));
 	}
-	auto found = ldap::sync::search_paged(conn_, { .base = std::move(*base), .attributes = { "1.1" } }, tree_page_size);
+	auto found = on_lease(true, [&](ldap::sync::lease &conn) {
+		return ldap::sync::search_paged(conn, { .base = *base, .attributes = { "1.1" } }, tree_page_size);
+	});
 	if (!found) {
 		return std::unexpected(std::move(found.error()));
 	}
@@ -688,7 +785,7 @@ auto session::remove(const std::vector<std::string> &dns, const std::function<vo
 	delete_report report{ .total = dns.size() };
 	for (const auto &dn : dns) {
 		auto entry = parse_dn(dn);
-		auto done = entry ? conn_.del({ .entry = std::move(*entry) })
+		auto done = entry ? on_lease(false, [&](ldap::sync::lease &conn) { return conn.del({ .entry = *entry }); })
 						  : ldap::result<ldap::response>(std::unexpected(entry.error()));
 		if (!done) {
 			report.failure = std::move(done.error());
@@ -709,8 +806,9 @@ auto session::entries(std::string_view base, ldap::search_scope scope) -> ldap::
 	if (!b) {
 		return std::unexpected(std::move(b.error()));
 	}
-	auto found =
-	  ldap::sync::search_paged(conn_, { .base = std::move(*b), .scope = scope, .attributes = { "*" } }, tree_page_size);
+	auto found = on_lease(true, [&](ldap::sync::lease &conn) {
+		return ldap::sync::search_paged(conn, { .base = *b, .scope = scope, .attributes = { "*" } }, tree_page_size);
+	});
 	if (!found) {
 		return std::unexpected(std::move(found.error()));
 	}
@@ -747,7 +845,7 @@ auto session::entries_page(std::string_view base,
 		.attributes = { "*" },
 		.size_limit = support_.paged ? 0 : page_size,
 	};
-	auto page = page_from(conn_, params, page_size, from, stop);
+	auto page = on_lease(true, [&](ldap::sync::lease &conn) { return page_from(conn, params, page_size, from, stop); });
 	if (!page) {
 		return std::unexpected(std::move(page.error()));
 	}
@@ -785,8 +883,9 @@ auto session::exists(std::string_view dn) -> ldap::result<bool>
 	if (!base) {
 		return std::unexpected(std::move(base.error()));
 	}
-	auto found =
-	  conn_.search({ .base = std::move(*base), .scope = ldap::search_scope::base_object, .attributes = { "1.1" } });
+	auto found = on_lease(true, [&](ldap::sync::lease &conn) {
+		return conn.search({ .base = *base, .scope = ldap::search_scope::base_object, .attributes = { "1.1" } });
+	});
 	if (!found) {
 		if (found.error().code == ldap::errc::no_such_object) {
 			return false;
@@ -936,10 +1035,20 @@ auto session::apply(const ldif_record &r) -> ldap::result<void>
 
 void session::close()
 {
-	if (conn_.is_open()) {
-		(void)conn_.unbind();
+	if (client_) {
+		client_->close();
 	}
-	conn_ = {};
+}
+
+auto session::ping() -> ldap::result<void>
+{
+	return on_lease(true, [](ldap::sync::lease &conn) -> ldap::result<void> {
+		auto found = conn.search(ldap::root_dse({ "1.1" }));
+		if (!found) {
+			return std::unexpected(std::move(found.error()));
+		}
+		return {};
+	});
 }
 
 auto explain(const ldap::error &e) -> friendly_error

@@ -122,6 +122,10 @@ struct app::tab
 	std::unique_ptr<backend> io = std::make_unique<backend>();
 	int generation = 0;
 	int pending = 0;
+	// The connection was lost: reconnecting, attempt by attempt (backoff).
+	bool reconnecting = false;
+	int reconnect_attempt = 0;
+	int reconnect_serial = 0;// the scheduled attempt still wanted
 
 	std::vector<std::string> roots{};
 	dit_tree tree{};

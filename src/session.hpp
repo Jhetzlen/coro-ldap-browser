@@ -1,5 +1,7 @@
-// One blocking LDAP session over ldap::sync::connection: what the browser
-// reads from the directory. Call it from one worker thread at a time.
+// One blocking LDAP session over ldap::sync::client, a pool of one
+// connection that reconnects (backoff, idle checks, the bind redone by its
+// session setup): what the browser reads from the directory. Call it from
+// one worker thread at a time.
 #pragma once
 
 #include "connect_params.hpp"
@@ -101,7 +103,20 @@ struct dry_run
 class session
 {
   public:
-	[[nodiscard]] static auto open(const connect_params &p) -> ldap::result<session>;
+	session(session &&) noexcept;
+	auto operator=(session &&) noexcept -> session &;
+	session(const session &) = delete;
+	auto operator=(const session &) -> session & = delete;
+	~session();
+
+	// Checked with one connection first (a wrong address or password fails at
+	// once), which also reads the root DSE and schema; later operations go
+	// through the pool. `notice` gets the pool's reconnection news, on its
+	// I/O thread.
+	[[nodiscard]] static auto open(const connect_params &p, std::function<void(std::string)> notice = {})
+	  -> ldap::result<session>;
+	// A root DSE read: connects again when the connection was lost.
+	[[nodiscard]] auto ping() -> ldap::result<void>;
 
 	// The base DN given, or the naming contexts.
 	[[nodiscard]] auto roots() const noexcept -> const std::vector<std::string> & { return roots_; }
@@ -202,7 +217,14 @@ class session
   private:
 	// Groups matching `filter` under the roots, every page.
 	[[nodiscard]] auto find_groups(const std::string &filter) -> ldap::result<std::vector<group_ref>>;
-	void load_schema(const ldap::entry *root_dse);
+	void load_schema(ldap::sync::connection &c, const ldap::entry *root_dse);
+	// Runs f(lease) on the pool's connection; once more on a new one when it
+	// was lost (reads) or the request never left (any).
+	template<class F> auto on_lease(bool read, F &&f);
+	// One search, every page of one: reads through on_lease.
+	[[nodiscard]] auto find(const ldap::search_params &request) -> ldap::result<ldap::search_result>;
+	[[nodiscard]] auto find_paged(const ldap::search_params &request, std::int32_t page_size)
+	  -> ldap::result<ldap::search_result>;
 	[[nodiscard]] auto exists(std::string_view dn) -> ldap::result<bool>;
 	[[nodiscard]] auto run_search(std::string_view base,
 	  ldap::search_scope scope,
@@ -213,13 +235,35 @@ class session
 	  int size_limit,
 	  const page_token *from) -> ldap::result<search_hits>;
 
-	ldap::sync::connection conn_{};
+	session();
+	class notices;
+	std::unique_ptr<notices> observer_{};// before client_: outlives it
+	std::unique_ptr<ldap::sync::client> client_{};
 	server_support support_{};
 	std::vector<std::string> roots_{};
 	std::vector<std::string> search_attributes_{};
 	bool active_directory_ = false;
 	std::shared_ptr<const directory_schema> schema_{};
 };
+
+template<class F> auto session::on_lease(bool read, F &&f)
+{
+	using R = std::invoke_result_t<F &, ldap::sync::lease &>;
+	for (int attempt = 0;; ++attempt) {
+		auto lease = client_->acquire();
+		if (!lease) {
+			return R(std::unexpected(std::move(lease.error())));
+		}
+		R r = f(*lease);
+		if (r || attempt > 0) {
+			return r;
+		}
+		const auto &e = r.error();
+		if (e.code != ldap::client_errc::not_sent && !(read && e.code == ldap::cond::connection_lost)) {
+			return r;
+		}
+	}
+}
 
 // An error in a sentence for the status bar, and the library's full message.
 struct friendly_error

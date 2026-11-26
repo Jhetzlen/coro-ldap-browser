@@ -201,6 +201,12 @@ class app
 	// A plain ldap:// connection, encrypted in place: StartTLS, else LDAPS on
 	// 636 when it uses the default port; a saved connection is updated.
 	void upgrade_tls(const std::shared_ptr<tab> &t);
+	// The tab's connection was lost: a new session after a backoff delay,
+	// again until it works or is refused; then the view reloads.
+	void schedule_reconnect(const std::shared_ptr<tab> &t, std::string why);
+	void reconnect_tab(const std::shared_ptr<tab> &t);
+	// The session pool's reconnection news, to the tab's status line.
+	[[nodiscard]] auto notices_for(const std::shared_ptr<tab> &t) -> std::function<void(std::string)>;
 	void sidebar_closed(int row);
 	// Connects the saved connection straight away, with its remembered
 	// password; the form, filled in, when one is missing or connecting fails.

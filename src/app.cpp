@@ -426,6 +426,19 @@ void app::set_status(tab &t, std::string text, bool error, std::string details)
 
 void app::fail(tab &t, const ldap::error &e)
 {
+	// The connection itself is gone: reconnect rather than report each failure.
+	const bool gone = e.code == ldap::cond::connection_lost || e.code == ldap::client_errc::not_connected
+					  || e.code == ldap::client_errc::not_sent || e.code == std::errc::connection_refused
+					  || (e.code == ldap::cond::timeout && e.code.category() != ldap::result_category());
+	if (gone) {
+		const auto it = std::ranges::find_if(tabs_, [&t](const auto &p) { return p.get() == &t; });
+		if (it != tabs_.end()) {
+			if (!t.reconnecting) {
+				schedule_reconnect(*it, std::string(e.message()));
+			}
+			return;
+		}
+	}
 	auto why = explain(e);
 	set_status(t, std::move(why.summary), true, std::move(why.details));
 }
@@ -727,6 +740,12 @@ void app::tree_key(const std::shared_ptr<tab> &t, std::string_view key)
 
 void app::refresh(const std::shared_ptr<tab> &t)
 {
+	if (t->reconnecting) {
+		if (t->pending == 0) {
+			reconnect_tab(t);// Refresh while waiting: try again now
+		}
+		return;
+	}
 	if (t->view != 0) {
 		load_view(t, true);
 		return;
@@ -1119,9 +1138,9 @@ void app::submit()
 	refresh_tabs();
 	run(
 	  t,
-	  [p](std::unique_ptr<session> &s)
+	  [p, notice = notices_for(t)](std::unique_ptr<session> &s)
 		-> ldap::result<std::pair<std::vector<std::string>, std::shared_ptr<const directory_schema>>> {
-		  auto opened = session::open(p);
+		  auto opened = session::open(p, notice);
 		  if (!opened) {
 			  return std::unexpected(std::move(opened.error()));
 		  }
@@ -1594,15 +1613,16 @@ void app::upgrade_tls(const std::shared_ptr<tab> &t)
 	set_status(*t, "Encrypting the connection…");
 	run(
 	  t,
-	  [start_tls, ldaps](std::unique_ptr<session> &s) -> std::expected<connect_params, std::string> {
-		  auto opened = session::open(start_tls);
+	  [start_tls, ldaps, notice = notices_for(t)](
+		std::unique_ptr<session> &s) -> std::expected<connect_params, std::string> {
+		  auto opened = session::open(start_tls, notice);
 		  if (opened) {
 			  s = std::make_unique<session>(std::move(*opened));
 			  return start_tls;
 		  }
 		  std::string why = "StartTLS: " + explain(opened.error()).summary;
 		  if (ldaps) {
-			  auto secure = session::open(*ldaps);
+			  auto secure = session::open(*ldaps, notice);
 			  if (secure) {
 				  s = std::make_unique<session>(std::move(*secure));
 				  return *ldaps;
@@ -1637,5 +1657,78 @@ void app::upgrade_tls(const std::shared_ptr<tab> &t)
 	  });
 }
 
-}// namespace browser
+void app::schedule_reconnect(const std::shared_ptr<tab> &t, std::string why)
+{
+	t->reconnecting = true;
+	const auto delay = backoff_delay(t->reconnect_attempt);
+	const int serial = ++t->reconnect_serial;
+	set_status(*t,
+	  std::format("Connection lost: reconnecting in {} s (attempt {}) — Refresh tries now",
+		delay.count(),
+		t->reconnect_attempt + 1),
+	  true,
+	  std::move(why));
+	slint::Timer::single_shot(delay, [this, weak = std::weak_ptr<tab>(t), serial] {
+		const auto t = weak.lock();
+		if (t && t->reconnecting && t->reconnect_serial == serial && t->pending == 0) {
+			reconnect_tab(t);
+		}
+	});
+}
 
+void app::reconnect_tab(const std::shared_ptr<tab> &t)
+{
+	++t->reconnect_serial;// a scheduled attempt is no longer needed
+	auto params = t->params;
+	params.password = t->password;
+	set_status(*t, "Reconnecting…");
+	run(
+	  t,
+	  [params, notice = notices_for(t)](std::unique_ptr<session> &s) -> ldap::result<void> {
+		  if (s) {
+			  return s->ping();// the pool connects again, binds, backs off
+		  }
+		  auto opened = session::open(params, notice);
+		  if (!opened) {
+			  return std::unexpected(std::move(opened.error()));
+		  }
+		  s = std::make_unique<session>(std::move(*opened));
+		  return {};
+	  },
+	  [this](const std::shared_ptr<tab> &t, ldap::result<void> r) {
+		  if (!r) {
+			  if (worth_retrying(r.error())) {
+				  ++t->reconnect_attempt;
+				  auto why = explain(r.error());
+				  schedule_reconnect(t, why.summary + (why.details.empty() ? "" : "\n" + why.details));
+				  return;
+			  }
+			  // Refused (credentials, certificate…): no point in retrying.
+			  t->reconnecting = false;
+			  t->reconnect_attempt = 0;
+			  auto why = explain(r.error());
+			  set_status(*t, "Could not reconnect: " + why.summary, true, std::move(why.details));
+			  return;
+		  }
+		  t->reconnecting = false;
+		  t->reconnect_attempt = 0;
+		  t->error.clear();
+		  t->details.clear();
+		  set_status(*t, std::format("Reconnected as {}", identity(t->params)));
+		  refresh(t);
+	  });
+}
+
+auto app::notices_for(const std::shared_ptr<tab> &t) -> std::function<void(std::string)>
+{
+	return [this, weak = std::weak_ptr<tab>(t)](std::string text) {
+		// On the pool's I/O thread: the status line is the UI thread's.
+		(void)slint::invoke_from_event_loop([this, weak, text = std::move(text)] {
+			if (const auto t = weak.lock()) {
+				set_status(*t, text);
+			}
+		});
+	};
+}
+
+}// namespace browser

@@ -44,8 +44,7 @@ auto session::find_groups(const std::string &filter) -> ldap::result<std::vector
 		if (!base || base->empty()) {
 			continue;
 		}
-		auto found = ldap::sync::search_paged(conn_,
-		  { .base = std::move(*base), .filter = *f, .attributes = { "objectClass", "cn", "displayName" } },
+		auto found = find_paged({ .base = std::move(*base), .filter = *f, .attributes = { "objectClass", "cn", "displayName" } },
 		  tree_page_size);
 		if (!found) {
 			if (found.error().code == ldap::errc::no_such_object) {
@@ -79,8 +78,7 @@ auto session::group_members(std::string_view dn, const group_limits &limits) -> 
 				if (!base || base->empty()) {
 					continue;
 				}
-				auto hits = ldap::sync::search_paged(
-				  conn_, { .base = std::move(*base), .filter = *f, .attributes = { "uid" } }, tree_page_size);
+				auto hits = find_paged({ .base = std::move(*base), .filter = *f, .attributes = { "uid" } }, tree_page_size);
 				if (!hits) {
 					if (unreadable(hits.error())) {
 						continue;
@@ -109,7 +107,7 @@ auto session::group_members(std::string_view dn, const group_limits &limits) -> 
 		if (!base) {
 			return std::optional<member_info>{};
 		}
-		auto found = conn_.search({
+		auto found = find({
 		  .base = std::move(*base),
 		  .scope = ldap::search_scope::base_object,
 		  .attributes = { "objectClass", "cn", "displayName", "member", "uniqueMember", "memberUid" },
@@ -146,7 +144,7 @@ auto session::group_memberships(std::string_view dn, const group_limits &limits)
 	if (!base) {
 		return std::unexpected(std::move(base.error()));
 	}
-	auto start = conn_.search({
+	auto start = find({
 	  .base = *base,
 	  .scope = ldap::search_scope::base_object,
 	  .attributes = { "memberOf", "uid" },
@@ -209,7 +207,7 @@ auto session::group_memberships(std::string_view dn, const group_limits &limits)
 		if (!node_dn) {
 			return std::vector<group_ref>{};
 		}
-		auto read = conn_.search(
+		auto read = find(
 		  { .base = std::move(*node_dn), .scope = ldap::search_scope::base_object, .attributes = { "memberOf" } });
 		if (!read || read->entries.empty()) {
 			return std::vector<group_ref>{};
@@ -218,7 +216,7 @@ auto session::group_memberships(std::string_view dn, const group_limits &limits)
 		for (const auto &g : values_of(read->entries.front(), "memberOf")) {
 			group_ref ref{ .dn = g, .title = rdn_label(g) };
 			if (auto gdn = ldap::dn::parse(g)) {
-				auto info = conn_.search({ .base = std::move(*gdn),
+				auto info = find({ .base = std::move(*gdn),
 				  .scope = ldap::search_scope::base_object,
 				  .attributes = { "objectClass", "cn", "displayName" } });
 				if (info && !info->entries.empty()) {

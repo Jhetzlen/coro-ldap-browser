@@ -23,7 +23,7 @@ namespace {
 
 auto session::read_server_info() -> ldap::result<server_info>
 {
-	auto dse = conn_.search(ldap::root_dse({ "*", "+" }));
+	auto dse = find(ldap::root_dse({ "*", "+" }));
 	if (!dse) {
 		return std::unexpected(std::move(dse.error()));
 	}
@@ -39,7 +39,7 @@ auto session::read_server_info() -> ldap::result<server_info>
 		info.monitor_note = std::format("The monitor context \"{}\" is not a valid DN", base);
 		return info;
 	}
-	auto found = conn_.search({
+	auto found = find({
 	  .base = std::move(*monitor_dn),
 	  .attributes = { "monitorCounter",
 		"monitoredInfo",
@@ -66,7 +66,7 @@ auto session::read_server_info() -> ldap::result<server_info>
 
 auto session::read_schema() -> ldap::result<schema_catalog>
 {
-	auto dse = conn_.search(ldap::root_dse({ "subschemaSubentry" }));
+	auto dse = find(ldap::root_dse({ "subschemaSubentry" }));
 	if (!dse) {
 		return std::unexpected(std::move(dse.error()));
 	}
@@ -79,7 +79,7 @@ auto session::read_schema() -> ldap::result<schema_catalog>
 	if (!base) {
 		return std::unexpected(std::move(base.error()));
 	}
-	auto schema = conn_.search({
+	auto schema = find({
 	  .base = std::move(*base),
 	  .scope = ldap::search_scope::base_object,
 	  .filter = ldap::filters::attr("objectClass") == "subschema",
