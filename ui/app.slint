@@ -865,75 +865,119 @@ component Header inherits Rectangle {
     }
 }
 
+// The "Show more" row under a long list of children.
+component MoreItem inherits Rectangle {
+    in property <TreeRow> node;
+    callback clicked();
+    border-radius: Theme.radius-sm;
+    background: area.has-hover ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 6px + root.node.depth * 18px;
+        padding-right: 8px;
+        spacing: 8px;
+        Rectangle {
+            width: 20px;
+            if root.node.loading: LoadingDot {
+                size: 13px;
+            }
+            if !root.node.loading: Icon {
+                width: 14px;
+                height: 14px;
+                source: Icons.chevron-down;
+                tint: Theme.accent;
+            }
+        }
+        Text {
+            text: root.node.loading ? "Loading…" : root.node.label;
+            font-size: Theme.text-sm;
+            font-weight: 500;
+            color: area.has-hover ? Theme.accent-hover : Theme.accent;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
 component TreeItem inherits Rectangle {
     in property <TreeRow> node;
     in property <bool> selected;
     callback toggle();
     callback select();
     height: 30px;
-    ContextMenuArea {
-        Menu {
-            MenuItem {
-                title: "New entry here…";
-                activated => { Browser.open-dialog("new-entry", root.node.dn); }
-            }
-            MenuItem {
-                title: "Rename…";
-                activated => { Browser.open-dialog("rename", root.node.dn); }
-            }
-            MenuItem {
-                title: "Move to…";
-                activated => { Browser.open-dialog("move", root.node.dn); }
-            }
-            MenuItem {
-                title: "Delete…";
-                activated => { Browser.open-dialog("delete", root.node.dn); }
-            }
-        }
-    }
-    border-radius: Theme.radius-sm;
-    background: root.node.flash ? Theme.success-soft : selected ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
-    animate background { duration: 400ms; }
-    area := TouchArea {
+    if root.node.more: MoreItem {
+        node: root.node;
         clicked => { root.select(); }
-        double-clicked => { root.toggle(); }
     }
-    HorizontalLayout {
-        padding-left: 6px + root.node.depth * 18px;
-        padding-right: 8px;
-        spacing: 4px;
-        Rectangle {
-            width: 20px;
-            if root.node.loading: LoadingDot {
-                size: 13px;
-            }
-            if !root.node.loading && root.node.expandable: Icon {
-                width: 14px;
-                height: 14px;
-                source: root.node.expanded ? Icons.chevron-down : Icons.chevron-right;
-                tint: chevron.has-hover ? Theme.text : Theme.text-muted;
-            }
-            chevron := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.toggle(); }
+    if !root.node.more: Rectangle {
+        ContextMenuArea {
+            Menu {
+                MenuItem {
+                    title: "New entry here…";
+                    activated => { Browser.open-dialog("new-entry", root.node.dn); }
+                }
+                MenuItem {
+                    title: "Rename…";
+                    activated => { Browser.open-dialog("rename", root.node.dn); }
+                }
+                MenuItem {
+                    title: "Move to…";
+                    activated => { Browser.open-dialog("move", root.node.dn); }
+                }
+                MenuItem {
+                    title: "Delete…";
+                    activated => { Browser.open-dialog("delete", root.node.dn); }
+                }
             }
         }
-        Icon {
-            y: (parent.height - self.height) / 2;
-            source: Icons.kinds[root.node.kind];
-            tint: Kinds.color(root.node.kind);
+        border-radius: Theme.radius-sm;
+        background: root.node.flash ? Theme.success-soft : selected ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
+        animate background { duration: 400ms; }
+        area := TouchArea {
+            clicked => { root.select(); }
+            double-clicked => { root.toggle(); }
         }
-        Rectangle {
-            width: 4px;
-        }
-        Text {
-            text: root.node.label;
-            font-size: Theme.text-md;
-            font-weight: root.selected ? 600 : 400;
-            color: root.selected ? Theme.accent : Theme.text;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
+        HorizontalLayout {
+            padding-left: 6px + root.node.depth * 18px;
+            padding-right: 8px;
+            spacing: 4px;
+            Rectangle {
+                width: 20px;
+                if root.node.loading: LoadingDot {
+                    size: 13px;
+                }
+                if !root.node.loading && root.node.expandable: Icon {
+                    width: 14px;
+                    height: 14px;
+                    source: root.node.expanded ? Icons.chevron-down : Icons.chevron-right;
+                    tint: chevron.has-hover ? Theme.text : Theme.text-muted;
+                }
+                chevron := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle(); }
+                }
+            }
+            Icon {
+                y: (parent.height - self.height) / 2;
+                source: Icons.kinds[root.node.kind];
+                tint: Kinds.color(root.node.kind);
+            }
+            Rectangle {
+                width: 4px;
+            }
+            Text {
+                text: root.node.label;
+                font-size: Theme.text-md;
+                font-weight: root.selected ? 600 : 400;
+                color: root.selected ? Theme.accent : Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
         }
     }
 }
@@ -1071,14 +1115,22 @@ component NavigatorPane inherits Card {
             ListView {
                 for row in Browser.tree: TreeItem {
                     node: row;
-                    selected: row.dn == Browser.selected-dn;
+                    selected: !row.more && row.dn == Browser.selected-dn;
                     toggle => {
                         keys.focus();
-                        Browser.toggle-node(row.dn);
+                        if row.more {
+                            Browser.load-more(row.dn);
+                        } else {
+                            Browser.toggle-node(row.dn);
+                        }
                     }
                     select => {
                         keys.focus();
-                        Browser.select-entry(row.dn);
+                        if row.more {
+                            Browser.load-more(row.dn);
+                        } else {
+                            Browser.select-entry(row.dn);
+                        }
                     }
                 }
             }
@@ -1105,6 +1157,16 @@ component NavigatorPane inherits Card {
                         selected: row.dn == Browser.selected-dn;
                         cursor: i == Browser.result-cursor;
                     }
+                }
+                if Browser.results-more: Button {
+                    height: 30px;
+                    font-size: Theme.text-sm;
+                    kind: "ghost";
+                    has-icon: true;
+                    icon: Icons.chevron-down;
+                    text: Browser.results-loading ? "Loading…" : "Load more results";
+                    enabled: !Browser.results-loading;
+                    clicked => { Browser.more-results(); }
                 }
             }
             if Browser.results.length == 0: EmptyState {

@@ -37,6 +37,13 @@ auto server() -> connect_params
 	return p;
 }
 
+// Entries in the generated BROWSER_TEST_LARGE_DN container, 0 without it.
+auto large_count() -> std::size_t
+{
+	const auto n = env("BROWSER_TEST_LARGE");
+	return n.empty() ? 0 : static_cast<std::size_t>(std::stoul(n));
+}
+
 auto admin() -> connect_params
 {
 	auto p = server();
@@ -115,7 +122,7 @@ TEST_CASE("session lists children with hasSubordinates")
 	REQUIRE(s);
 	auto children = s->children("dc=example,dc=org");
 	REQUIRE(children);
-	CHECK(children->size() == 3);
+	CHECK(children->size() == (large_count() > 0 ? 4 : 3));
 	CHECK(has(*children, "ou=groups,dc=example,dc=org")->kind == entry_kind::unit);
 	const auto *people = has(*children, "ou=people,dc=example,dc=org");
 	REQUIRE(people != nullptr);
@@ -291,12 +298,12 @@ TEST_CASE("sessions on their own workers progress independently")
 	});
 	c.post([&] {
 		auto s = session::open(good);
-		auto all =
-		  s ? s->search("dc=example,dc=org", ldap::search_scope::whole_subtree, "") : std::unexpected(s.error());
+		auto all = s ? s->search("ou=people,dc=example,dc=org", ldap::search_scope::whole_subtree, "")
+					 : std::unexpected(s.error());
 		good_done.set_value(all ? all->entries.size() : 0);
 	});
 	auto slow_result = slow_done.get_future();
-	CHECK(good_done.get_future().get() == 15);
+	CHECK(good_done.get_future().get() == 10);
 	CHECK(bad_done.get_future().get() == "Invalid credentials: check the bind DN and password");
 	CHECK(slow_result.wait_for(std::chrono::milliseconds(200)) == std::future_status::timeout);
 	hanging.close();

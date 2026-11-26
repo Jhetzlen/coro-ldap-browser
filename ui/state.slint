@@ -28,6 +28,7 @@ export struct TreeRow {
     kind: int,
     label: string,
     loading: bool,
+    more: bool,// "Show more": the children of `dn` not loaded yet
 }
 
 // A section header (header: true) or one value.
@@ -166,6 +167,8 @@ export global Browser {
     in property <string> error-details;
     in property <bool> searched;
     in property <string> search-note;
+    in property <bool> results-more;// the server has another page
+    in property <bool> results-loading;
     in-out property <string> search-text;
     in-out property <int> search-mode;// contains, starts with
     in-out property <int> search-scope: 2;// base, one level, subtree
@@ -174,6 +177,8 @@ export global Browser {
     in-out property <int> left-tab;// directory, results
     in-out property <string> attribute-filter;
     callback toggle-node(string);
+    callback load-more(string);// the next page of a node's children
+    callback more-results();
     callback select-entry(string);
     callback tree-key(string);
     callback refresh();

@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -218,4 +219,82 @@ TEST_CASE("dit_tree reload forgets the children")
 	CHECK(t.rows().size() == 1);
 	CHECK(t.rows()[0].loading);
 	CHECK_FALSE(t.reload("dc=nowhere"));
+}
+
+TEST_CASE("dit_tree pages long child lists behind a \"Show more\" row")
+{
+	const std::string parent = "ou=large,dc=example,dc=org";
+	const auto child = [&parent](int i) { return tree_child{ .dn = std::format("cn=Person {:05},{}", i, parent) }; };
+	dit_tree t;
+	t.reset({ parent });
+	CHECK(t.toggle(parent) == toggle_result::needs_load);
+	t.set_children(parent, { child(2), child(1) }, page_token{ .cookie = "c1", .loaded = 2, .total = 5 }, true);
+	auto rows = t.rows();
+	REQUIRE(rows.size() == 4);
+	CHECK(rows[1].label == "cn=Person 00002");// the server's order
+	CHECK(rows[3].more);
+	CHECK(rows[3].dn == parent);
+	CHECK(rows[3].depth == 1);
+	CHECK(rows[3].label == "Show more · 2 of 5 loaded");
+	REQUIRE(t.more(parent) != nullptr);
+	CHECK(t.more(parent)->cookie == "c1");
+
+	CHECK(t.load_more(parent));
+	CHECK_FALSE(t.load_more(parent));
+	CHECK(t.rows().back().loading);
+	t.more_failed(parent);
+	CHECK_FALSE(t.rows().back().loading);
+
+	CHECK(t.load_more(parent));
+	t.append_children(parent, { child(1), child(3) }, page_token{ .cookie = "c2", .loaded = 4, .total = 5 }, true);
+	rows = t.rows();
+	REQUIRE(rows.size() == 5);// the duplicate dropped
+	CHECK(rows[3].label == "cn=Person 00003");
+	CHECK(rows[4].label == "Show more · 4 of 5 loaded");
+
+	t.append_children(parent, { child(4) }, std::nullopt, true);
+	rows = t.rows();
+	REQUIRE(rows.size() == 5);
+	CHECK_FALSE(rows.back().more);
+	CHECK(t.more(parent) == nullptr);
+	CHECK_FALSE(t.load_more(parent));
+}
+
+TEST_CASE("dit_tree sorts unsorted pages by label as they come")
+{
+	const std::string parent = "ou=large,dc=example,dc=org";
+	dit_tree t;
+	t.reset({ parent });
+	(void)t.toggle(parent);
+	t.set_children(
+	  parent, { { .dn = "cn=b," + parent }, { .dn = "cn=d," + parent } }, page_token{ .cookie = "x", .loaded = 2 });
+	t.append_children(parent, { { .dn = "cn=a," + parent }, { .dn = "cn=c," + parent } }, std::nullopt, false);
+	const auto rows = t.rows();
+	REQUIRE(rows.size() == 5);
+	CHECK(rows[1].label == "cn=a");
+	CHECK(rows[4].label == "cn=d");
+}
+
+TEST_CASE("dit_tree reveals an entry not loaded yet among a long list")
+{
+	const std::string parent = "ou=large,dc=example,dc=org";
+	const std::string far = "cn=Person 40000," + parent;
+	dit_tree t;
+	t.reset({ parent });
+	(void)t.toggle(parent);
+	t.set_children(parent, { { .dn = "cn=Person 00001," + parent } }, page_token{ .cookie = "x", .loaded = 1 });
+	const auto step = t.reveal(far);
+	CHECK(step.visible);
+	CHECK(step.dn == far);
+	t.append_children(parent, { { .dn = far } }, std::nullopt, false);
+	const auto rows = t.rows();
+	CHECK(std::ranges::count(rows, far, &tree_row::dn) == 1);
+
+	dit_tree done;
+	done.reset({ parent });
+	(void)done.toggle(parent);
+	done.set_children(parent, { { .dn = "cn=Person 00001," + parent } });
+	CHECK_FALSE(done.reveal(far).visible);
+	CHECK(done.reload(parent));
+	CHECK(done.more(parent) == nullptr);
 }

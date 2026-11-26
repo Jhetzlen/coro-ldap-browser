@@ -36,13 +36,26 @@ struct search_hits
 	std::vector<search_hit> entries{};
 	// Why the result is incomplete (a limit, references); empty if complete.
 	std::string note{};
-	// Cut short by a size, time or administrative limit.
+	// Cut short by a size, time or administrative limit, or a page.
 	bool limited = false;
+	// Where the next page starts, when the server pages the results.
+	std::optional<page_token> next{};
 };
 
 // The limits a search asks the server for.
 inline constexpr int search_size_limit = 200;
 inline constexpr std::chrono::seconds search_time_limit{ 10 };
+
+// Entries per page of a one-level listing.
+inline constexpr std::int32_t tree_page_size = 1000;
+
+// Controls the root DSE lists in supportedControl.
+struct server_support
+{
+	bool paged = false;// RFC 2696
+	bool sort = false;// RFC 2891
+	bool vlv = false;// draft-ietf-ldapext-ldapv3-vlv-09
+};
 
 // supportedCapabilities of Active Directory (LDAP_CAP_ACTIVE_DIRECTORY_OID).
 inline constexpr std::string_view active_directory_capability = "1.2.840.113556.1.4.800";
@@ -71,8 +84,17 @@ class session
 	// The base DN given, or the naming contexts.
 	[[nodiscard]] auto roots() const noexcept -> const std::vector<std::string> & { return roots_; }
 
-	// One-level search, (objectClass=*), asking only for hasSubordinates.
+	// One-level search, (objectClass=*), asking only for hasSubordinates;
+	// every page.
 	[[nodiscard]] auto children(std::string_view dn) -> ldap::result<std::vector<tree_child>>;
+	// One page: the first when `from` is null, else the one it points to.
+	// Past one page, sorted by the server on the first child's naming
+	// attribute when it can, by Virtual List View offsets when it has VLV,
+	// else Simple Paged Results; a cookie the server forgot (another paged
+	// search on this connection) restarts and skips what was loaded.
+	[[nodiscard]] auto children_page(std::string_view dn,
+	  const page_token *from = nullptr,
+	  std::int32_t page_size = tree_page_size) -> ldap::result<children_page>;
 	// Base-object reads of the user, then the operational attributes.
 	[[nodiscard]] auto read(std::string_view dn) -> ldap::result<entry_data>;
 	// A raw RFC 4515 filter.
@@ -85,7 +107,10 @@ class session
 	  std::string_view text,
 	  match_mode mode,
 	  std::stop_token stop = {},
-	  int size_limit = search_size_limit) -> ldap::result<search_hits>;
+	  int size_limit = search_size_limit,
+	  const page_token *from = nullptr) -> ldap::result<search_hits>;
+
+	[[nodiscard]] auto support() const noexcept -> const server_support & { return support_; }
 
 	// From the schema, or the defaults; on Active Directory what anr covers.
 	[[nodiscard]] auto search_attributes() const noexcept -> const std::vector<std::string> &
@@ -126,9 +151,11 @@ class session
 	  const std::vector<std::string> &words,
 	  match_mode mode,
 	  std::stop_token stop,
-	  int size_limit) -> ldap::result<search_hits>;
+	  int size_limit,
+	  const page_token *from) -> ldap::result<search_hits>;
 
 	ldap::sync::connection conn_{};
+	server_support support_{};
 	std::vector<std::string> roots_{};
 	std::vector<std::string> search_attributes_{};
 	bool active_directory_ = false;

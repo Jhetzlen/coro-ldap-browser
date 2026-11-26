@@ -1,6 +1,7 @@
 #include "session.hpp"
 
 #include "jhetz/ldap/cancel.hpp"
+#include "jhetz/ldap/controls.hpp"
 #include "jhetz/ldap/sasl_scram.hpp"
 #include "jhetz/ldap/sync_extended_operations.hpp"
 
@@ -25,6 +26,164 @@ namespace {
 	auto iequals(std::string_view a, std::string_view b) noexcept -> bool
 	{
 		return std::ranges::equal(a, b, [](char x, char y) { return (x | 0x20) == (y | 0x20); });
+	}
+
+	auto limit_code(std::int32_t code) noexcept -> bool
+	{
+		const auto c = static_cast<ldap::errc>(code);
+		return c == ldap::errc::size_limit_exceeded || c == ldap::errc::time_limit_exceeded
+			   || c == ldap::errc::admin_limit_exceeded;
+	}
+
+	// A search's result code other than success or a limit, as an error.
+	auto refused(const ldap::search_result &r) -> std::optional<ldap::error>
+	{
+		if (r.is_success() || limit_code(r.result_code)) {
+			return std::nullopt;
+		}
+		auto e = ldap::make_error(r.code(), "search");
+		e.diagnostic_message = std::string(r.diagnostic_message);
+		return e;
+	}
+
+	struct one_page
+	{
+		ldap::search_result found{};
+		std::string cookie{};// empty: the last page
+	};
+
+	auto fetch_page(ldap::sync::connection &c,
+	  ldap::search_params params,
+	  std::int32_t size,
+	  std::string cookie,
+	  const std::stop_token &stop) -> ldap::result<one_page>
+	{
+		params.controls.emplace_back(ldap::paged{ .page_size = size, .cookie = std::move(cookie) });
+		auto found = ldap::sync::run(c,
+		  [&params, &stop](ldap::connection &conn) { return ldap::with_stop(stop, conn.search(std::move(params))); });
+		if (!found) {
+			return std::unexpected(std::move(found.error()));
+		}
+		if (auto e = refused(*found)) {
+			return std::unexpected(std::move(*e));
+		}
+		auto paged = ldap::find_paged(found->controls);
+		std::string next = paged && *paged ? std::string((*paged)->cookie) : std::string();
+		return one_page{ .found = std::move(*found), .cookie = std::move(next) };
+	}
+
+	// The page `from` points to; from the start, skipping what was loaded,
+	// when the server refuses its cookie.
+	auto page_from(ldap::sync::connection &c,
+	  const ldap::search_params &params,
+	  std::int32_t size,
+	  const page_token *from,
+	  const std::stop_token &stop) -> ldap::result<one_page>
+	{
+		if (from == nullptr || (from->cookie.empty() && from->loaded == 0)) {
+			return fetch_page(c, params, size, {}, stop);
+		}
+		if (!from->cookie.empty()) {
+			auto page = fetch_page(c, params, size, from->cookie, stop);
+			if (page || page.error().code.category() != ldap::result_category()) {
+				return page;
+			}
+		}
+		std::size_t skip = from->loaded;
+		std::string cookie;
+		for (;;) {
+			auto again = fetch_page(c, params, size, std::move(cookie), stop);
+			if (!again) {
+				return again;
+			}
+			auto &entries = again->found.entries;
+			if (entries.size() > skip) {
+				entries.erase(entries.begin(), entries.begin() + static_cast<std::ptrdiff_t>(skip));
+				return again;
+			}
+			skip -= entries.size();
+			if (again->cookie.empty()) {
+				entries.clear();
+				return again;
+			}
+			cookie = std::move(again->cookie);
+		}
+	}
+
+	auto to_children(const std::pmr::vector<ldap::entry> &entries) -> std::vector<tree_child>
+	{
+		std::vector<tree_child> out;
+		out.reserve(entries.size());
+		for (const auto &e : entries) {
+			tree_child c{ .dn = std::string(e.dn), .kind = kind_of(e.find("objectClass")) };
+			if (const auto *v = e.find("hasSubordinates"); v != nullptr && !v->empty()) {
+				c.has_children = iequals(v->front(), "TRUE");
+			}
+			out.push_back(std::move(c));
+		}
+		return out;
+	}
+
+	auto one_level(const ldap::dn &base) -> ldap::search_params
+	{
+		return {
+			.base = base,
+			.scope = ldap::search_scope::single_level,
+			.attributes = { "hasSubordinates", "objectClass" },
+		};
+	}
+
+	auto sort_on(const std::string &key, bool critical) -> ldap::server_side_sort
+	{
+		return { .keys = { { .attribute = key } }, .critical = critical };
+	}
+
+	// A sorted window of `size` entries from position `offset` (from 1).
+	auto vlv_page(ldap::sync::connection &c,
+	  const ldap::dn &base,
+	  std::int32_t offset,
+	  std::int32_t count,
+	  const std::string &context,
+	  const std::string &key,
+	  std::size_t loaded,
+	  std::int32_t size) -> ldap::result<children_page>
+	{
+		auto params = one_level(base);
+		params.controls.emplace_back(sort_on(key, true));
+		params.controls.emplace_back(ldap::virtual_list_view{
+		  .before_count = 0,
+		  .after_count = size - 1,
+		  .target = ldap::vlv_by_offset{ .offset = offset, .content_count = count },
+		  .context_id = context.empty() ? std::nullopt : std::optional<std::string>(context),
+		  .critical = true,
+		});
+		auto found = c.search(std::move(params));
+		if (!found) {
+			return std::unexpected(std::move(found.error()));
+		}
+		if (auto e = refused(*found)) {
+			return std::unexpected(std::move(*e));
+		}
+		auto response = ldap::find_vlv_response(found->controls);
+		if (!response) {
+			return std::unexpected(std::move(response.error()));
+		}
+		if (!*response || (*response)->result_code != 0) {
+			return ldap::fail(ldap::errc::virtual_list_view_error, "the server answered without a VLV window");
+		}
+		const auto &r = **response;
+		children_page out{ .children = to_children(found->entries), .sorted = true };
+		const auto n = static_cast<std::int32_t>(out.children.size());
+		if (n > 0 && offset + n <= r.content_count) {
+			out.next = page_token{
+				.offset = offset + n,
+				.context = r.context_id ? std::string(*r.context_id) : std::string(),
+				.sort_key = key,
+				.loaded = loaded + out.children.size(),
+				.total = r.content_count,
+			};
+		}
+		return out;
 	}
 
 }// namespace
@@ -89,7 +248,8 @@ auto session::open(const connect_params &p) -> ldap::result<session>
 	}
 	session s;
 	s.conn_ = std::move(*conn);
-	auto dse = s.conn_.search(ldap::root_dse({ "namingContexts", "subschemaSubentry", "supportedCapabilities" }));
+	auto dse = s.conn_.search(
+	  ldap::root_dse({ "namingContexts", "subschemaSubentry", "supportedCapabilities", "supportedControl" }));
 	if (!dse && p.base_dn.empty()) {
 		return std::unexpected(std::move(dse.error()));
 	}
@@ -109,6 +269,15 @@ auto session::open(const connect_params &p) -> ldap::result<session>
 	}
 	if (s.roots_.empty()) {
 		s.roots_.emplace_back();
+	}
+	if (const auto *controls = root != nullptr ? root->find("supportedControl") : nullptr) {
+		const auto lists = [controls](
+							 std::string_view oid) { return std::ranges::find(*controls, oid) != controls->end(); };
+		s.support_ = {
+			.paged = lists(ldap::paged_results_oid),
+			.sort = lists(ldap::sort_request_oid),
+			.vlv = lists(ldap::vlv_request_oid),
+		};
 	}
 	s.load_schema(root);
 	return s;
@@ -156,28 +325,85 @@ void session::load_schema(const ldap::entry *root_dse)
 
 auto session::children(std::string_view dn) -> ldap::result<std::vector<tree_child>>
 {
+	std::vector<tree_child> out;
+	std::optional<page_token> next;
+	do {
+		auto page = children_page(dn, next ? &*next : nullptr);
+		if (!page) {
+			return std::unexpected(std::move(page.error()));
+		}
+		out.insert(
+		  out.end(), std::make_move_iterator(page->children.begin()), std::make_move_iterator(page->children.end()));
+		next = std::move(page->next);
+	} while (next);
+	return out;
+}
+
+auto session::children_page(std::string_view dn, const page_token *from, std::int32_t page_size)
+  -> ldap::result<browser::children_page>
+{
 	auto base = parse_dn(dn);
 	if (!base) {
 		return std::unexpected(std::move(base.error()));
 	}
-	auto found = conn_.search({
-	  .base = std::move(*base),
-	  .scope = ldap::search_scope::single_level,
-	  .attributes = { "hasSubordinates", "objectClass" },
-	});
-	if (!found) {
-		return std::unexpected(std::move(found.error()));
-	}
-	std::vector<tree_child> out;
-	out.reserve(found->entries.size());
-	for (const auto &e : found->entries) {
-		tree_child c{ .dn = std::string(e.dn), .kind = kind_of(e.find("objectClass")) };
-		if (const auto *v = e.find("hasSubordinates"); v != nullptr && !v->empty()) {
-			c.has_children = iequals(v->front(), "TRUE");
+	const auto paged = [&](const std::string &key, const page_token *at) -> ldap::result<browser::children_page> {
+		auto params = one_level(*base);
+		if (!key.empty()) {
+			params.controls.emplace_back(sort_on(key, false));
 		}
-		out.push_back(std::move(c));
+		auto page = page_from(conn_, params, page_size, at, {});
+		if (!page) {
+			return std::unexpected(std::move(page.error()));
+		}
+		auto sorted = ldap::find_sort_result(page->found.controls);
+		const bool server_sorted = !key.empty() && sorted && *sorted && (*sorted)->result_code == 0;
+		browser::children_page out{ .children = to_children(page->found.entries), .sorted = server_sorted };
+		if (!page->cookie.empty()) {
+			out.next = page_token{
+				.cookie = std::move(page->cookie),
+				.sort_key = server_sorted ? key : std::string(),
+				.loaded = (at != nullptr ? at->loaded : 0) + out.children.size(),
+			};
+		}
+		return out;
+	};
+	if (from != nullptr && from->offset > 0) {
+		auto window =
+		  vlv_page(conn_, *base, from->offset, from->total, from->context, from->sort_key, from->loaded, page_size);
+		if (window || window.error().code.category() != ldap::result_category()) {
+			return window;
+		}
+		// The window failed: paged, from where it got to.
+		const page_token restart{ .sort_key = from->sort_key, .loaded = from->loaded };
+		return paged(restart.sort_key, &restart);
 	}
-	return out;
+	if (from != nullptr) {
+		return paged(from->sort_key, from);
+	}
+	auto first = paged({}, nullptr);
+	if (!first || !first->next || first->children.empty() || !support_.sort) {
+		return first;
+	}
+	std::string key;
+	if (auto d = ldap::dn::parse(first->children.front().dn); d && !d->empty() && !d->rdns().front().avas.empty()) {
+		key = std::string(d->rdns().front().avas.front().type.name());
+	}
+	if (key.empty()) {
+		return first;
+	}
+	// Ends the unsorted paged search (a page size of 0, RFC 2696 section 3).
+	(void)fetch_page(conn_, one_level(*base), 0, first->next->cookie, {});
+	if (support_.vlv) {
+		if (auto window = vlv_page(conn_, *base, 1, 0, {}, key, 0, page_size)) {
+			return window;
+		}
+	}
+	if (auto sorted = paged(key, nullptr)) {
+		return sorted;
+	}
+	// The first page's cookie may be gone: the next page restarts and skips.
+	first->next = page_token{ .loaded = first->children.size() };
+	return first;
 }
 
 auto session::read(std::string_view dn) -> ldap::result<entry_data>
@@ -207,7 +433,7 @@ auto session::read(std::string_view dn) -> ldap::result<entry_data>
 auto session::search(std::string_view base, ldap::search_scope scope, std::string_view filter)
   -> ldap::result<search_hits>
 {
-	return run_search(base, scope, filter, {}, match_mode::contains, {}, search_size_limit);
+	return run_search(base, scope, filter, {}, match_mode::contains, {}, search_size_limit, nullptr);
 }
 
 auto session::quick_search(std::string_view base,
@@ -215,13 +441,20 @@ auto session::quick_search(std::string_view base,
   std::string_view text,
   match_mode mode,
   std::stop_token stop,
-  int size_limit) -> ldap::result<search_hits>
+  int size_limit,
+  const page_token *from) -> ldap::result<search_hits>
 {
 	const std::string filter = build_quick_filter(text, search_attributes_, mode, active_directory_);
 	const auto start = text.find_first_not_of(" \t");
 	const bool raw = start != std::string_view::npos && text[start] == '(';
-	return run_search(
-	  base, scope, filter, raw ? std::vector<std::string>{} : split_words(text), mode, std::move(stop), size_limit);
+	return run_search(base,
+	  scope,
+	  filter,
+	  raw ? std::vector<std::string>{} : split_words(text),
+	  mode,
+	  std::move(stop),
+	  size_limit,
+	  from);
 }
 
 auto session::run_search(std::string_view base,
@@ -230,7 +463,8 @@ auto session::run_search(std::string_view base,
   const std::vector<std::string> &words,
   match_mode mode,
   std::stop_token stop,
-  int size_limit) -> ldap::result<search_hits>
+  int size_limit,
+  const page_token *from) -> ldap::result<search_hits>
 {
 	auto b = parse_dn(base);
 	if (!b) {
@@ -251,30 +485,32 @@ auto session::run_search(std::string_view base,
 		.scope = scope,
 		.filter = std::move(*f),
 		.attributes = std::move(attributes),
-		.size_limit = size_limit,
+		.size_limit = support_.paged ? 0 : size_limit,
 		.time_limit = search_time_limit,
 	};
-	auto found = ldap::sync::run(
-	  conn_, [&params, &stop](ldap::connection &c) { return ldap::with_stop(stop, c.search(std::move(params))); });
-	if (!found) {
-		return std::unexpected(std::move(found.error()));
+	auto page = page_from(conn_, params, size_limit, from, stop);
+	if (!page) {
+		return std::unexpected(std::move(page.error()));
 	}
+	const auto &found = page->found;
 	search_hits hits;
-	for (const auto &e : found->entries) {
+	for (const auto &e : found.entries) {
 		hits.entries.push_back(describe_hit(e, words, search_attributes_, mode));
 	}
-	const auto code = static_cast<ldap::errc>(found->result_code);
-	if (code == ldap::errc::size_limit_exceeded || code == ldap::errc::time_limit_exceeded
-		|| code == ldap::errc::admin_limit_exceeded) {
+	const std::size_t before = from != nullptr ? from->loaded : 0;
+	if (!page->cookie.empty() && !hits.entries.empty()) {
+		hits.next = page_token{ .cookie = std::move(page->cookie), .loaded = before + hits.entries.size() };
+	}
+	if (hits.next || limit_code(found.result_code)) {
 		hits.limited = true;
-		hits.note = std::format("Showing the first {} results — refine your search", hits.entries.size());
-	} else if (!found->is_success()) {
-		hits.note = std::format("Partial result: {}", found->code().message());
-		if (!found->diagnostic_message.empty()) {
-			hits.note += std::format(": {}", found->diagnostic_message);
+		hits.note = std::format("Showing the first {} results — refine your search", before + hits.entries.size());
+	} else if (!found.is_success()) {
+		hits.note = std::format("Partial result: {}", found.code().message());
+		if (!found.diagnostic_message.empty()) {
+			hits.note += std::format(": {}", found.diagnostic_message);
 		}
-	} else if (!found->references.empty()) {
-		hits.note = std::format("{} search references not followed", found->references.size());
+	} else if (!found.references.empty()) {
+		hits.note = std::format("{} search references not followed", found.references.size());
 	}
 	return hits;
 }
@@ -373,7 +609,7 @@ auto session::subtree(std::string_view dn) -> ldap::result<std::vector<std::stri
 	if (!base) {
 		return std::unexpected(std::move(base.error()));
 	}
-	auto found = conn_.search({ .base = std::move(*base), .attributes = { "1.1" } });
+	auto found = ldap::sync::search_paged(conn_, { .base = std::move(*base), .attributes = { "1.1" } }, tree_page_size);
 	if (!found) {
 		return std::unexpected(std::move(found.error()));
 	}

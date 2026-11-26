@@ -12,6 +12,7 @@ namespace browser {
 namespace {
 
 	using detail::assign;
+	using detail::patch;
 	using detail::to_string;
 
 	auto identity(const connect_params &p) -> std::string
@@ -61,6 +62,17 @@ namespace {
 		  std::ranges::count_if(word, [](char c) { return (static_cast<unsigned char>(c) & 0xC0U) != 0x80U; }));
 	}
 
+	auto children_status(const std::string &dn, std::size_t n, const page_token *next) -> std::string
+	{
+		if (next == nullptr) {
+			return n == 0 ? std::format("No children under {}", dn) : std::format("{} children under {}", n, dn);
+		}
+		if (next->total >= 0) {
+			return std::format("{} of {} children under {}", next->loaded, next->total, dn);
+		}
+		return std::format("{} children under {}, more to load", next->loaded, dn);
+	}
+
 	constexpr ldap::search_scope scopes[] = {
 		ldap::search_scope::base_object,
 		ldap::search_scope::single_level,
@@ -98,6 +110,8 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		};
 	};
 	b.on_toggle_node(with_active([this](const auto &t, const slint::SharedString &dn) { toggle(t, to_string(dn)); }));
+	b.on_load_more(with_active([this](const auto &t, const slint::SharedString &dn) { load_more(t, to_string(dn)); }));
+	b.on_more_results(with_active([this](const auto &t) { more_results(t); }));
 	b.on_select_entry(with_active([this](const auto &t, const slint::SharedString &text) {
 		const std::string dn = to_string(text);
 		if (same_dn(dn, t->selected) && unsaved(*t)) {
@@ -226,6 +240,8 @@ void app::push_status(const tab &t)
 	b.set_error_details(slint::SharedString(t.details));
 	b.set_searched(t.searched);
 	b.set_search_note(slint::SharedString(t.note));
+	b.set_results_more(t.results.next.has_value());
+	b.set_results_loading(t.results.loading);
 	b.set_left_tab(t.left_tab);
 	b.set_result_cursor(t.result_cursor);
 }
@@ -257,9 +273,10 @@ void app::push_tree(tab &t)
 		  .kind = static_cast<int>(r.kind),
 		  .label = slint::SharedString(r.label),
 		  .loading = r.loading,
+		  .more = r.more,
 		});
 	}
-	assign(*t.tree_model, std::move(rows));
+	patch(*t.tree_model, std::move(rows));
 }
 
 
@@ -328,22 +345,50 @@ void app::load_children(const std::shared_ptr<tab> &t, const std::string &dn)
 	push_tree(*t);
 	run(
 	  t,
-	  [dn](std::unique_ptr<session> &s) { return s->children(dn); },
-	  [this, dn](const std::shared_ptr<tab> &t, ldap::result<std::vector<tree_child>> children) {
-		  if (!children) {
+	  [dn](std::unique_ptr<session> &s) { return s->children_page(dn); },
+	  [this, dn](const std::shared_ptr<tab> &t, ldap::result<children_page> page) {
+		  if (!page) {
 			  t->tree.set_failed(dn);
 			  t->reveal_target.clear();
-			  fail(*t, children.error());
+			  fail(*t, page.error());
 		  } else {
-			  const std::size_t n = children->size();
-			  t->tree.set_children(dn, std::move(*children));
-			  set_status(
-				*t, n == 0 ? std::format("No children under {}", dn) : std::format("{} children under {}", n, dn));
+			  const std::size_t n = page->children.size();
+			  const auto next = page->next;
+			  t->tree.set_children(dn, std::move(page->children), std::move(page->next), page->sorted);
+			  set_status(*t, children_status(dn, n, next ? &*next : nullptr));
 		  }
 		  push_tree(*t);
 		  if (!t->reveal_target.empty()) {
 			  continue_reveal(t);
 		  }
+	  });
+}
+
+void app::load_more(const std::shared_ptr<tab> &t, const std::string &dn)
+{
+	const page_token *more = t->tree.more(dn);
+	if (more == nullptr) {
+		return;
+	}
+	const page_token from = *more;
+	if (!t->tree.load_more(dn)) {
+		return;
+	}
+	push_tree(*t);
+	run(
+	  t,
+	  [dn, from](std::unique_ptr<session> &s) { return s->children_page(dn, &from); },
+	  [this, dn](const std::shared_ptr<tab> &t, ldap::result<children_page> page) {
+		  if (!page) {
+			  t->tree.more_failed(dn);
+			  fail(*t, page.error());
+		  } else {
+			  const auto next = page->next;
+			  const std::size_t n = next ? next->loaded : page->children.size();
+			  t->tree.append_children(dn, std::move(page->children), std::move(page->next), page->sorted);
+			  set_status(*t, children_status(dn, n, next ? &*next : nullptr));
+		  }
+		  push_tree(*t);
 	  });
 }
 
@@ -451,7 +496,16 @@ void app::reveal(std::string dn)
 
 void app::tree_key(const std::shared_ptr<tab> &t, std::string_view key)
 {
-	const auto rows = t->tree.rows();
+	auto rows = t->tree.rows();
+	if (key == "down") {
+		const auto here =
+		  std::ranges::find_if(rows, [&t](const tree_row &r) { return !r.more && r.dn == t->selected; });
+		if (here != rows.end() && here + 1 != rows.end() && (here + 1)->more && !(here + 1)->loading) {
+			load_more(t, (here + 1)->dn);
+			return;
+		}
+	}
+	std::erase_if(rows, [](const tree_row &r) { return r.more; });
 	if (rows.empty()) {
 		return;
 	}
@@ -526,6 +580,7 @@ void app::search(bool typed)
 		if (words.empty()) {
 			t->searched = false;
 			t->note.clear();
+			t->results.next.reset();
 			t->result_cursor = -1;
 			assign(*t->result_model, {});
 			push_status(*t);
@@ -533,6 +588,7 @@ void app::search(bool typed)
 		return;
 	}
 	const std::string base = !t->scope_dn.empty() ? t->scope_dn : t->roots.empty() ? std::string() : t->roots.front();
+	t->results = { .base = base, .scope = t->scope, .text = t->search_text, .mode = t->search_mode };
 	run(
 	  t,
 	  [base,
@@ -554,35 +610,82 @@ void app::search(bool typed)
 			  }
 			  assign(*t->result_model, {});
 			  t->note.clear();
+			  t->results.next.reset();
+			  push_status(*t);
 			  fail(*t, hits.error());
 			  return;
 		  }
 		  t->note = hits->note;
+		  t->results.next = hits->next;
 		  set_status(*t,
 			hits->entries.empty() ? std::string("No results") : std::format("{} entries found", hits->entries.size()));
-		  std::vector<ResultRow> rows;
-		  for (const auto &e : hits->entries) {
-			  std::string attribute;
-			  for (std::size_t i = 0; i < e.matched.size() && i < 2; ++i) {
-				  attribute += (i == 0 ? "" : ", ") + e.matched[i];
-			  }
-			  if (e.matched.size() > 2) {
-				  attribute += std::format(" +{}", e.matched.size() - 2);
-			  }
-			  rows.push_back({
-				.after = slint::SharedString(e.after),
-				.attribute = slint::SharedString(attribute),
-				.before = slint::SharedString(e.before),
-				.dn = slint::SharedString(e.dn),
-				.kind = static_cast<int>(e.kind),
-				.match = slint::SharedString(e.match),
-				.parent = slint::SharedString(parent_text(e.dn)),
-				.title = slint::SharedString(e.title),
-			  });
-		  }
-		  assign(*t->result_model, std::move(rows));
-		  push_status(*t);
+		  push_results(*t, hits->entries, false);
 	  });
+}
+
+void app::more_results(const std::shared_ptr<tab> &t)
+{
+	if (!t->results.next || t->results.loading) {
+		return;
+	}
+	t->results.loading = true;
+	push_status(*t);
+	const int query = t->query;
+	run(
+	  t,
+	  [r = t->results, stop = t->query_stop.get_token()](std::unique_ptr<session> &s) {
+		  return s->quick_search(
+			r.base, scopes[r.scope], r.text, static_cast<match_mode>(r.mode), stop, search_size_limit, &*r.next);
+	  },
+	  [this, query](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
+		  if (query != t->query) {
+			  return;
+		  }
+		  t->results.loading = false;
+		  if (!hits) {
+			  push_status(*t);
+			  if (hits.error().code != ldap::cond::canceled) {
+				  fail(*t, hits.error());
+			  }
+			  return;
+		  }
+		  t->note = hits->note;
+		  t->results.next = hits->next;
+		  push_results(*t, hits->entries, true);
+		  set_status(*t, std::format("{} entries found", t->result_model->row_count()));
+	  });
+}
+
+void app::push_results(tab &t, const std::vector<search_hit> &hits, bool append)
+{
+	std::vector<ResultRow> rows;
+	for (const auto &e : hits) {
+		std::string attribute;
+		for (std::size_t i = 0; i < e.matched.size() && i < 2; ++i) {
+			attribute += (i == 0 ? "" : ", ") + e.matched[i];
+		}
+		if (e.matched.size() > 2) {
+			attribute += std::format(" +{}", e.matched.size() - 2);
+		}
+		rows.push_back({
+		  .after = slint::SharedString(e.after),
+		  .attribute = slint::SharedString(attribute),
+		  .before = slint::SharedString(e.before),
+		  .dn = slint::SharedString(e.dn),
+		  .kind = static_cast<int>(e.kind),
+		  .match = slint::SharedString(e.match),
+		  .parent = slint::SharedString(parent_text(e.dn)),
+		  .title = slint::SharedString(e.title),
+		});
+	}
+	if (append) {
+		for (auto &r : rows) {
+			t.result_model->push_back(std::move(r));
+		}
+	} else {
+		assign(*t.result_model, std::move(rows));
+	}
+	push_status(t);
 }
 
 // The tree node, or the parent of a leaf, becomes the search base.

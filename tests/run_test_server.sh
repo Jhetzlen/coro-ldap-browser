@@ -10,7 +10,12 @@
 #   BROWSER_TEST_HOST, BROWSER_TEST_PORT, BROWSER_TEST_TLS_PORT, BROWSER_TEST_LDAPI,
 #   BROWSER_TEST_CA, BROWSER_TEST_CLIENT_CERT, BROWSER_TEST_CLIENT_KEY,
 #   BROWSER_TEST_BIND_DN, BROWSER_TEST_PASSWORD (the rootdn),
-#   BROWSER_TEST_SCRAM_USER, BROWSER_TEST_SCRAM_PASSWORD (uid=jdoe's SASL login).
+#   BROWSER_TEST_SCRAM_USER, BROWSER_TEST_SCRAM_PASSWORD (uid=jdoe's SASL login),
+#   BROWSER_TEST_LARGE, BROWSER_TEST_LARGE_DN (the generated container below).
+#
+# BROWSER_TEST_LARGE=N (default 2500, 0 for none) generates
+# ou=large,dc=example,dc=org with N entries cn=Person 00001...; the sssvlv
+# overlay (server-side sort and VLV) is loaded when the image has it.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -45,12 +50,23 @@ openssl x509 -req -in client.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 
 	-extfile client.ext -out client.pem 2> /dev/null
 cd - > /dev/null
 
+large="${BROWSER_TEST_LARGE:-2500}"
+large_dn="ou=large,dc=example,dc=org"
+
 # ---- configuration and data
 cp -f "$here/slapd/fixture.ldif" "$dir/fixture.ldif"
 {
 	printf '\ndn: cn=binary,ou=people,dc=example,dc=org\nobjectClass: inetOrgPerson\ncn: binary\nsn: binary\n'
 	printf 'audio:: %s\n' "$(head -c 300 /dev/urandom | base64 -w0)"
 } >> "$dir/fixture.ldif"
+if ((large > 0)); then
+	{
+		printf '\ndn: %s\nobjectClass: organizationalUnit\nou: large\n' "$large_dn"
+		seq -f '%05g' 1 "$large" | awk -v parent="$large_dn" '{
+			printf "\ndn: cn=Person %s,%s\nobjectClass: inetOrgPerson\ncn: Person %s\nsn: %s\n", $1, parent, $1, $1
+		}'
+	} >> "$dir/fixture.ldif"
+fi
 cat > "$dir/slapd.conf" <<CONF
 include /etc/ldap/schema/core.schema
 include /etc/ldap/schema/cosine.schema
@@ -66,10 +82,11 @@ TLSVerifyClient try
 authz-regexp "^uid=([^,]+)(,cn=[^,]+)?,cn=scram-sha-256,cn=auth\$" "uid=\$1,ou=people,dc=example,dc=org"
 
 database mdb
-maxsize 67108864
+maxsize 1073741824
 suffix "dc=example,dc=org"
 rootdn "cn=admin,dc=example,dc=org"
 rootpw secret
+sizelimit size.soft=500 size.prtotal=unlimited
 directory $dir/data
 index objectClass eq
 index entryCSN,entryUUID eq
@@ -79,12 +96,14 @@ syncprov-sessionlog 100
 access to attrs=userPassword by self read by anonymous auth by * none
 access to * by * read
 CONF
+sed -e 's/^moduleload syncprov$/&\nmoduleload sssvlv/' -e 's/^overlay syncprov$/&\noverlay sssvlv/' \
+	"$dir/slapd.conf" > "$dir/slapd-sssvlv.conf"
 mkdir "$dir/data"
 
 socket="$dir/ldapi"
 socket_url="ldapi://$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$socket")"
 docker run -d --name "$name" --network host --user "$(id -u):$(id -g)" -v "$dir:$dir" "$image" \
-	sh -c "slapadd -f $dir/slapd.conf -l $dir/fixture.ldif -q && exec slapd -f $dir/slapd.conf -h 'ldap://127.0.0.1:$port/ ldaps://127.0.0.1:$tls_port/ $socket_url' -d 0" \
+	sh -c "conf=$dir/slapd.conf; if [ -e /usr/lib/ldap/sssvlv.la ] || [ -e /usr/lib/ldap/sssvlv.so ]; then conf=$dir/slapd-sssvlv.conf; fi; slapadd -f \$conf -l $dir/fixture.ldif -q && exec slapd -f \$conf -h 'ldap://127.0.0.1:$port/ ldaps://127.0.0.1:$tls_port/ $socket_url' -d 0" \
 	> /dev/null
 for _ in $(seq 100); do
 	if [[ -S "$socket" ]] && (exec 3<> "/dev/tcp/127.0.0.1/$port") 2> /dev/null; then break; fi
@@ -106,6 +125,8 @@ export BROWSER_TEST_BIND_DN="cn=admin,dc=example,dc=org"
 export BROWSER_TEST_PASSWORD=secret
 export BROWSER_TEST_SCRAM_USER=jdoe
 export BROWSER_TEST_SCRAM_PASSWORD=jdoe-secret
+export BROWSER_TEST_LARGE="$large"
+export BROWSER_TEST_LARGE_DN="$large_dn"
 if [[ $# -eq 0 ]]; then
 	echo "slapd: ldap://localhost:$port (StartTLS), ldaps://localhost:$tls_port, ldapi socket $socket"
 	echo "CA $dir/ca.pem; client certificate $dir/client.pem, key $dir/client.key"

@@ -116,6 +116,9 @@ class app
 
 	void toggle(const std::shared_ptr<tab> &t, const std::string &dn);
 	void load_children(const std::shared_ptr<tab> &t, const std::string &dn);
+	void load_more(const std::shared_ptr<tab> &t, const std::string &dn);
+	void more_results(const std::shared_ptr<tab> &t);
+	void push_results(tab &t, const std::vector<search_hit> &hits, bool append);
 	void select(const std::shared_ptr<tab> &t, const std::string &dn);
 	void continue_reveal(const std::shared_ptr<tab> &t);
 	void tree_key(const std::shared_ptr<tab> &t, std::string_view key);

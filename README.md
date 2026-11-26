@@ -30,13 +30,19 @@ connection has its own tree, search and entry view. C++23 with the
   slow server never holds up another one or the window. Closing one disconnects it.
 - **Tree**: loaded on expand, a spinner per loading node, arrow keys
   (↑↓ move, → expand, ← collapse or go to the parent, Enter toggles), Refresh (F5).
+  Large containers come 1000 children at a time with a "Show more · 1000 of 50000 loaded"
+  row (↓ at the end loads the next page too): sorted by the server on the naming
+  attribute (RFC 2891) and windowed with Virtual List View when it offers them,
+  else Simple Paged Results (RFC 2696). Only rows that changed are sent to the list,
+  so 50 000 children scroll and update smoothly.
 - **Search as you type** (after 300 ms, from two letters): every word must appear in some
   text attribute with a substring rule, taken from the server's schema (subschema
   subentry; a fixed list if it cannot be read), or `(anr=…)` on Active Directory.
   "Contains" or "Starts with"; text starting with `(` is a raw RFC 4515 filter.
   The base is the tree node selected (a removable "in: ou=people" chip), the scope
   a segmented control; a new query abandons the one in flight (AbandonRequest).
-  At most 200 entries and 10 s ("Showing the first N results — refine your search").
+  200 entries a page and 10 s ("Showing the first N results — refine your search"),
+  "Load more results" for the next page (Simple Paged Results).
   Results show the attribute that matched and the value with the match highlighted
   (ICU case folding); ↑↓ move, Enter or a click opens, double-click shows it in the tree.
 - **Entry**: name, DN and objectClass chips; attributes in Identity, Contact,
@@ -141,7 +147,10 @@ welcome|connect|browse|search|edit|new-entry|delete] [--select dn] [--search tex
 CA: `ldap://localhost:3389` (StartTLS too), `ldaps://localhost:3390`, and an
 `ldapi://` socket under `build/`, with the syncprov overlay. Bind `cn=admin,dc=example,dc=org` / `secret`,
 or SCRAM-SHA-256 as `jdoe` / `jdoe-secret`; the entries are in
-`tests/slapd/fixture.ldif`, some non-ASCII, some binary. It runs the command
+`tests/slapd/fixture.ldif`, some non-ASCII, some binary, plus a generated
+`ou=large,dc=example,dc=org` of `BROWSER_TEST_LARGE` entries (2500 by default,
+`BROWSER_TEST_LARGE=50000` to try the tree with many children, 0 for none) and the
+sssvlv overlay (sort and VLV) when the image has it. It runs the command
 given and removes the container:
 
 ```sh

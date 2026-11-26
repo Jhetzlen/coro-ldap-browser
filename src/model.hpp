@@ -99,6 +99,29 @@ struct tree_child
 	entry_kind kind = entry_kind::other;
 };
 
+// Where the next page of a long list starts.
+struct page_token
+{
+	std::string cookie{};// Simple Paged Results (RFC 2696)
+	std::int32_t offset = 0;// Virtual List View: the next entry's position, from 1; 0: paged
+	std::string context{};// VLV contextID
+	std::string sort_key{};// server-side sort (RFC 2891) on this attribute; empty: none
+	std::size_t loaded = 0;// entries received so far
+	std::int32_t total = -1;// the server's count of them all; -1: unknown
+
+	friend auto operator==(const page_token &, const page_token &) -> bool = default;
+};
+
+// One page of a one-level search; `next` while more are left.
+struct children_page
+{
+	std::vector<tree_child> children{};
+	std::optional<page_token> next{};
+	bool sorted = false;// in the server's order (sorted there): kept as is
+};
+
+// A "more" row stands for the children of `dn` not loaded yet; its label
+// says how many are.
 struct tree_row
 {
 	std::string dn{};
@@ -108,6 +131,7 @@ struct tree_row
 	bool expandable = false;
 	bool expanded = false;
 	bool loading = false;
+	bool more = false;
 };
 
 // What reveal() did: `load` is the node to search next (now loading), empty
@@ -135,8 +159,23 @@ class dit_tree
 	void clear() { roots_.clear(); }
 
 	[[nodiscard]] auto toggle(std::string_view dn) -> toggle_result;
-	// Expands `dn` with these children, sorted by label.
-	void set_children(std::string_view dn, std::vector<tree_child> children);
+	// Expands `dn` with these children, sorted by label unless `sorted`;
+	// `more`: where the rest starts.
+	void set_children(std::string_view dn,
+	  std::vector<tree_child> children,
+	  std::optional<page_token> more = std::nullopt,
+	  bool sorted = false);
+	// The next page of `dn`'s children, after those loaded (duplicates dropped).
+	void append_children(std::string_view dn,
+	  std::vector<tree_child> children,
+	  std::optional<page_token> more,
+	  bool sorted);
+	// Where the children of `dn` not loaded yet start; null if none are left.
+	[[nodiscard]] auto more(std::string_view dn) const -> const page_token *;
+	// Marks the "more" row of `dn` loading; false if it has none or is loading.
+	[[nodiscard]] auto load_more(std::string_view dn) -> bool;
+	// Ends a failed "more" load: the row stays, to be retried.
+	void more_failed(std::string_view dn);
 	// Ends a failed load: collapsed, to be retried on the next toggle.
 	void set_failed(std::string_view dn);
 	// Forgets the children of `dn` and marks it loading; false if unknown.
@@ -164,6 +203,9 @@ class dit_tree
 		bool loaded = false;
 		bool expanded = false;
 		bool loading = false;
+		std::optional<page_token> more{};
+		bool loading_more = false;
+		bool server_order = false;
 		std::vector<std::unique_ptr<node>> children{};
 	};
 

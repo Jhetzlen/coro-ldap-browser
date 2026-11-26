@@ -34,6 +34,37 @@ template<class T> void assign(slint::VectorModel<T> &model, std::vector<T> rows)
 	}
 }
 
+// Changes only the rows between the common head and tail of `model` and
+// `rows`; a larger change than `max_moves` rows resets the model at once.
+template<class T> void patch(slint::VectorModel<T> &model, std::vector<T> rows, std::size_t max_moves = 256)
+{
+	const std::size_t old_size = model.row_count();
+	std::size_t head = 0;
+	while (head < old_size && head < rows.size() && model.row_data(head) == rows[head]) {
+		++head;
+	}
+	std::size_t tail = 0;
+	while (tail < old_size - head && tail < rows.size() - head
+		   && model.row_data(old_size - 1 - tail) == rows[rows.size() - 1 - tail]) {
+		++tail;
+	}
+	const std::size_t old_middle = old_size - head - tail;
+	const std::size_t new_middle = rows.size() - head - tail;
+	if (std::max(old_middle, new_middle) > max_moves) {
+		model.set_vector(std::move(rows));
+		return;
+	}
+	const std::size_t common = std::min(old_middle, new_middle);
+	for (std::size_t i = 0; i < common; ++i) {
+		model.set_row_data(head + i, rows[head + i]);
+	}
+	for (std::size_t i = common; i < old_middle; ++i) {
+		model.erase(head + common);
+	}
+	for (std::size_t i = common; i < new_middle; ++i) {
+		model.insert(head + i, rows[head + i]);
+	}
+}
 
 }// namespace browser::detail
 
@@ -99,6 +130,16 @@ struct app::tab
 	std::string note{};
 
 	std::string search_text{};
+	// The search shown, for its next page.
+	struct result_pages
+	{
+		std::string base{};
+		int scope = 2;
+		std::string text{};
+		int mode = 0;
+		std::optional<page_token> next{};
+		bool loading = false;
+	} results{};
 	int search_mode = 0;
 	int scope = 2;
 	std::string scope_dn{};// empty: the first root

@@ -7,11 +7,24 @@
 #include <format>
 #include <initializer_list>
 #include <ranges>
+#include <unordered_set>
 #include <utility>
 
 namespace browser {
 
 namespace {
+
+	// ASCII letters lowered, other bytes (UTF-8 included) kept.
+	auto ascii_lower(std::string_view s) -> std::string
+	{
+		std::string out(s);
+		for (char &c : out) {
+			if (c >= 'A' && c <= 'Z') {
+				c = static_cast<char>(c + ('a' - 'A'));
+			}
+		}
+		return out;
+	}
 
 	// Length of the UTF-8 sequence at s[i], 0 if ill-formed (RFC 3629).
 	auto utf8_length(std::string_view s, std::size_t i) noexcept -> std::size_t
@@ -581,23 +594,80 @@ auto dit_tree::toggle(std::string_view dn) -> toggle_result
 	return toggle_result::needs_load;
 }
 
-void dit_tree::set_children(std::string_view dn, std::vector<tree_child> children)
+void dit_tree::set_children(std::string_view dn,
+  std::vector<tree_child> children,
+  std::optional<page_token> more,
+  bool sorted)
 {
 	node *n = find(dn);
 	if (n == nullptr) {
 		return;
 	}
 	n->children.clear();
-	for (auto &c : children) {
-		auto label = rdn_label(c.dn);
-		n->children.push_back(std::make_unique<node>(
-		  node{ .dn = std::move(c.dn), .label = std::move(label), .has_children = c.has_children, .kind = c.kind }));
-	}
-	std::ranges::sort(n->children, {}, [](const auto &c) -> const std::string & { return c->label; });
+	n->more.reset();
+	n->loading_more = false;
+	append_children(dn, std::move(children), std::move(more), sorted);
 	n->loading = false;
 	n->loaded = true;
 	n->has_children = !n->children.empty();
 	n->expanded = !n->children.empty();
+}
+
+void dit_tree::append_children(std::string_view dn,
+  std::vector<tree_child> children,
+  std::optional<page_token> more,
+  bool sorted)
+{
+	node *n = find(dn);
+	if (n == nullptr) {
+		return;
+	}
+	std::unordered_set<std::string> known;
+	if (!n->children.empty()) {
+		known.reserve(n->children.size());
+		for (const auto &c : n->children) {
+			known.insert(ascii_lower(c->dn));
+		}
+	}
+	n->children.reserve(n->children.size() + children.size());
+	for (auto &c : children) {
+		if (!known.empty() && known.contains(ascii_lower(c.dn))) {
+			continue;
+		}
+		auto label = rdn_label(c.dn);
+		n->children.push_back(std::make_unique<node>(
+		  node{ .dn = std::move(c.dn), .label = std::move(label), .has_children = c.has_children, .kind = c.kind }));
+	}
+	n->server_order = sorted && (more || n->server_order);
+	if (!n->server_order) {
+		std::ranges::stable_sort(n->children, {}, [](const auto &c) -> const std::string & { return c->label; });
+	}
+	n->more = std::move(more);
+	n->loading_more = false;
+	n->has_children = !n->children.empty() || n->more;
+}
+
+auto dit_tree::more(std::string_view dn) const -> const page_token *
+{
+	const node *n = find(dn);
+	return n != nullptr && n->more ? &*n->more : nullptr;
+}
+
+auto dit_tree::load_more(std::string_view dn) -> bool
+{
+	node *n = find(dn);
+	if (n == nullptr || !n->more || n->loading_more) {
+		return false;
+	}
+	n->loading_more = true;
+	return true;
+}
+
+void dit_tree::more_failed(std::string_view dn)
+{
+	if (node *n = find(dn)) {
+		n->loading_more = false;
+	}
 }
 
 void dit_tree::set_failed(std::string_view dn)
@@ -615,6 +685,9 @@ auto dit_tree::reload(std::string_view dn) -> bool
 		return false;
 	}
 	n->children.clear();
+	n->more.reset();
+	n->loading_more = false;
+	n->server_order = false;
 	n->loaded = false;
 	n->expanded = false;
 	n->has_children.reset();
@@ -650,10 +723,19 @@ auto dit_tree::reveal(std::string_view dn) -> reveal_result
 			n->loading = true;
 			return { .load = n->dn };
 		}
-		const auto next =
-		  std::ranges::find_if(n->children, [&](const auto &c) { return same_dn(c->dn, chain.back()); });
+		auto next =
+		  std::ranges::find(n->children, chain.back(), [](const auto &c) -> const std::string & { return c->dn; });
 		if (next == n->children.end()) {
-			return {};
+			next = std::ranges::find_if(n->children, [&](const auto &c) { return same_dn(c->dn, chain.back()); });
+		}
+		if (next == n->children.end()) {
+			if (!n->more) {
+				return {};
+			}
+			// Not loaded yet among a long list: shown ahead of its page.
+			n->children.push_back(std::make_unique<node>(
+			  node{ .dn = chain.back(), .label = rdn_label(chain.back()), .kind = kind_of_dn(chain.back()) }));
+			next = std::prev(n->children.end());
 		}
 		n->expanded = true;
 		n = next->get();
@@ -676,6 +758,17 @@ void dit_tree::flatten(const node &n, int depth, std::vector<tree_row> &out)
 	if (n.expanded) {
 		for (const auto &c : n.children) {
 			flatten(*c, depth + 1, out);
+		}
+		if (n.more) {
+			const std::size_t loaded = n.more->loaded;
+			out.push_back({
+			  .dn = n.dn,
+			  .label = n.more->total >= 0 ? std::format("Show more · {} of {} loaded", loaded, n.more->total)
+										  : std::format("Show more · {} loaded", loaded),
+			  .depth = depth + 1,
+			  .loading = n.loading_more,
+			  .more = true,
+			});
 		}
 	}
 }
