@@ -65,6 +65,43 @@ export struct GroupRow {
     via: string,
 }
 
+// A schema definition in a list, or a link to one: kind 0 object class,
+// 1 attribute type, 2 matching rule, 3 syntax.
+export struct SchemaItem {
+    kind: int,
+    name: string,
+    note: string,
+}
+
+export struct SchemaField {
+    label: string,
+    links: [SchemaItem],
+    text: string,
+}
+
+export struct SchemaInfo {
+    definition: string,
+    desc: string,
+    fields: [SchemaField],
+    kind: string,
+    name: string,
+    obsolete: bool,
+    oid: string,
+}
+
+// A line of the server page: label, value (an OID in mono when `mono`).
+export struct InfoRow {
+    label: string,
+    mono: bool,
+    value: string,
+}
+
+export struct InfoSection {
+    note: string,
+    rows: [InfoRow],
+    title: string,
+}
+
 // One line of the pending changes: kind "+", "-" or "~".
 export struct DiffRow {
     attribute: string,
@@ -181,6 +218,26 @@ export global Browser {
     in property <bool> gssapi-available;
     callback form-submit();
     callback form-cancel();
+
+    // The active connection's page: 0 browse, 1 schema, 2 server
+    in-out property <int> view;
+    callback view-changed();
+    // Schema
+    in-out property <int> schema-kind;
+    in-out property <string> schema-filter;
+    in property <[SchemaItem]> schema-items;
+    in property <[int]> schema-counts: [0, 0, 0, 0];
+    in property <SchemaInfo> schema-info;
+    in property <bool> schema-has-info;
+    in property <bool> schema-loading;
+    in property <string> schema-error;
+    callback schema-kind-changed();
+    callback schema-filter-changed();
+    callback schema-open(int, string);
+    // Server
+    in property <[InfoSection]> server-sections;
+    in property <bool> server-loading;
+    in property <string> server-error;
 
     // The active connection
     in property <[TreeRow]> tree;

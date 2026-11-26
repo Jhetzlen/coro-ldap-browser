@@ -159,6 +159,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	connect_edit_callbacks();
 	connect_live_callbacks();
 	connect_io_callbacks();
+	connect_info_callbacks();
 	ui_->window().on_close_requested([this] { return close_requested(); });
 	reset_form();
 	set_page(profiles_.empty() ? page_form : page_welcome);
@@ -218,6 +219,7 @@ void app::show(const tab &t)
 	push_edit(t);
 	push_groups(t);
 	push_deleted(t);
+	push_view(t);
 	push_live(t, true);
 	push_status(t);
 }
@@ -627,6 +629,10 @@ void app::tree_key(const std::shared_ptr<tab> &t, std::string_view key)
 
 void app::refresh(const std::shared_ptr<tab> &t)
 {
+	if (t->view != 0) {
+		load_view(t, true);
+		return;
+	}
 	if (unsaved(*t)) {
 		leave_entry(t, [this](const std::shared_ptr<tab> &t) { refresh(t); });
 		return;

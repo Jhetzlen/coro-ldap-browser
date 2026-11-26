@@ -198,66 +198,138 @@ auto build_quick_filter(std::string_view text,
 	return all + ')';
 }
 
+namespace {
+
+	// The fields of one RFC 4512 description, after its OID: each keyword
+	// with its value or parenthesized list ("$" dropped).
+	struct description
+	{
+		std::string oid{};
+		std::vector<std::pair<std::string, std::vector<std::string>>> fields{};
+
+		[[nodiscard]] auto has(std::string_view key) const -> bool
+		{
+			return std::ranges::any_of(fields, [key](const auto &f) { return f.first == key; });
+		}
+		[[nodiscard]] auto list(std::string_view key) const -> std::vector<std::string>
+		{
+			const auto it = std::ranges::find_if(fields, [key](const auto &f) { return f.first == key; });
+			return it == fields.end() ? std::vector<std::string>{} : it->second;
+		}
+		[[nodiscard]] auto one(std::string_view key) const -> std::string
+		{
+			auto v = list(key);
+			return v.empty() ? std::string() : v.front();
+		}
+	};
+
+	// Keywords that take no value.
+	constexpr std::array<std::string_view, 7> flags{
+		"OBSOLETE",
+		"SINGLE-VALUE",
+		"COLLECTIVE",
+		"NO-USER-MODIFICATION",
+		"STRUCTURAL",
+		"AUXILIARY",
+		"ABSTRACT",
+	};
+
+	auto describe(std::string_view text) -> std::optional<description>
+	{
+		const auto tokens = tokenize(text);
+		if (tokens.size() < 3 || tokens.front() != "(") {
+			return std::nullopt;
+		}
+		description d{ .oid = tokens[1] };
+		std::size_t i = 2;
+		while (i < tokens.size() && tokens[i] != ")") {
+			std::string key = tokens[i++];
+			std::vector<std::string> values;
+			if (std::ranges::find(flags, key) == flags.end() && i < tokens.size() && tokens[i] != ")") {
+				if (tokens[i] != "(") {
+					values.push_back(tokens[i++]);
+				} else {
+					++i;
+					while (i < tokens.size() && tokens[i] != ")") {
+						if (tokens[i] != "$") {
+							values.push_back(tokens[i]);
+						}
+						++i;
+					}
+					++i;
+				}
+			}
+			d.fields.emplace_back(std::move(key), std::move(values));
+		}
+		return d;
+	}
+
+}// namespace
+
 auto parse_schema_attribute(std::string_view text) -> std::optional<schema_attribute>
 {
-	const auto tokens = tokenize(text);
-	if (tokens.size() < 3 || tokens.front() != "(") {
+	const auto d = describe(text);
+	if (!d) {
 		return std::nullopt;
 	}
-	schema_attribute a{ .oid = tokens[1] };
-	std::size_t i = 2;
-	// One value, or a parenthesized list of them, from tokens[i].
-	const auto values = [&tokens, &i]() -> std::vector<std::string> {
-		std::vector<std::string> out;
-		if (i >= tokens.size()) {
-			return out;
-		}
-		if (tokens[i] != "(") {
-			out.push_back(tokens[i++]);
-			return out;
-		}
-		++i;
-		while (i < tokens.size() && tokens[i] != ")") {
-			if (tokens[i] != "$") {
-				out.push_back(tokens[i]);
-			}
-			++i;
-		}
-		++i;
-		return out;
+	schema_attribute a{
+		.oid = d->oid,
+		.names = d->list("NAME"),
+		.sup = d->one("SUP"),
+		.syntax = d->one("SYNTAX"),
+		.substr = d->one("SUBSTR"),
+		.equality = d->one("EQUALITY"),
+		.single_value = d->has("SINGLE-VALUE"),
+		.obsolete = d->has("OBSOLETE"),
+		.no_user_modification = d->has("NO-USER-MODIFICATION"),
+		.desc = d->one("DESC"),
+		.ordering = d->one("ORDERING"),
+		.usage = d->one("USAGE"),
+		.collective = d->has("COLLECTIVE"),
 	};
-	const auto value = [&values] {
-		auto v = values();
-		return v.empty() ? std::string() : v.front();
-	};
-	while (i < tokens.size() && tokens[i] != ")") {
-		const std::string key = tokens[i++];
-		if (key == "NAME") {
-			a.names = values();
-		} else if (key == "SUP") {
-			a.sup = value();
-		} else if (key == "SYNTAX") {
-			a.syntax = value();
-			a.syntax = a.syntax.substr(0, a.syntax.find('{'));
-		} else if (key == "SUBSTR") {
-			a.substr = value();
-		} else if (key == "OBSOLETE") {
-			a.obsolete = true;
-		} else if (key == "NO-USER-MODIFICATION") {
-			a.no_user_modification = true;
-		} else if (key == "USAGE") {
-			a.user_application = value() == "userApplications";
-		} else if (key == "EQUALITY") {
-			a.equality = value();
-		} else if (key == "SINGLE-VALUE") {
-			a.single_value = true;
-		} else if (key == "COLLECTIVE") {
-			continue;
-		} else {
-			(void)values();// DESC, ORDERING, X-... and anything else
+	a.syntax = a.syntax.substr(0, a.syntax.find('{'));
+	a.user_application = a.usage.empty() || a.usage == "userApplications";
+	return a;
+}
+
+auto parse_schema_class(std::string_view text) -> std::optional<schema_class>
+{
+	const auto d = describe(text);
+	if (!d) {
+		return std::nullopt;
+	}
+	std::string kind = "STRUCTURAL";
+	for (const auto *k : { "AUXILIARY", "ABSTRACT" }) {
+		if (d->has(k)) {
+			kind = k;
 		}
 	}
-	return a;
+	return schema_class{
+		.oid = d->oid,
+		.names = d->list("NAME"),
+		.desc = d->one("DESC"),
+		.obsolete = d->has("OBSOLETE"),
+		.sup = d->list("SUP"),
+		.kind = std::move(kind),
+		.must = d->list("MUST"),
+		.may = d->list("MAY"),
+	};
+}
+
+auto parse_schema_rule(std::string_view text) -> std::optional<schema_rule>
+{
+	const auto d = describe(text);
+	if (!d) {
+		return std::nullopt;
+	}
+	auto syntax = d->one("SYNTAX");
+	return schema_rule{
+		.oid = d->oid,
+		.names = d->list("NAME"),
+		.desc = d->one("DESC"),
+		.syntax = syntax.substr(0, syntax.find('{')),
+		.obsolete = d->has("OBSOLETE"),
+	};
 }
 
 auto searchable_attributes(std::span<const std::string> attribute_types, std::size_t limit) -> std::vector<std::string>

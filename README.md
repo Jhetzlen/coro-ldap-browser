@@ -100,6 +100,16 @@ connection has its own tree, search and entry view. C++23 with the
   typed path. The tree follows adds, deletes and renames with a brief highlight. Stopping
   keeps the cookie: Start again catches up on what changed meanwhile. A lost connection
   is retried after 1, 2, 4… up to 60 s; a refresh-required restarts the sync.
+- **Schema** (header, "Schema"): object classes, attribute types, matching rules and
+  syntaxes from the subschema subentry, filtered by name, OID or description. A class
+  shows its superclasses, its MUST and MAY attributes through the SUP chain (with the
+  class each comes from) and its subclasses; an attribute type its supertypes, syntax and
+  equality / ordering / substring rules (inherited too), use, and the classes that
+  require or allow it; a rule or syntax the attributes using it. Every name is a link.
+- **Server** (header, "Server"): vendor and version, naming contexts, LDAP versions,
+  SASL mechanisms, supported controls, extended operations and features by name
+  (the OID beside), Active Directory capabilities, the root DSE's other attributes,
+  and OpenLDAP's cn=Monitor counters when the identity can read them.
 - **Errors** in a dismissible banner, one sentence ("Invalid credentials: check the
   bind DN and password") with the library's full message behind "Details".
 - Full UTF-8 in DNs, values and filters.
@@ -111,16 +121,17 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/ldif.*`: LDIF read and written (content and change records), CSV export
 - `src/values.*`: what a value means: DN links, times, certificates, AD decoders
 - `src/groups.*`: nested members and memberships, cycle-safe; `src/session_groups.cpp`: their lookups
-- `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight
+- `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight; the RFC 4512 description parser
+- `src/schema_catalog.*`: the schema browser's model; `src/server_info.*`: root DSE and cn=Monitor, OID names; `src/session_info.cpp`: their reads
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
 - `src/live.*`: the live feed's model: entry cache and diffs, syncrepl and DirSync trackers, filter, JSON
 - `src/live_feed.*`: the live feed's thread and connection, reconnecting with backoff
 - `src/session.*`: the LDAP calls over `ldap::sync::connection`, friendly errors
 - `src/profiles.*`, `src/secret_store*`: saved connections and the keyring
 - `src/worker.*`: a thread that runs jobs one at a time
-- `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import; `src/main.cpp`: options
+- `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`, `src/app_info.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import, the schema and server pages; `src/main.cpp`: options
 - `src/dump.*`: `--dump`; `src/screenshot.*`: offscreen rendering for `--screenshot`
-- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/theme.slint`: colour, spacing and type tokens, icons;
+- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/theme.slint`: colour, spacing and type tokens, icons;
   `ui/widgets.slint`: buttons, fields, segmented control, avatar, banner...
 - `ui/icons/` (Lucide, ISC) and `ui/fonts/` (Inter and JetBrains Mono, SIL OFL 1.1),
   each with its licence file
@@ -170,7 +181,7 @@ welcome|connect|browse|search|edit|new-entry|delete] [--select dn] [--search tex
 
 `tests/run_test_server.sh` starts Debian's slapd in Docker with a throwaway
 CA: `ldap://localhost:3389` (StartTLS too), `ldaps://localhost:3390`, and an
-`ldapi://` socket under `build/`, with the syncprov overlay. Bind `cn=admin,dc=example,dc=org` / `secret`,
+`ldapi://` socket under `build/`, with the syncprov overlay and cn=Monitor (readable by the rootdn) when the image has back_monitor. Bind `cn=admin,dc=example,dc=org` / `secret`,
 or SCRAM-SHA-256 as `jdoe` / `jdoe-secret`; the entries are in
 `tests/slapd/fixture.ldif`, some non-ASCII, some binary, plus a generated
 `ou=large,dc=example,dc=org` of `BROWSER_TEST_LARGE` entries (2500 by default,

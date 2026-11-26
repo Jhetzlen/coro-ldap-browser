@@ -6,11 +6,12 @@ import { ListView, Palette, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
 import { Avatar, Banner, Button, Card, Checkbox, Chip, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
 
-import { Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow } from "state.slint";
+import { Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection } from "state.slint";
 import { EditActions, PendingPanel, Dialogs, AttributeEditor } from "editing.slint";
 import { LivePane } from "live.slint";
+import { SchemaPage, ServerPage } from "server.slint";
 
-export { Theme, Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow }
+export { Theme, Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection }
 
 // ---------------------------------------------------------------- sidebar
 
@@ -755,6 +756,13 @@ component Header inherits Rectangle {
                     overflow: elide;
                 }
             }
+            Segmented {
+                y: (parent.height - self.height) / 2;
+                item-height: 28px;
+                options: ["Browse", "Schema", "Server"];
+                current <=> Browser.view;
+                changed => { Browser.view-changed(); }
+            }
             if Browser.editing: Chip {
                 y: (parent.height - self.height) / 2;
                 text: "Editing";
@@ -769,7 +777,7 @@ component Header inherits Rectangle {
                 icon: Icons.refresh;
                 clicked => { Browser.refresh(); }
             }
-            Button {
+            if Browser.view == 0: Button {
                 y: (parent.height - self.height) / 2;
                 text: "Export";
                 kind: "ghost";
@@ -777,7 +785,7 @@ component Header inherits Rectangle {
                 icon: Icons.download;
                 clicked => { Browser.open-dialog("export", ""); }
             }
-            Button {
+            if Browser.view == 0: Button {
                 y: (parent.height - self.height) / 2;
                 text: "Import";
                 kind: "ghost";
@@ -785,7 +793,7 @@ component Header inherits Rectangle {
                 icon: Icons.upload;
                 clicked => { Browser.open-dialog("import", ""); }
             }
-            Button {
+            if Browser.view == 0: Button {
                 y: (parent.height - self.height) / 2;
                 text: "New entry";
                 kind: "ghost";
@@ -793,7 +801,7 @@ component Header inherits Rectangle {
                 icon: Icons.file-plus;
                 clicked => { Browser.open-dialog("new-entry", ""); }
             }
-            Button {
+            if Browser.view == 0: Button {
                 y: (parent.height - self.height) / 2;
                 text: Browser.editing ? "Done" : "Edit";
                 kind: Browser.editing ? "primary" : "secondary";
@@ -810,7 +818,7 @@ component Header inherits Rectangle {
                 clicked => { Browser.connection-closed(Browser.active); }
             }
         }
-        HorizontalLayout {
+        if Browser.view == 0: HorizontalLayout {
             spacing: 10px;
             search := TextField {
                 height: 40px;
@@ -1736,7 +1744,13 @@ component BrowsePage inherits Rectangle {
                 dismissed => { Browser.error-dismissed(); }
             }
         }
-        HorizontalLayout {
+        if Browser.view == 1: SchemaPage {
+            vertical-stretch: 1;
+        }
+        if Browser.view == 2: ServerPage {
+            vertical-stretch: 1;
+        }
+        if Browser.view == 0: HorizontalLayout {
             vertical-stretch: 1;
             padding: 20px;
             padding-top: 14px;

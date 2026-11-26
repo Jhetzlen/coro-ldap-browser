@@ -46,7 +46,10 @@ add_library(browser_core STATIC
     src/search.cpp
     src/secret_id.cpp
     src/session.cpp
+    src/schema_catalog.cpp
+    src/server_info.cpp
     src/session_groups.cpp
+    src/session_info.cpp
     src/time_format.cpp
     src/values.cpp
     src/worker.cpp
@@ -84,7 +87,7 @@ if(BROWSER_BUILD_GUI)
         FIND_PACKAGE_ARGS 1.19
     )
     FetchContent_MakeAvailable(Slint)
-    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/screenshot.cpp)
+    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/screenshot.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
     target_compile_options(coro-ldap-browser PRIVATE -Wall -Wextra)
     slint_target_sources(coro-ldap-browser ui/app.slint)
@@ -100,7 +103,7 @@ if(BROWSER_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(Catch2)
     enable_testing()
-    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp)
+    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp)
     target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain OpenSSL::Crypto)
     target_compile_options(browser_tests PRIVATE -Wall -Wextra)
     add_test(NAME browser_tests COMMAND browser_tests)

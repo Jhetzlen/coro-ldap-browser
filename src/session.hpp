@@ -8,7 +8,9 @@
 #include "groups.hpp"
 #include "ldif.hpp"
 #include "model.hpp"
+#include "schema_catalog.hpp"
 #include "search.hpp"
+#include "server_info.hpp"
 
 #include "jhetz/ldap/sasl.hpp"
 #include "jhetz/ldap/sync.hpp"
@@ -173,6 +175,11 @@ class session
 	// Directory LDAP_MATCHING_RULE_IN_CHAIN.
 	[[nodiscard]] auto group_memberships(std::string_view dn, const group_limits &limits = {})
 	  -> ldap::result<group_listing>;
+
+	// The root DSE, and cn=Monitor's counters when they can be read.
+	[[nodiscard]] auto read_server_info() -> ldap::result<server_info>;
+	// The subschema subentry's definitions, for browsing.
+	[[nodiscard]] auto read_schema() -> ldap::result<schema_catalog>;
 
 	void close();
 

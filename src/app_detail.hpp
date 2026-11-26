@@ -189,6 +189,19 @@ struct app::tab
 	std::string groups_note{};
 	std::shared_ptr<slint::VectorModel<GroupRow>> group_model = std::make_shared<slint::VectorModel<GroupRow>>();
 
+	// The schema and server pages
+	int view = 0;
+	std::shared_ptr<const schema_catalog> catalog{};
+	bool schema_loading = false;
+	std::string schema_error{};
+	int schema_kind = 0;
+	std::string schema_filter{};
+	std::optional<std::pair<int, std::string>> schema_shown{};
+	std::shared_ptr<slint::VectorModel<SchemaItem>> schema_model = std::make_shared<slint::VectorModel<SchemaItem>>();
+	std::optional<server_info> server{};
+	bool server_loading = false;
+	std::string server_error{};
+
 	// A deleted entry shown from the live feed's copy
 	struct deleted_view
 	{

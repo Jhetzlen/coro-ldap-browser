@@ -4,7 +4,8 @@
 #   tests/run_test_server.sh ctest --test-dir build --output-on-failure
 # Without a command it prints how to connect and waits for Ctrl-C.
 #
-# The database has the syncprov overlay (RFC 4533, for the live feed).
+# The database has the syncprov overlay (RFC 4533, for the live feed), and
+# cn=Monitor is readable by the rootdn when the image has back_monitor.
 # slapd listens on ldap:// (StartTLS too), ldaps:// and an ldapi:// socket,
 # with a throwaway CA. The command sees:
 #   BROWSER_TEST_HOST, BROWSER_TEST_PORT, BROWSER_TEST_TLS_PORT, BROWSER_TEST_LDAPI,
@@ -99,12 +100,18 @@ access to * by * read
 CONF
 sed -e 's/^moduleload syncprov$/&\nmoduleload sssvlv/' -e 's/^overlay syncprov$/&\noverlay sssvlv/' \
 	"$dir/slapd.conf" > "$dir/slapd-sssvlv.conf"
+# cn=Monitor (read only, for the rootdn), added when the image has back_monitor.
+cat > "$dir/monitor.conf" <<CONF
+
+database monitor
+access to * by dn.exact="cn=admin,dc=example,dc=org" read by * none
+CONF
 mkdir "$dir/data"
 
 socket="$dir/ldapi"
 socket_url="ldapi://$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$socket")"
 docker run -d --name "$name" --network host --user "$(id -u):$(id -g)" -v "$dir:$dir" "$image" \
-	sh -c "conf=$dir/slapd.conf; if [ -e /usr/lib/ldap/sssvlv.la ] || [ -e /usr/lib/ldap/sssvlv.so ]; then conf=$dir/slapd-sssvlv.conf; fi; slapadd -f \$conf -l $dir/fixture.ldif -q && exec slapd -f \$conf -h 'ldap://127.0.0.1:$port/ ldaps://127.0.0.1:$tls_port/ $socket_url' -d 0" \
+	sh -c "conf=$dir/slapd.conf; if [ -e /usr/lib/ldap/sssvlv.la ] || [ -e /usr/lib/ldap/sssvlv.so ]; then conf=$dir/slapd-sssvlv.conf; fi; if [ -e /usr/lib/ldap/back_monitor.la ] || [ -e /usr/lib/ldap/back_monitor.so ]; then sed -i 's/^moduleload back_mdb\$/&\\nmoduleload back_monitor/' \$conf && cat $dir/monitor.conf >> \$conf; fi; slapadd -f \$conf -l $dir/fixture.ldif -q && exec slapd -f \$conf -h 'ldap://127.0.0.1:$port/ ldaps://127.0.0.1:$tls_port/ $socket_url' -d 0" \
 	> /dev/null
 for _ in $(seq 100); do
 	if [[ -S "$socket" ]] && (exec 3<> "/dev/tcp/127.0.0.1/$port") 2> /dev/null; then break; fi

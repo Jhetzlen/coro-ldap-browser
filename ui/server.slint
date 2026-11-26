@@ -1,0 +1,324 @@
+// The schema browser and the server page of a connection.
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Banner, Card, Chip, EmptyState, Icon, LoadingDot, Segmented, TextField } from "widgets.slint";
+import { Browser, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection } from "state.slint";
+
+global SchemaKinds {
+    public pure function color(kind: int) -> color {
+        if kind == 0 {
+            return Theme.accent;
+        }
+        if kind == 1 {
+            return Theme.success;
+        }
+        if kind == 2 {
+            return Theme.warning;
+        }
+        return Theme.text-secondary;
+    }
+}
+
+component SchemaListItem inherits Rectangle {
+    in property <SchemaItem> item;
+    in property <bool> selected;
+    height: 42px;
+    border-radius: Theme.radius-sm;
+    background: selected ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Browser.schema-open(root.item.kind, root.item.name); }
+    }
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.item.name;
+            font-size: Theme.text-md;
+            font-weight: 600;
+            color: root.selected ? Theme.accent : Theme.text;
+            overflow: elide;
+        }
+        if root.item.note != "": Text {
+            text: root.item.note;
+            font-size: Theme.text-xs;
+            color: Theme.text-muted;
+            overflow: elide;
+        }
+    }
+}
+
+// A link to another definition.
+component SchemaLink inherits Rectangle {
+    in property <SchemaItem> item;
+    height: 26px;
+    border-radius: Theme.radius-sm;
+    background: area.has-hover ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Browser.schema-open(root.item.kind, root.item.name); }
+    }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 8px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: SchemaKinds.color(root.item.kind);
+        }
+        Text {
+            text: root.item.name;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.accent;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.item.note;
+            font-size: Theme.text-xs;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+component SchemaFieldView inherits HorizontalLayout {
+    in property <SchemaField> field;
+    spacing: 12px;
+    Text {
+        width: 140px;
+        text: root.field.label;
+        font-size: Theme.text-sm;
+        color: Theme.text-muted;
+        vertical-alignment: top;
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 0px;
+        if root.field.text != "": Text {
+            text: root.field.text;
+            font-size: Theme.text-sm;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        for l in root.field.links: SchemaLink {
+            item: l;
+        }
+    }
+}
+
+export component SchemaPage inherits HorizontalLayout {
+    padding: 20px;
+    padding-top: 14px;
+    spacing: 14px;
+    Card {
+        width: 340px;
+        drop-shadow-blur: 0px;
+        VerticalLayout {
+            padding: 8px;
+            spacing: 6px;
+            Segmented {
+                item-height: 26px;
+                options: ["Classes", "Attributes", "Rules", "Syntaxes"];
+                current <=> Browser.schema-kind;
+                changed => { Browser.schema-kind-changed(); }
+            }
+            TextField {
+                height: 32px;
+                font-size: Theme.text-sm;
+                has-icon: true;
+                icon: Icons.search;
+                placeholder: "Filter by name, OID or description";
+                text <=> Browser.schema-filter;
+                edited => { Browser.schema-filter-changed(); }
+            }
+            Text {
+                text: "\{Browser.schema-items.length} of \{Browser.schema-counts[Browser.schema-kind]}";
+                font-size: Theme.text-xs;
+                color: Theme.text-muted;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                ListView {
+                    for item in Browser.schema-items: SchemaListItem {
+                        item: item;
+                        selected: Browser.schema-has-info && item.name == Browser.schema-info.name;
+                    }
+                }
+                if Browser.schema-loading: EmptyState {
+                    icon: Icons.database;
+                    title: "Reading the schema…";
+                }
+                if !Browser.schema-loading && Browser.schema-items.length == 0: EmptyState {
+                    icon: Icons.search;
+                    title: Browser.schema-error != "" ? "No schema" : "Nothing matches";
+                    hint: Browser.schema-error;
+                }
+            }
+        }
+    }
+    Card {
+        horizontal-stretch: 1;
+        drop-shadow-blur: 0px;
+        if !Browser.schema-has-info: EmptyState {
+            icon: Icons.database;
+            title: "Pick a definition";
+            hint: "Object classes with their inherited MUST and MAY attributes, attribute types with syntax and matching rules. Click a name to follow it.";
+        }
+        if Browser.schema-has-info: ScrollView {
+            VerticalLayout {
+                padding: 20px;
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: Browser.schema-info.name;
+                        font-size: Theme.text-xl;
+                        font-weight: 600;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                    Chip {
+                        y: (parent.height - self.height) / 2;
+                        text: Browser.schema-info.kind;
+                        tint: Theme.accent;
+                        fill: Theme.accent-soft;
+                    }
+                    if Browser.schema-info.obsolete: Chip {
+                        y: (parent.height - self.height) / 2;
+                        text: "Obsolete";
+                        tint: Theme.warning;
+                        fill: Theme.warning-soft;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+                Text {
+                    text: Browser.schema-info.oid;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-sm;
+                    color: Theme.text-muted;
+                }
+                if Browser.schema-info.desc != "": Text {
+                    text: Browser.schema-info.desc;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+                for f in Browser.schema-info.fields: SchemaFieldView {
+                    field: f;
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+                Text {
+                    text: "Definition";
+                    font-size: Theme.text-sm;
+                    color: Theme.text-muted;
+                }
+                Rectangle {
+                    border-radius: Theme.radius-md;
+                    background: Theme.sunken;
+                    height: definition.preferred-height + 20px;
+                    definition := Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        text: Browser.schema-info.definition;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-sm;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component InfoLine inherits HorizontalLayout {
+    in property <InfoRow> info;
+    spacing: 12px;
+    padding-top: 3px;
+    padding-bottom: 3px;
+    Text {
+        width: 300px;
+        text: root.info.label;
+        font-size: Theme.text-sm;
+        color: root.info.mono ? Theme.text : Theme.text-muted;
+        wrap: word-wrap;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.info.value;
+        font-family: root.info.mono ? Theme.mono : "Inter";
+        font-size: Theme.text-sm;
+        color: root.info.mono ? Theme.text-muted : Theme.text;
+        wrap: word-wrap;
+    }
+}
+
+export component ServerPage inherits VerticalLayout {
+    padding: 20px;
+    padding-top: 14px;
+    Card {
+        vertical-stretch: 1;
+        drop-shadow-blur: 0px;
+        if Browser.server-loading && Browser.server-sections.length == 0: EmptyState {
+            icon: Icons.server;
+            title: "Reading the root DSE…";
+        }
+        if !Browser.server-loading && Browser.server-sections.length == 0: EmptyState {
+            icon: Icons.server;
+            title: "No server information";
+            hint: Browser.server-error;
+        }
+        if Browser.server-sections.length > 0: ScrollView {
+            VerticalLayout {
+                padding: 20px;
+                spacing: 18px;
+                for s in Browser.server-sections: VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: s.title;
+                            font-size: Theme.text-lg;
+                            font-weight: 600;
+                            color: Theme.text;
+                        }
+                        Text {
+                            text: s.rows.length > 0 ? "\{s.rows.length}" : "";
+                            font-size: Theme.text-sm;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    if s.note != "": Text {
+                        text: s.note;
+                        font-size: Theme.text-sm;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                    }
+                    for r in s.rows: InfoLine {
+                        info: r;
+                    }
+                }
+            }
+        }
+    }
+}

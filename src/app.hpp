@@ -112,6 +112,15 @@ class app
 	// Reloads the loaded tree nodes that hold `dns`, and the entry shown if it is one.
 	void refresh_after(const std::shared_ptr<tab> &t, const std::vector<std::string> &dns);
 
+	// app_info.cpp: the schema and server pages.
+	void connect_info_callbacks();
+	// Loads what the page shown needs; `force`: again.
+	void load_view(const std::shared_ptr<tab> &t, bool force = false);
+	void push_view(const tab &t);
+	void push_schema_list(tab &t);
+	void push_schema_info(const tab &t);
+	void push_server(const tab &t);
+
 	// app_live.cpp: the Live tab.
 	void connect_live_callbacks();
 	void push_live(const tab &t, bool fields = false);
