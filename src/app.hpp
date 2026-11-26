@@ -5,6 +5,7 @@
 #pragma once
 
 #include "app.h"
+#include "compare.hpp"
 #include "connect_params.hpp"
 #include "ldif.hpp"
 #include "live_feed.hpp"
@@ -121,6 +122,24 @@ class app
 	void push_schema_info(const tab &t);
 	void push_server(const tab &t);
 
+	// app_compare.cpp: the compare page.
+	void connect_compare_callbacks();
+	void stash_compare(tab &t);
+	// The bases from the entry selected, the first time.
+	void init_compare(tab &t);
+	void start_compare(const std::shared_ptr<tab> &t);
+	void stop_compare(tab &t, std::string error = {});
+	void fetch_compare(const std::shared_ptr<tab> &owner,
+	  const std::shared_ptr<tab> &source,
+	  compare_side side,
+	  std::optional<page_token> from);
+	// Compares waiting on `closed` stop with a note.
+	void compare_lost(const std::shared_ptr<tab> &closed);
+	void open_compared(const std::shared_ptr<tab> &t, compare_side side);
+	void push_compare(const tab &t);
+	void push_compare_rows(const tab &t);
+	void push_compare_detail(const tab &t);
+
 	// app_live.cpp: the Live tab.
 	void connect_live_callbacks();
 	void push_live(const tab &t, bool fields = false);
@@ -173,6 +192,8 @@ class app
 	int form_generation_ = 0;
 	std::shared_ptr<slint::VectorModel<ConnectionInfo>> tab_model_;
 	std::shared_ptr<slint::VectorModel<ProfileCard>> profile_model_;
+	std::shared_ptr<slint::VectorModel<slint::SharedString>> tab_titles_ =
+	  std::make_shared<slint::VectorModel<slint::SharedString>>();
 
 	// The open dialog's state.
 	struct new_field

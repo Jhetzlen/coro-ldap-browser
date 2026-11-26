@@ -55,6 +55,14 @@ inline constexpr std::chrono::seconds search_time_limit{ 10 };
 // Entries per page of a one-level listing.
 inline constexpr std::int32_t tree_page_size = 1000;
 
+// One page of a subtree read for a compare; `next` while more are left.
+struct entry_page
+{
+	std::vector<ldap::entry> entries{};
+	std::optional<page_token> next{};
+	bool limited = false;// a server limit cut it short
+};
+
 // Controls the root DSE lists in supportedControl.
 struct server_support
 {
@@ -159,6 +167,14 @@ class session
 	// page, parents before children.
 	[[nodiscard]] auto entries(std::string_view base, ldap::search_scope scope)
 	  -> ldap::result<std::vector<ldap::entry>>;
+	// One page of `base` and what `scope` takes below it, user attributes
+	// ("*"); the first page when `from` is null. Without paging support,
+	// one search of at most `page_size` entries.
+	[[nodiscard]] auto entries_page(std::string_view base,
+	  ldap::search_scope scope,
+	  const page_token *from,
+	  std::int32_t page_size,
+	  std::stop_token stop = {}) -> ldap::result<entry_page>;
 	// User attributes of each DN, in order.
 	[[nodiscard]] auto entries(std::span<const std::string> dns) -> ldap::result<std::vector<ldap::entry>>;
 	// Why the record would fail (read only, after the earlier records of

@@ -102,6 +102,23 @@ export struct InfoSection {
     title: string,
 }
 
+// A compared entry: kind 0 different, 1 only left, 2 only right, 3 same.
+export struct CompareRow {
+    detail: string,
+    key: string,
+    kind: int,
+    title: string,
+}
+
+// One attribute of two compared entries (kinds as CompareRow's).
+export struct AttributeDiff {
+    common: [string],
+    kind: int,
+    left: [string],
+    name: string,
+    right: [string],
+}
+
 // One line of the pending changes: kind "+", "-" or "~".
 export struct DiffRow {
     attribute: string,
@@ -234,6 +251,35 @@ export global Browser {
     callback schema-kind-changed();
     callback schema-filter-changed();
     callback schema-open(int, string);
+    // Compare: the active connection (left) with another one or itself
+    in-out property <string> compare-left-base;
+    in-out property <string> compare-right-base;
+    in-out property <int> compare-right;
+    in-out property <int> compare-scope: 2;
+    in-out property <string> compare-ignore;
+    in property <[string]> compare-connections;
+    in property <bool> compare-running;
+    in property <bool> compare-done;
+    in property <string> compare-progress;
+    in property <string> compare-note;
+    in property <string> compare-error;
+    in property <[int]> compare-counts: [0, 0, 0, 0];
+    in property <[bool]> compare-shown: [true, true, true, false];
+    in property <[CompareRow]> compare-rows;
+    in property <string> compare-selected;
+    in property <bool> compare-has-detail;
+    in property <string> compare-detail-left;
+    in property <string> compare-detail-right;
+    in property <[AttributeDiff]> compare-attributes;
+    callback compare-edited();
+    callback compare-start();
+    callback compare-stop();
+    callback compare-toggle(int);
+    callback compare-select(string);
+    // 0 left, 1 right: the entry in its connection's tree
+    callback compare-open(int);
+    // From the tree's menu: compare this entry or subtree
+    callback compare-from(string);
     // Server
     in property <[InfoSection]> server-sections;
     in property <bool> server-loading;

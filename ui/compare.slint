@@ -1,0 +1,412 @@
+// The compare page: entries or subtrees of two connections side by side.
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Banner, Button, Card, Chip, EmptyState, LoadingDot, Segmented, TextField } from "widgets.slint";
+import { Browser, CompareRow, AttributeDiff } from "state.slint";
+
+// Different, only left, only right, same.
+global Diffs {
+    public pure function color(kind: int) -> color {
+        if kind == 0 {
+            return Theme.warning;
+        }
+        if kind == 1 {
+            return Theme.danger;
+        }
+        if kind == 2 {
+            return Theme.success;
+        }
+        return Theme.text-muted;
+    }
+    public pure function label(kind: int) -> string {
+        if kind == 0 {
+            return "Different";
+        }
+        if kind == 1 {
+            return "Only left";
+        }
+        if kind == 2 {
+            return "Only right";
+        }
+        return "Same";
+    }
+}
+
+component DiffToggle inherits Rectangle {
+    in property <int> kind;
+    height: 24px;
+    min-width: row.preferred-width;
+    property <bool> shown: Browser.compare-shown[root.kind];
+    border-radius: 12px;
+    background: shown ? Diffs.color(kind).with-alpha(Theme.dark ? 0.18 : 0.12) : area.has-hover ? Theme.hover : transparent;
+    border-width: 1px;
+    border-color: shown ? Diffs.color(kind).with-alpha(0.35) : Theme.border-strong;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Browser.compare-toggle(root.kind); }
+    }
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 9px;
+        spacing: 5px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: root.shown ? Diffs.color(root.kind) : Theme.text-muted;
+        }
+        Text {
+            text: Diffs.label(root.kind) + " " + Browser.compare-counts[root.kind];
+            font-size: Theme.text-xs;
+            font-weight: 500;
+            color: root.shown ? Theme.text : Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component CompareItem inherits Rectangle {
+    in property <CompareRow> item;
+    in property <bool> selected;
+    height: 40px;
+    border-radius: Theme.radius-sm;
+    background: selected ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Browser.compare-select(root.item.key); }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 4px;
+            height: 22px;
+            border-radius: 2px;
+            background: Diffs.color(root.item.kind);
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.item.title;
+                font-family: Theme.mono;
+                font-size: Theme.text-sm;
+                color: root.selected ? Theme.accent : Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.detail;
+                font-size: Theme.text-xs;
+                color: Diffs.color(root.item.kind);
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component ValueLines inherits VerticalLayout {
+    in property <[string]> values;
+    in property <string> sign;
+    in property <color> tint;
+    spacing: 2px;
+    for v in root.values: Rectangle {
+        border-radius: 4px;
+        background: root.sign == "" ? transparent : root.tint.with-alpha(Theme.dark ? 0.14 : 0.08);
+        height: line.preferred-height + 4px;
+        line := Text {
+            x: 6px;
+            width: parent.width - 12px;
+            text: (root.sign == "" ? "" : root.sign + " ") + v;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: root.sign == "" ? Theme.text-secondary : root.tint;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component AttributeDiffView inherits HorizontalLayout {
+    in property <AttributeDiff> diff;
+    spacing: 12px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    HorizontalLayout {
+        width: 200px;
+        spacing: 6px;
+        Rectangle {
+            y: 5px;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: Diffs.color(root.diff.kind);
+        }
+        Text {
+            text: root.diff.name;
+            font-size: Theme.text-sm;
+            font-weight: root.diff.kind == 3 ? 400 : 600;
+            color: root.diff.kind == 3 ? Theme.text-muted : Theme.text;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+        ValueLines {
+            values: root.diff.left;
+            sign: "−";
+            tint: Theme.danger;
+        }
+        ValueLines {
+            values: root.diff.right;
+            sign: "+";
+            tint: Theme.success;
+        }
+        ValueLines {
+            values: root.diff.common;
+        }
+    }
+}
+
+component SideFields inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 10px;
+    Text {
+        width: 46px;
+        text: root.label;
+        font-size: Theme.text-sm;
+        font-weight: 600;
+        color: Theme.text-muted;
+        vertical-alignment: center;
+    }
+    @children
+}
+
+export component ComparePage inherits VerticalLayout {
+    padding: 20px;
+    padding-top: 14px;
+    spacing: 14px;
+    Card {
+        drop-shadow-blur: 0px;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            SideFields {
+                label: "Left";
+                Chip {
+                    y: (parent.height - self.height) / 2;
+                    text: Browser.compare-connections.length > Browser.active ? Browser.compare-connections[Browser.active] : "";
+                    tint: Theme.accent;
+                    fill: Theme.accent-soft;
+                }
+                TextField {
+                    height: 34px;
+                    horizontal-stretch: 1;
+                    mono: true;
+                    font-size: Theme.text-sm;
+                    placeholder: "Base DN on this connection";
+                    text <=> Browser.compare-left-base;
+                    edited => { Browser.compare-edited(); }
+                    accepted => { Browser.compare-start(); }
+                }
+            }
+            SideFields {
+                label: "Right";
+                Segmented {
+                    y: (parent.height - self.height) / 2;
+                    item-height: 28px;
+                    options: Browser.compare-connections;
+                    current <=> Browser.compare-right;
+                    changed => { Browser.compare-edited(); }
+                }
+                TextField {
+                    height: 34px;
+                    horizontal-stretch: 1;
+                    mono: true;
+                    font-size: Theme.text-sm;
+                    placeholder: "Base DN on the other connection";
+                    text <=> Browser.compare-right-base;
+                    edited => { Browser.compare-edited(); }
+                    accepted => { Browser.compare-start(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Segmented {
+                    y: (parent.height - self.height) / 2;
+                    item-height: 28px;
+                    options: ["Entry", "One level", "Subtree"];
+                    current <=> Browser.compare-scope;
+                    changed => { Browser.compare-edited(); }
+                }
+                TextField {
+                    height: 34px;
+                    horizontal-stretch: 1;
+                    font-size: Theme.text-sm;
+                    placeholder: "Attributes to ignore, e.g. modifiersName, userPassword";
+                    text <=> Browser.compare-ignore;
+                    edited => { Browser.compare-edited(); }
+                }
+                if Browser.compare-running: LoadingDot {
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    text: Browser.compare-progress;
+                    font-size: Theme.text-sm;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                Button {
+                    y: (parent.height - self.height) / 2;
+                    text: Browser.compare-running ? "Stop" : "Compare";
+                    kind: Browser.compare-running ? "secondary" : "primary";
+                    clicked => {
+                        if Browser.compare-running {
+                            Browser.compare-stop();
+                        } else {
+                            Browser.compare-start();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if Browser.compare-error != "": Banner {
+        message: Browser.compare-error;
+        dismissible: false;
+    }
+    if Browser.compare-note != "": Text {
+        text: Browser.compare-note;
+        font-size: Theme.text-sm;
+        color: Theme.warning;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 14px;
+        Card {
+            width: 380px;
+            drop-shadow-blur: 0px;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    DiffToggle {
+                        kind: 0;
+                    }
+                    DiffToggle {
+                        kind: 1;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    DiffToggle {
+                        kind: 2;
+                    }
+                    DiffToggle {
+                        kind: 3;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    ListView {
+                        for row in Browser.compare-rows: CompareItem {
+                            item: row;
+                            selected: row.key == Browser.compare-selected && Browser.compare-has-detail;
+                        }
+                    }
+                    if Browser.compare-rows.length == 0 && !Browser.compare-running: EmptyState {
+                        icon: Icons.network;
+                        title: Browser.compare-done ? "Nothing to show" : "Compare two connections";
+                        hint: Browser.compare-done
+                            ? "No entry of the kinds selected above."
+                            : "Pick the other connection and a base on each side: entries are matched by their DN below the base.";
+                    }
+                }
+            }
+        }
+        Card {
+            horizontal-stretch: 1;
+            drop-shadow-blur: 0px;
+            if !Browser.compare-has-detail: EmptyState {
+                icon: Icons.network;
+                title: "Pick an entry";
+                hint: "Its attributes side by side: − only on the left, + only on the right.";
+            }
+            if Browser.compare-has-detail: ScrollView {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: "Left";
+                            width: 46px;
+                            font-size: Theme.text-sm;
+                            color: Theme.danger;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: Browser.compare-detail-left != "" ? Browser.compare-detail-left : "Not on the left";
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: Theme.text;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        if Browser.compare-detail-left != "": Button {
+                            text: "Show";
+                            kind: "ghost";
+                            font-size: Theme.text-sm;
+                            clicked => { Browser.compare-open(0); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: "Right";
+                            width: 46px;
+                            font-size: Theme.text-sm;
+                            color: Theme.success;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: Browser.compare-detail-right != "" ? Browser.compare-detail-right : "Not on the right";
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: Theme.text;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        if Browser.compare-detail-right != "": Button {
+                            text: "Show";
+                            kind: "ghost";
+                            font-size: Theme.text-sm;
+                            clicked => { Browser.compare-open(1); }
+                        }
+                    }
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                    for d in Browser.compare-attributes: AttributeDiffView {
+                        diff: d;
+                    }
+                }
+            }
+        }
+    }
+}

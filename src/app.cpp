@@ -160,6 +160,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	connect_live_callbacks();
 	connect_io_callbacks();
 	connect_info_callbacks();
+	connect_compare_callbacks();
 	ui_->window().on_close_requested([this] { return close_requested(); });
 	reset_form();
 	set_page(profiles_.empty() ? page_form : page_welcome);
@@ -238,6 +239,7 @@ void app::stash(tab &t)
 	t.attribute_filter = to_string(b.get_attribute_filter());
 	t.entry_view = std::clamp(b.get_entry_view(), 0, 1);
 	stash_live(t);
+	stash_compare(t);
 }
 
 void app::push_status(const tab &t)
@@ -297,7 +299,9 @@ void app::push_tree(tab &t)
 void app::refresh_tabs()
 {
 	std::vector<ConnectionInfo> infos;
+	std::vector<slint::SharedString> titles;
 	for (const auto &t : tabs_) {
+		titles.emplace_back(t->title);
 		const int security = t->params.security == transport::ldapi ? 2 : uses_tls(t->params.security) ? 1 : 0;
 		infos.push_back({
 		  .busy = t->pending > 0,
@@ -311,6 +315,8 @@ void app::refresh_tabs()
 		});
 	}
 	assign(*tab_model_, std::move(infos));
+	detail::patch(*tab_titles_, std::move(titles));
+	ui_->global<Browser>().set_compare_connections(tab_titles_);
 	ui_->global<Browser>().set_active(active_);
 }
 
@@ -827,6 +833,7 @@ void app::close_tab_now(const std::shared_ptr<tab> &closing)
 	const bool browsing = ui_->global<Browser>().get_page() == page_browse;
 	tabs_.erase(it);
 	retire(closing);
+	compare_lost(closing);
 	if (tabs_.empty()) {
 		active_ = -1;
 		refresh_tabs();

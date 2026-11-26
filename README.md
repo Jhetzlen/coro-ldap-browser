@@ -110,6 +110,13 @@ connection has its own tree, search and entry view. C++23 with the
   SASL mechanisms, supported controls, extended operations and features by name
   (the OID beside), Active Directory capabilities, the root DSE's other attributes,
   and OpenLDAP's cn=Monitor counters when the identity can read them.
+- **Compare** (header, "Compare", or right-click a tree node): an entry, a level or a
+  subtree of this connection against another open one (prod vs staging) or the same one.
+  Entries are matched by their DN below each side's base and values by their equality
+  rule (LDAPprep case folding, DNs normalized); attributes can be ignored. Different,
+  only-left, only-right and same entries as filters, each with its attributes side by
+  side (− left, + right) and "Show" to open it in its tree. Both sides are read in pages
+  of 500, up to 10 000 entries each, with a note when the cap cut the compare short.
 - **Errors** in a dismissible banner, one sentence ("Invalid credentials: check the
   bind DN and password") with the library's full message behind "Details".
 - Full UTF-8 in DNs, values and filters.
@@ -122,6 +129,7 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/values.*`: what a value means: DN links, times, certificates, AD decoders
 - `src/groups.*`: nested members and memberships, cycle-safe; `src/session_groups.cpp`: their lookups
 - `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight; the RFC 4512 description parser
+- `src/compare.*`: entries keyed by relative DN, values by equality rule, attribute and subtree diffs
 - `src/schema_catalog.*`: the schema browser's model; `src/server_info.*`: root DSE and cn=Monitor, OID names; `src/session_info.cpp`: their reads
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
 - `src/live.*`: the live feed's model: entry cache and diffs, syncrepl and DirSync trackers, filter, JSON
@@ -129,9 +137,9 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/session.*`: the LDAP calls over `ldap::sync::connection`, friendly errors
 - `src/profiles.*`, `src/secret_store*`: saved connections and the keyring
 - `src/worker.*`: a thread that runs jobs one at a time
-- `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`, `src/app_info.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import, the schema and server pages; `src/main.cpp`: options
+- `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`, `src/app_info.cpp`, `src/app_compare.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import, the schema and server pages, the compare page; `src/main.cpp`: options
 - `src/dump.*`: `--dump`; `src/screenshot.*`: offscreen rendering for `--screenshot`
-- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/theme.slint`: colour, spacing and type tokens, icons;
+- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/compare.slint`: the compare page; `ui/theme.slint`: colour, spacing and type tokens, icons;
   `ui/widgets.slint`: buttons, fields, segmented control, avatar, banner...
 - `ui/icons/` (Lucide, ISC) and `ui/fonts/` (Inter and JetBrains Mono, SIL OFL 1.1),
   each with its licence file

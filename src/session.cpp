@@ -678,6 +678,38 @@ auto session::entries(std::string_view base, ldap::search_scope scope) -> ldap::
 	return out;
 }
 
+auto session::entries_page(std::string_view base,
+  ldap::search_scope scope,
+  const page_token *from,
+  std::int32_t page_size,
+  std::stop_token stop) -> ldap::result<entry_page>
+{
+	auto b = parse_dn(base);
+	if (!b) {
+		return std::unexpected(std::move(b.error()));
+	}
+	const ldap::search_params params{
+		.base = std::move(*b),
+		.scope = scope,
+		.attributes = { "*" },
+		.size_limit = support_.paged ? 0 : page_size,
+	};
+	auto page = page_from(conn_, params, page_size, from, stop);
+	if (!page) {
+		return std::unexpected(std::move(page.error()));
+	}
+	entry_page out{ .limited = limit_code(page->found.result_code) };
+	out.entries.reserve(page->found.entries.size());
+	for (auto &e : page->found.entries) {
+		out.entries.emplace_back(std::move(e));
+	}
+	const std::size_t before = from != nullptr ? from->loaded : 0;
+	if (support_.paged && !page->cookie.empty() && !out.entries.empty()) {
+		out.next = page_token{ .cookie = std::move(page->cookie), .loaded = before + out.entries.size() };
+	}
+	return out;
+}
+
 auto session::entries(std::span<const std::string> dns) -> ldap::result<std::vector<ldap::entry>>
 {
 	std::vector<ldap::entry> out;

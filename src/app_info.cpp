@@ -14,6 +14,7 @@ namespace {
 	constexpr int view_browse = 0;
 	constexpr int view_schema = 1;
 	constexpr int view_server = 2;
+	constexpr int view_compare = 3;
 
 	auto item(const schema_ref &r) -> SchemaItem
 	{
@@ -78,7 +79,7 @@ void app::connect_info_callbacks()
 		};
 	};
 	b.on_view_changed(with_active([this](const auto &t) {
-		t->view = std::clamp(ui_->global<Browser>().get_view(), view_browse, view_server);
+		t->view = std::clamp(ui_->global<Browser>().get_view(), view_browse, view_compare);
 		load_view(t);
 	}));
 	b.on_schema_kind_changed(with_active([this](const auto &t) {
@@ -104,6 +105,12 @@ void app::connect_info_callbacks()
 
 void app::load_view(const std::shared_ptr<tab> &t, bool force)
 {
+	if (t->view == view_compare) {
+		init_compare(*t);
+		if (force && t->compare.done && !t->compare.running) {
+			start_compare(t);
+		}
+	}
 	push_view(*t);
 	if (t->view == view_schema && (force || (!t->catalog && !t->schema_loading))) {
 		t->schema_loading = true;
@@ -167,6 +174,7 @@ void app::push_view(const tab &t)
 	b.set_schema_error(slint::SharedString(t.schema_error));
 	push_schema_info(t);
 	push_server(t);
+	push_compare(t);
 }
 
 void app::push_schema_list(tab &t)

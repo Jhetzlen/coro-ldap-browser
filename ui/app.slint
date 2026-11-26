@@ -6,12 +6,13 @@ import { ListView, Palette, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
 import { Avatar, Banner, Button, Card, Checkbox, Chip, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
 
-import { Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection } from "state.slint";
+import { Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection, CompareRow, AttributeDiff } from "state.slint";
 import { EditActions, PendingPanel, Dialogs, AttributeEditor } from "editing.slint";
 import { LivePane } from "live.slint";
 import { SchemaPage, ServerPage } from "server.slint";
+import { ComparePage } from "compare.slint";
 
-export { Theme, Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection }
+export { Theme, Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection, CompareRow, AttributeDiff }
 
 // ---------------------------------------------------------------- sidebar
 
@@ -759,7 +760,7 @@ component Header inherits Rectangle {
             Segmented {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
-                options: ["Browse", "Schema", "Server"];
+                options: ["Browse", "Schema", "Server", "Compare"];
                 current <=> Browser.view;
                 changed => { Browser.view-changed(); }
             }
@@ -955,6 +956,10 @@ component TreeItem inherits Rectangle {
                 MenuItem {
                     title: "Export…";
                     activated => { Browser.open-dialog("export", root.node.dn); }
+                }
+                MenuItem {
+                    title: "Compare…";
+                    activated => { Browser.compare-from(root.node.dn); }
                 }
                 MenuItem {
                     title: "Delete…";
@@ -1748,6 +1753,9 @@ component BrowsePage inherits Rectangle {
             vertical-stretch: 1;
         }
         if Browser.view == 2: ServerPage {
+            vertical-stretch: 1;
+        }
+        if Browser.view == 3: ComparePage {
             vertical-stretch: 1;
         }
         if Browser.view == 0: HorizontalLayout {

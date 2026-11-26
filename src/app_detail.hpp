@@ -202,6 +202,30 @@ struct app::tab
 	bool server_loading = false;
 	std::string server_error{};
 
+	// The compare page; this tab is the left side
+	struct compare_state
+	{
+		std::string left_base{};
+		std::string right_base{};
+		std::weak_ptr<tab> right{};
+		int scope = 2;
+		std::string ignore{};
+		int generation = 0;
+		bool running = false;
+		int sides_running = 0;
+		bool right_queued = false;// the same tab: right after left
+		bool done = false;
+		std::shared_ptr<subtree_compare> result{};
+		std::vector<compare_row> rows{};
+		std::array<bool, diff_kinds> shown{ true, true, true, false };
+		std::string selected{};
+		bool has_selection = false;
+		std::string error{};
+		std::string note{};
+		std::stop_source stop{};
+		std::shared_ptr<slint::VectorModel<CompareRow>> model = std::make_shared<slint::VectorModel<CompareRow>>();
+	} compare{};
+
 	// A deleted entry shown from the live feed's copy
 	struct deleted_view
 	{
