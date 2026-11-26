@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "dump.hpp"
 #include "screenshot.hpp"
+#include "win_shell.hpp"
 
 #include "jhetz/ldap/url.hpp"
 
@@ -39,10 +40,10 @@ struct options
 	if (!problem.empty()) {
 		std::cerr << "coro-ldap-browser: " << problem << '\n';
 	}
-	std::cerr << "usage: coro-ldap-browser [URL] [-D binddn] [-w password] [-Y EXTERNAL|SCRAM-SHA-256] [-U user]\n"
+	std::cerr << "usage: coro-ldap-browser [URL] [-D binddn] [-w password] [-Y EXTERNAL|SCRAM-SHA-256|NTLM|GSSAPI] [-U user]\n"
 				 "         [-b base] [-Z] [--allow-cleartext] [--insecure] [--ca file] [--cert file --key file]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|browse|disconnected|reconnect|search|edit|new-entry|delete] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|search|edit|new-entry|delete] "
 				 "[--select dn] [--search text] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
@@ -89,6 +90,8 @@ auto parse_args(int argc, char **argv) -> options
 				o.params.auth = auth_method::external;
 			} else if (mech == "SCRAM-SHA-256") {
 				o.params.auth = auth_method::scram;
+			} else if (mech == "NTLM" || mech == "GSS-SPNEGO") {
+				o.params.auth = auth_method::ntlm;
 			} else if (mech == "GSSAPI") {
 				o.params.auth = auth_method::gssapi;
 			} else {
@@ -180,6 +183,13 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 			  "Staging");
 		} };
 	}
+	if (o.scene == "form") {
+		// The form filled in from the command line, not submitted.
+		return { [&a, &o] {
+			a.new_connection();
+			a.fill_form(o.params, o.name);
+		} };
+	}
 	std::vector<step> steps{
 		[&a, &o] {
 			a.fill_form(o.params, o.name);
@@ -253,6 +263,7 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 
 auto main(int argc, char **argv) -> int
 {
+	browser::win_shell::attach_parent_console();
 	const options o = parse_args(argc, argv);
 	if (o.dump) {
 		return browser::dump(o.params, std::cout, std::cerr);
@@ -271,6 +282,14 @@ auto main(int argc, char **argv) -> int
 			a.fill_form(o.params, o.name);
 			a.submit();
 		}
+		// The window exists once the event loop runs: then its taskbar icon.
+		int tries = 0;
+		slint::Timer icons;
+		icons.start(slint::TimerMode::Repeated, std::chrono::milliseconds(50), [&icons, &tries] {
+			if (browser::win_shell::set_window_icons(L"LDAP Browser") || ++tries == 100) {
+				icons.stop();
+			}
+		});
 		a.window()->run();
 		return 0;
 	}

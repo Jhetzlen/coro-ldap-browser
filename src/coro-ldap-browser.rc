@@ -1,0 +1,4 @@
+// The executable's icon (Explorer, pinned taskbar shortcuts); the window's own
+// icon comes from AppWindow's icon in ui/app.slint. Built from
+// assets/icon/coro-ldap-browser-{16,32,48,64,128,256}.png.
+1 ICON "../assets/icon/coro-ldap-browser.ico"

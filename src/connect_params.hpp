@@ -24,7 +24,8 @@ enum class auth_method : std::uint8_t {
 	simple,// bind DN and password
 	external,// SASL EXTERNAL: TLS client certificate, or ldapi peer credentials
 	scram,// SASL SCRAM-SHA-256
-	gssapi,// SASL GSSAPI, if coro-ldap was built with it
+	ntlm,// SASL GSS-SPNEGO with NTLMv2: user name and password (Active Directory)
+	gssapi,// SASL GSSAPI, if coro-ldap was built with it; last, so the form can leave it out
 };
 
 struct connect_params
@@ -62,7 +63,7 @@ struct connect_params
 
 [[nodiscard]] constexpr auto needs_password(auth_method a) noexcept -> bool
 {
-	return a == auth_method::simple || a == auth_method::scram;
+	return a == auth_method::simple || a == auth_method::scram || a == auth_method::ntlm;
 }
 
 // "ldap://host:port", "ldaps://...", "ldapi://%2Fpath"; empty if the host or

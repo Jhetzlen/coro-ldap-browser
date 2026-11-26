@@ -88,7 +88,7 @@ if(BROWSER_BUILD_GUI)
         FIND_PACKAGE_ARGS 1.19
     )
     FetchContent_MakeAvailable(Slint)
-    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/screenshot.cpp)
+    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/screenshot.cpp src/win_shell.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
     target_compile_options(coro-ldap-browser PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor,-Wall;-Wextra>")
     # Icons and fonts inside the executable: Slint's default loads them at run time from
@@ -98,6 +98,15 @@ if(BROWSER_BUILD_GUI)
     if(WIN32)
         # UTF-8 process code page: non-ASCII DNs on the command line, non-ASCII file paths.
         target_sources(coro-ldap-browser PRIVATE src/coro-ldap-browser.manifest)
+        # The executable's icon (Explorer, pinned taskbar shortcuts).
+        enable_language(RC)
+        target_sources(coro-ldap-browser PRIVATE src/coro-ldap-browser.rc)
+        # A GUI program: no console window of its own. main() stays the entry
+        # point; win_shell writes to the parent console when there is one.
+        set_target_properties(coro-ldap-browser PROPERTIES WIN32_EXECUTABLE ON)
+        if(MSVC)
+            target_link_options(coro-ldap-browser PRIVATE /ENTRY:mainCRTStartup)
+        endif()
         # No rpath on Windows: slint_cpp.dll (and any other imported DLL) next to the executable.
         add_custom_command(TARGET coro-ldap-browser POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different

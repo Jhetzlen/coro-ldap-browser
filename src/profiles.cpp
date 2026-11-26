@@ -18,11 +18,12 @@ namespace {
 	  { transport::ldapi, "ldapi" },
 	} };
 
-	constexpr std::array<std::pair<auth_method, std::string_view>, 5> methods{ {
+	constexpr std::array<std::pair<auth_method, std::string_view>, 6> methods{ {
 	  { auth_method::anonymous, "anonymous" },
 	  { auth_method::simple, "simple" },
 	  { auth_method::external, "external" },
 	  { auth_method::scram, "scram-sha-256" },
+	  { auth_method::ntlm, "ntlm" },
 	  { auth_method::gssapi, "gssapi" },
 	} };
 

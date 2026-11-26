@@ -36,6 +36,8 @@ namespace {
 			return "SASL EXTERNAL";
 		case auth_method::scram:
 			return std::format("{} (SCRAM-SHA-256)", p.username);
+		case auth_method::ntlm:
+			return std::format("{} (NTLM)", p.username);
 		case auth_method::gssapi:
 			return p.username.empty() ? std::string(sso_label) : std::format("{} ({})", p.username, sso_label);
 		}
@@ -57,6 +59,8 @@ namespace {
 			return "Certificate";
 		case auth_method::scram:
 			return "SCRAM";
+		case auth_method::ntlm:
+			return "NTLM";
 		case auth_method::gssapi:
 			return sso_label;
 		}
@@ -942,7 +946,7 @@ auto app::read_form() const -> connect_params
 		.security = static_cast<transport>(std::clamp(b.get_form_security(), 0, 3)),
 		.host = to_string(b.get_form_host()),
 		.port = to_string(b.get_form_port()),
-		.auth = static_cast<auth_method>(std::clamp(b.get_form_auth(), 0, 4)),
+		.auth = static_cast<auth_method>(std::clamp(b.get_form_auth(), 0, static_cast<int>(auth_method::gssapi))),
 		.bind_dn = to_string(b.get_form_bind_dn()),
 		.username = to_string(b.get_form_username()),
 		.authz_id = to_string(b.get_form_authz_id()),

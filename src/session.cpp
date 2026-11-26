@@ -2,6 +2,7 @@
 
 #include "jhetz/ldap/cancel.hpp"
 #include "jhetz/ldap/controls.hpp"
+#include "jhetz/ldap/sasl_ntlm.hpp"
 #include "jhetz/ldap/sasl_scram.hpp"
 #include "jhetz/ldap/sync_extended_operations.hpp"
 
@@ -224,6 +225,17 @@ auto open_connection(const connect_params &p, std::optional<std::chrono::millise
 	}
 	case auth_method::scram: {
 		ldap::sasl_scram_sha256 mechanism(p.username, p.password, p.authz_id);
+		bound = conn->sasl_bind(mechanism).transform(bound_only);
+		break;
+	}
+	case auth_method::ntlm: {
+		ldap::sasl_ntlm_options options;
+		if (!uses_tls(p.security) && p.security != transport::ldapi) {
+			// Plain ldap://: NTLM signs and seals instead (Active Directory requires signing).
+			options.require_tls = false;
+			options.security_layer = ldap::sasl_protection::confidentiality;
+		}
+		ldap::sasl_ntlm mechanism(p.username, p.password, std::move(options));
 		bound = conn->sasl_bind(mechanism).transform(bound_only);
 		break;
 	}

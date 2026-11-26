@@ -115,6 +115,14 @@ auto validate(const connect_params &p) -> form_errors
 			e.password = "Enter the password";
 		}
 		break;
+	case auth_method::ntlm:
+		if (p.username.empty()) {
+			e.username = "Enter the user name: DOMAIN\\user or user@domain";
+		}
+		if (p.password.empty()) {
+			e.password = "Enter the password";
+		}
+		break;
 	case auth_method::gssapi:
 		if (!gssapi_available()) {
 			e.auth = "This build has no GSSAPI (coro-ldap without JHETZ_LDAP_WITH_GSSAPI)";
