@@ -1,5 +1,7 @@
 #include "session.hpp"
 
+#include "cert_store.hpp"
+
 #include "jhetz/ldap/cancel.hpp"
 #include "jhetz/ldap/controls.hpp"
 #include "jhetz/ldap/sasl_ntlm.hpp"
@@ -187,6 +189,40 @@ namespace {
 		return out;
 	}
 
+	// The certificates that are not plain PEM files: a store's trust
+	// anchors, a store's client certificate, a PKCS#12 file. Read here, on
+	// the worker, each time a connection opens; they reach coro-ldap as text.
+	auto add_certificates(const connect_params &p, ldap::net::tls_options &tls) -> std::expected<void, std::string>
+	{
+		if (!uses_tls(p.security)) {
+			return {};
+		}
+		if (!p.ca_store.empty()) {
+			auto pem = trust_store_pem(p.ca_store);
+			if (!pem) {
+				return std::unexpected(std::move(pem.error()));
+			}
+			tls.ca_file.clear();
+			tls.ca_pem = std::pmr::string(*pem);
+		}
+		std::expected<pem_credentials, std::string> client = pem_credentials{};
+		if (!p.cert_store.empty()) {
+			client = export_client_certificate(p.cert_store);
+		} else if (!p.cert_file.empty() && is_pkcs12(p.cert_file)) {
+			client = read_pkcs12(p.cert_file, p.cert_password);
+		} else {
+			return {};
+		}
+		if (!client) {
+			return std::unexpected(std::move(client.error()));
+		}
+		tls.cert_file.clear();
+		tls.key_file.clear();
+		tls.cert_pem = std::pmr::string(client->cert);
+		tls.key_pem = std::pmr::string(client->key);
+		return {};
+	}
+
 }// namespace
 
 auto open_connection(const connect_params &p, std::optional<std::chrono::milliseconds> connect_timeout)
@@ -197,6 +233,9 @@ auto open_connection(const connect_params &p, std::optional<std::chrono::millise
 		return ldap::fail(ldap::client_errc::invalid_url, "no usable host, port or socket path");
 	}
 	auto options = connection_options(p);
+	if (auto material = add_certificates(p, options.tls); !material) {
+		return ldap::fail(std::make_error_code(std::errc::invalid_argument), material.error());
+	}
 	if (connect_timeout) {
 		options.timeout = std::min(options.timeout, *connect_timeout);
 	}
@@ -997,6 +1036,9 @@ auto explain(const ldap::error &e) -> friendly_error
 		out.summary = "The server did not answer in time";
 	} else if (e.code == ldap::cond::connection_lost) {
 		out.summary = "The connection to the server was lost";
+	} else if (e.code == std::errc::invalid_argument && !e.context.empty()) {
+		// The certificates set up before connecting: a store, a PKCS#12 file.
+		out.summary = std::string(e.context);
 	} else {
 		out.summary = e.code.message();
 		if (!out.summary.empty()) {

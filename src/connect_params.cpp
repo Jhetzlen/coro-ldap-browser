@@ -1,5 +1,7 @@
 #include "connect_params.hpp"
 
+#include "cert_store.hpp"
+
 #include "jhetz/ldap/dn.hpp"
 #include "jhetz/ldap/url.hpp"
 
@@ -63,6 +65,16 @@ auto connection_options(const connect_params &p) -> ldap::connection_options
 	return options;
 }
 
+namespace {
+
+	// A store certificate, a PKCS#12 file, or PEM certificate and key files.
+	auto has_client_certificate(const connect_params &p) -> bool
+	{
+		return !p.cert_store.empty() || is_pkcs12(p.cert_file) || (!p.cert_file.empty() && !p.key_file.empty());
+	}
+
+}// namespace
+
 auto validate(const connect_params &p) -> form_errors
 {
 	form_errors e;
@@ -103,7 +115,7 @@ auto validate(const connect_params &p) -> form_errors
 	case auth_method::external:
 		if (p.security == transport::plain) {
 			e.auth = "EXTERNAL needs TLS with a client certificate, or ldapi://";
-		} else if (tls && (p.cert_file.empty() || p.key_file.empty())) {
+		} else if (tls && !has_client_certificate(p)) {
 			e.tls = "EXTERNAL over TLS needs a client certificate and its key";
 		}
 		break;
@@ -129,7 +141,10 @@ auto validate(const connect_params &p) -> form_errors
 		}
 		break;
 	}
-	if (tls && e.tls.empty() && p.cert_file.empty() != p.key_file.empty()) {
+	if (tls && e.tls.empty() && !p.ca_store.empty() && !p.ca_file.empty()) {
+		e.tls = "Trust a certificate store or a CA file, not both";
+	}
+	if (tls && e.tls.empty() && p.cert_store.empty() && !is_pkcs12(p.cert_file) && p.cert_file.empty() != p.key_file.empty()) {
 		e.tls = "Give both the client certificate and its key, or neither";
 	}
 	if (!p.base_dn.empty() && !ldap::dn::parse(p.base_dn)) {

@@ -43,8 +43,16 @@ struct connect_params
 	bool allow_cleartext_passwords = false;
 	bool verify_certificate = true;
 	std::string ca_file{};// empty: the system store
-	std::string cert_file{};// client certificate and key, PEM
+	// Trust anchors from this certificate store instead (Windows: a system
+	// store name such as "Root" or "TrustedPeople"); not with ca_file.
+	std::string ca_store{};
+	// Client certificate and key: PEM files, or a PKCS#12 file (.pfx, .p12:
+	// cert_file alone, with cert_password), or a certificate of the user's
+	// store by its SHA-1 thumbprint (Windows "Personal", exportable key).
+	std::string cert_file{};
 	std::string key_file{};
+	std::string cert_password{};// PKCS#12 only; never saved
+	std::string cert_store{};
 	std::string base_dn{};// empty: the root DSE's namingContexts
 };
 

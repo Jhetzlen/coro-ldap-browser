@@ -4,15 +4,15 @@ import "fonts/Inter-SemiBold.ttf";
 import "fonts/JetBrainsMono-Regular.ttf";
 import { ListView, Palette, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
-import { Avatar, Banner, Button, Card, Checkbox, Chip, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
+import { Avatar, Banner, Button, Card, Checkbox, Chip, Dropdown, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
 
-import { Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection, CompareRow, AttributeDiff } from "state.slint";
+import { Browser, Clipboard, ConnectionInfo, DropChoice, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection, CompareRow, AttributeDiff } from "state.slint";
 import { EditActions, PendingPanel, Dialogs, AttributeEditor } from "editing.slint";
 import { LivePane } from "live.slint";
 import { SchemaPage, ServerPage } from "server.slint";
 import { ComparePage } from "compare.slint";
 
-export { Theme, Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection, CompareRow, AttributeDiff }
+export { Theme, Browser, Clipboard, ConnectionInfo, DropChoice, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection, CompareRow, AttributeDiff }
 
 // ---------------------------------------------------------------- sidebar
 
@@ -34,6 +34,7 @@ component ConnectionRow inherits Rectangle {
     in property <ConnectionInfo> info;
     in property <bool> active;
     callback selected();
+    callback activated();// double-click
     callback closed();
     height: 48px;
     border-radius: Theme.radius-md;
@@ -47,6 +48,7 @@ component ConnectionRow inherits Rectangle {
     area := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.selected(); }
+        double-clicked => { root.activated(); }
     }
     HorizontalLayout {
         padding-left: 8px;
@@ -150,6 +152,7 @@ component Sidebar inherits Rectangle {
             info: c;
             active: Browser.page == 2 && c.tab >= 0 && c.tab == Browser.active;
             selected => { Browser.sidebar-selected(i); }
+            activated => { Browser.sidebar-activated(i); }
             closed => { Browser.sidebar-closed(i); }
         }
         Rectangle {
@@ -407,6 +410,75 @@ component FormSection inherits VerticalLayout {
     @children
 }
 
+// The trust anchors: Windows default, a PEM file, or a certificate store.
+component CaPicker inherits VerticalLayout {
+    spacing: 10px;
+    Field {
+        label: "Trusted certificate authorities";
+        Dropdown {
+            items: Browser.ca-choices;
+            selected: Browser.form-ca-key;
+            label: Browser.ca-label;
+            detail: Browser.ca-detail;
+            picked(key) => { Browser.ca-picked(key); }
+        }
+    }
+    if Browser.form-ca-key == "file:": Field {
+        label: "CA certificates file (PEM)";
+        TextField {
+            text <=> Browser.form-ca-file;
+            mono: true;
+            placeholder: Browser.windows ? "C:\\certs\\corp-ca.pem" : "/etc/ssl/certs/my-ca.pem";
+        }
+    }
+}
+
+// The client certificate: none, a file (PEM pair or PKCS#12), or one of the
+// user's personal certificates.
+component ClientCertPicker inherits VerticalLayout {
+    in property <string> title;
+    spacing: 10px;
+    Field {
+        label: root.title;
+        error: Browser.form-errors.tls;
+        Dropdown {
+            items: Browser.cert-choices;
+            selected: Browser.form-cert-key;
+            label: Browser.cert-label;
+            detail: Browser.cert-detail;
+            invalid: Browser.form-errors.tls != "";
+            picked(key) => { Browser.cert-picked(key); }
+        }
+    }
+    if Browser.form-cert-key == "file:": Field {
+        label: "Certificate file (PEM, or .pfx / .p12)";
+        TextField {
+            text <=> Browser.form-cert-file;
+            mono: true;
+            placeholder: "client.pem or client.pfx";
+            invalid: Browser.form-errors.tls != "";
+        }
+    }
+    if Browser.form-cert-key == "file:" && !Browser.is-pkcs12(Browser.form-cert-file): Field {
+        label: "Private key file (PEM)";
+        TextField {
+            text <=> Browser.form-key-file;
+            mono: true;
+            placeholder: "client.key";
+            invalid: Browser.form-errors.tls != "";
+        }
+    }
+    if Browser.form-cert-key == "file:" && Browser.is-pkcs12(Browser.form-cert-file): Field {
+        label: "File password";
+        hint: "Not saved: asked again when connecting.";
+        TextField {
+            text <=> Browser.form-cert-password;
+            password: true;
+            accepted => { Browser.form-submit(); }
+        }
+    }
+}
+
 component ConnectPage inherits Rectangle {
     property <bool> tls: Browser.form-security == 1 || Browser.form-security == 2;
     property <bool> ldapi: Browser.form-security == 3;
@@ -416,13 +488,14 @@ component ConnectPage inherits Rectangle {
     // The advanced options: CA file, client certificate, authorization identity.
     property <bool> has-advanced: root.tls || root.authz-auth;
     // Set away from the default: always shown, no toggle.
-    property <bool> advanced-set: (root.tls && (Browser.form-ca-file != ""
-        || (Browser.form-auth != 2 && (Browser.form-cert-file != "" || Browser.form-key-file != ""))))
+    property <bool> advanced-set: (root.tls && (Browser.form-ca-key != ""
+        || (Browser.form-auth != 2 && Browser.form-cert-key != "")))
         || (root.authz-auth && Browser.form-authz-id != "") || Browser.form-errors.tls != "";
     property <bool> advanced-open;
+    property <bool> deleting;// the delete confirmation is shown
     property <bool> show-advanced: root.advanced-set || root.advanced-open;
     property <string> advanced-summary: root.tls && root.authz-auth ? "certificates, authorization identity"
-        : root.tls ? "CA file, client certificate" : "authorization identity";
+        : root.tls ? "trusted CAs, client certificate" : "authorization identity";
     background: Theme.background;
 
     scroll := ScrollView {
@@ -508,7 +581,9 @@ component ConnectPage inherits Rectangle {
                                 HorizontalLayout {
                                     padding-left: 6px;// under the name's text
                                     Text {
-                                        text: "Name it above; then where the directory is and how to sign in.";
+                                        text: Browser.profile-index >= 0
+                                            ? "A saved connection: change it, then Save or Connect."
+                                            : "Name it above; then where the directory is and how to sign in.";
                                         font-size: Theme.text-md;
                                         color: Theme.text-muted;
                                     }
@@ -592,24 +667,8 @@ component ConnectPage inherits Rectangle {
                             if Browser.form-auth == 2: Hint {
                                 text: root.ldapi ? "SASL EXTERNAL: the server knows you by the socket's peer credentials." : "SASL EXTERNAL: the server knows you by your TLS client certificate.";
                             }
-                            if Browser.form-auth == 2 && root.tls: Field {
-                                label: "Client certificate and key (PEM)";
-                                error: Browser.form-errors.tls;
-                                HorizontalLayout {
-                                    spacing: 12px;
-                                    TextField {
-                                        text <=> Browser.form-cert-file;
-                                        mono: true;
-                                        placeholder: "client.pem";
-                                        invalid: Browser.form-errors.tls != "";
-                                    }
-                                    TextField {
-                                        text <=> Browser.form-key-file;
-                                        mono: true;
-                                        placeholder: "client.key";
-                                        invalid: Browser.form-errors.tls != "";
-                                    }
-                                }
+                            if Browser.form-auth == 2 && root.tls: ClientCertPicker {
+                                title: "Client certificate";
                             }
                             if Browser.form-auth == 1: Field {
                                 label: "Bind DN";
@@ -686,33 +745,9 @@ component ConnectPage inherits Rectangle {
                             }
                             if root.show-advanced: FormSection {
                                 title: "ADVANCED";
-                                if root.tls: Field {
-                                    label: "CA certificates (PEM, optional)";
-                                    hint: Browser.windows ? "Empty: the Windows certificate store (trusted root authorities)." : "Empty: the system's trusted certificates.";
-                                    TextField {
-                                        text <=> Browser.form-ca-file;
-                                        mono: true;
-                                        placeholder: Browser.windows ? "C:\\certs\\corp-ca.pem" : "/etc/ssl/certs/my-ca.pem";
-                                    }
-                                }
-                                if root.tls && Browser.form-auth != 2: Field {
-                                    label: "Client certificate and key (PEM, optional)";
-                                    error: Browser.form-errors.tls;
-                                    HorizontalLayout {
-                                        spacing: 12px;
-                                        TextField {
-                                            text <=> Browser.form-cert-file;
-                                            mono: true;
-                                            placeholder: "client.pem";
-                                            invalid: Browser.form-errors.tls != "";
-                                        }
-                                        TextField {
-                                            text <=> Browser.form-key-file;
-                                            mono: true;
-                                            placeholder: "client.key";
-                                            invalid: Browser.form-errors.tls != "";
-                                        }
-                                    }
+                                if root.tls: CaPicker { }
+                                if root.tls && Browser.form-auth != 2: ClientCertPicker {
+                                    title: "Client certificate (optional)";
                                 }
                                 if root.authz-auth: Field {
                                     label: "Authorization identity (optional)";
@@ -734,8 +769,45 @@ component ConnectPage inherits Rectangle {
                             dismissible: false;
                         }
 
+                        if root.deleting: Rectangle {
+                            border-radius: Theme.radius-md;
+                            background: Theme.danger-soft;
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                Text {
+                                    text: "Delete \"" + Browser.form-name + "\"? Its remembered password goes too.";
+                                    font-size: Theme.text-md;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    text: "Keep it";
+                                    kind: "ghost";
+                                    clicked => { root.deleting = false; }
+                                }
+                                Button {
+                                    text: "Delete";
+                                    kind: "destructive";
+                                    clicked => {
+                                        root.deleting = false;
+                                        Browser.profile-delete-confirmed();
+                                    }
+                                }
+                            }
+                        }
+
                         HorizontalLayout {
                             spacing: 10px;
+                            if Browser.profile-index >= 0 && !Browser.form-busy && !root.deleting: Button {
+                                text: "Delete…";
+                                kind: "danger";
+                                has-icon: true;
+                                icon: Icons.trash;
+                                clicked => { root.deleting = true; }
+                            }
                             if Browser.form-busy: HorizontalLayout {
                                 spacing: 8px;
                                 LoadingDot {
@@ -756,6 +828,12 @@ component ConnectPage inherits Rectangle {
                                 kind: "ghost";
                                 clicked => { Browser.form-cancel(); }
                             }
+                            if Browser.profile-index >= 0: Button {
+                                text: "Save";
+                                kind: "secondary";
+                                enabled: !Browser.form-busy;
+                                clicked => { Browser.profile-saved(); }
+                            }
                             Button {
                                 text: "Connect";
                                 kind: "primary";
@@ -775,7 +853,16 @@ component ConnectPage inherits Rectangle {
 component SecurityBadge inherits Chip {
     in property <int> security;
     in property <bool> icon-only;
-    text: icon-only ? "" : security == 1 ? "TLS" : security == 2 ? "Local socket" : "Not encrypted";
+    // Not encrypted: a click tries to encrypt the connection.
+    in property <bool> upgrading;
+    callback upgrade();
+    text: icon-only ? "" : upgrading ? "Encrypting…" : security == 1 ? "TLS" : security == 2 ? "Local socket"
+        : badge-area.has-hover ? "Not encrypted · Encrypt" : "Not encrypted";
+    badge-area := TouchArea {
+        enabled: root.security == 0 && !root.upgrading;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.upgrade(); }
+    }
     has-icon: true;
     icon: security == 0 ? Icons.unlock : Icons.lock;
     tint: security == 1 ? Theme.success : security == 2 ? Theme.text-secondary : Theme.warning;
@@ -827,6 +914,8 @@ component Header inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         security: root.info.security;
                         icon-only: root.narrow;
+                        upgrading: root.info.busy && Browser.upgrading;
+                        upgrade => { Browser.upgrade-tls(); }
                     }
                     Rectangle {
                         horizontal-stretch: 1;

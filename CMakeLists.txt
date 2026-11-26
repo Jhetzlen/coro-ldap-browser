@@ -15,7 +15,8 @@ set(CORO_LDAP_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../coro-ldap" CACHE PATH
 
 include(FetchContent)
 
-# coro-ldap: the local checkout, else 0.2.0 plus its Windows DLL fix (main @ 8fbf35e).
+# coro-ldap: the local checkout, else 0.2.0 plus its Windows DLL fix and in-memory client
+# certificates (feat/tls-client-pem @ 7ba25ef, Jhetzlen/coro-ldap#1; re-pin once it is merged).
 set(JHETZ_LDAP_BUILD_TESTS OFF)
 set(JHETZ_LDAP_BUILD_EXAMPLES OFF)
 set(JHETZ_LDAP_INSTALL OFF)
@@ -24,7 +25,7 @@ if(EXISTS "${CORO_LDAP_SOURCE_DIR}/CMakeLists.txt")
 else()
     FetchContent_Declare(coro_ldap
         GIT_REPOSITORY https://github.com/Jhetzlen/coro-ldap.git
-        GIT_TAG 8fbf35e8daef71460087646b5484528bc605f1cc
+        GIT_TAG 7ba25efc3feb2250be6214e1c962a188a47cd8cb
         EXCLUDE_FROM_ALL
         SYSTEM
     )
@@ -34,6 +35,7 @@ endif()
 # The LDAP and model layer: no UI, unit-testable without a display.
 add_library(browser_core STATIC
     src/compare.cpp
+    src/cert_store.cpp
     src/connect_params.cpp
     src/directory_schema.cpp
     src/dump.cpp
@@ -67,7 +69,7 @@ endif()
 # Saved passwords: Credential Manager on Windows, the Secret Service (libsecret) elsewhere.
 if(WIN32)
     target_sources(browser_core PRIVATE src/secret_store_wincred.cpp)
-    target_link_libraries(browser_core PRIVATE advapi32)
+    target_link_libraries(browser_core PRIVATE advapi32 crypt32 ncrypt)
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1)
@@ -107,6 +109,21 @@ if(BROWSER_BUILD_GUI)
         if(MSVC)
             target_link_options(coro-ldap-browser PRIVATE /ENTRY:mainCRTStartup)
         endif()
+        # OpenSSL's legacy provider (older .pfx files: RC2, 40-bit), loaded at run
+        # time from the executable's directory; vcpkg puts it in bin/ or debug/bin/.
+        get_filename_component(openssl_prefix "${OPENSSL_INCLUDE_DIR}" DIRECTORY)
+        if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+            set(openssl_bins "${openssl_prefix}/debug/bin" "${openssl_prefix}/bin")
+        else()
+            set(openssl_bins "${openssl_prefix}/bin" "${openssl_prefix}/debug/bin")
+        endif()
+        find_file(BROWSER_OPENSSL_LEGACY legacy.dll HINTS ${openssl_bins} NO_DEFAULT_PATH NO_CACHE)
+        if(BROWSER_OPENSSL_LEGACY)
+            add_custom_command(TARGET coro-ldap-browser POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${BROWSER_OPENSSL_LEGACY}" $<TARGET_FILE_DIR:coro-ldap-browser>)
+        else()
+            message(STATUS "OpenSSL legacy.dll not found: old .pfx files (RC2) will not open")
+        endif()
         # No rpath on Windows: slint_cpp.dll (and any other imported DLL) next to the executable.
         add_custom_command(TARGET coro-ldap-browser POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -125,7 +142,7 @@ if(BROWSER_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(Catch2)
     enable_testing()
-    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp tests/compare_tests.cpp)
+    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp tests/compare_tests.cpp tests/cert_tests.cpp)
     target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain OpenSSL::Crypto)
     target_compile_options(browser_tests PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor,-Wall;-Wextra>")
     add_test(NAME browser_tests COMMAND browser_tests)

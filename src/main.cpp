@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "cert_store.hpp"
 #include "dump.hpp"
 #include "screenshot.hpp"
 #include "win_shell.hpp"
@@ -24,6 +25,7 @@ struct options
 	browser::connect_params params{};
 	std::string name{};
 	bool dump = false;
+	bool list_certificates = false;
 	bool connect = false;
 	std::filesystem::path profiles = browser::default_profiles_path();
 	std::string screenshot{};
@@ -41,9 +43,11 @@ struct options
 		std::cerr << "coro-ldap-browser: " << problem << '\n';
 	}
 	std::cerr << "usage: coro-ldap-browser [URL] [-D binddn] [-w password] [-Y EXTERNAL|SCRAM-SHA-256|NTLM|GSSAPI] [-U user]\n"
-				 "         [-b base] [-Z] [--allow-cleartext] [--insecure] [--ca file] [--cert file --key file]\n"
+				 "         [-b base] [-Z] [--allow-cleartext] [--insecure] [--ca file | --ca-store name]\n"
+				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
+				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|search|edit|new-entry|delete] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|search|edit|new-entry|delete] "
 				 "[--select dn] [--search text] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
@@ -113,6 +117,14 @@ auto parse_args(int argc, char **argv) -> options
 			o.params.cert_file = value();
 		} else if (a == "--key") {
 			o.params.key_file = value();
+		} else if (a == "--cert-password") {
+			o.params.cert_password = value();
+		} else if (a == "--ca-store") {
+			o.params.ca_store = value();
+		} else if (a == "--cert-store") {
+			o.params.cert_store = value();
+		} else if (a == "--list-certificates") {
+			o.list_certificates = true;
 		} else if (a == "--name") {
 			o.name = value();
 		} else if (a == "--profiles") {
@@ -220,9 +232,27 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 		});
 	}
 	const auto browser = [&a]() -> const Browser & { return a.window()->global<Browser>(); };
+	if (o.scene == "upgrade") {
+		// Connected over plain LDAP, then a click on "Not encrypted".
+		steps.emplace_back([browser] { browser().invoke_upgrade_tls(); });
+	}
+	if (o.scene == "settings" || o.scene == "delete-saved") {
+		// Saved, disconnected, then a click on its row: its settings. "settings"
+		// renames it and saves without connecting; "delete-saved" deletes it.
+		steps.emplace_back([browser] { browser().invoke_sidebar_closed(0); });
+		steps.emplace_back([browser] { browser().invoke_sidebar_selected(0); });
+		if (o.scene == "settings") {
+			steps.emplace_back([browser] {
+				browser().set_form_name("Renamed connection");
+				browser().invoke_profile_saved();
+			});
+		} else {
+			steps.emplace_back([browser] { browser().invoke_profile_delete_confirmed(); });
+		}
+	}
 	if (o.scene == "disconnected" || o.scene == "reconnect") {
 		// Saved with the password remembered, then disconnected: the sidebar
-		// keeps its row, offline; "reconnect" clicks it.
+		// keeps its row, offline; "reconnect" double-clicks it.
 		steps.front() = [&a, &o, browser] {
 			a.fill_form(o.params, o.name);
 			browser().set_form_remember_password(true);
@@ -230,7 +260,7 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 		};
 		steps.emplace_back([browser] { browser().invoke_sidebar_closed(0); });
 		if (o.scene == "reconnect") {
-			steps.emplace_back([browser] { browser().invoke_sidebar_selected(0); });
+			steps.emplace_back([browser] { browser().invoke_sidebar_activated(0); });
 		}
 	}
 	if (o.scene == "edit") {
@@ -265,6 +295,23 @@ auto main(int argc, char **argv) -> int
 {
 	browser::win_shell::attach_parent_console();
 	const options o = parse_args(argc, argv);
+	if (o.list_certificates) {
+		std::cout << "Trust stores:\n";
+		for (const auto &s : browser::trust_stores()) {
+			std::cout << std::format("  {:<20} {} ({} certificates)\n", s.name, s.label, s.count);
+		}
+		std::cout << "Personal certificates with a private key:\n";
+		for (const auto &c : browser::client_certificates()) {
+			std::cout << std::format("  {} {}  issuer: {}  expires: {}{}  key: {}\n",
+			  c.thumbprint,
+			  c.subject,
+			  c.issuer,
+			  c.expires,
+			  c.expired ? " (expired)" : "",
+			  c.exportable ? "exportable" : "protected");
+		}
+		return 0;
+	}
 	if (o.dump) {
 		return browser::dump(o.params, std::cout, std::cerr);
 	}
@@ -306,8 +353,9 @@ auto main(int argc, char **argv) -> int
 			steps[next++]();
 			return;
 		}
-		const std::size_t tabs = o.scene == "browse" ? 2 : o.scene == "disconnected" ? 0 : 1;
-		const bool checked = o.scene != "browse" && o.scene != "disconnected" && o.scene != "reconnect";
+		const std::size_t tabs = o.scene == "browse" ? 2 : o.scene == "reconnect" ? 1 : 0;
+		const bool checked = o.scene != "browse" && o.scene != "disconnected" && o.scene != "reconnect"
+		  && o.scene != "settings" && o.scene != "delete-saved";
 		status = browser::headless::save_ppm(o.screenshot) && (checked || a.tab_count() == tabs) ? 0 : 1;
 		std::cout << std::string_view(a.window()->global<Browser>().get_status()) << '\n';
 		slint::quit_event_loop();

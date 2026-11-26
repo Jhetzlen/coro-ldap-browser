@@ -67,6 +67,9 @@ namespace {
 		return {};
 	}
 
+	// The dropdowns' key for "from a file"; "" is the default (or none).
+	constexpr std::string_view file_key = "file:";
+
 	// Typed searches start at this many code points.
 	constexpr std::size_t min_search_letters = 2;
 
@@ -113,6 +116,31 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	b.on_connection_selected([this](int i) { activate(static_cast<std::size_t>(i)); });
 	b.on_connection_closed([this](int i) { close_tab(static_cast<std::size_t>(i)); });
 	b.on_sidebar_selected([this](int row) { sidebar_selected(row); });
+	b.on_sidebar_activated([this](int row) { sidebar_activated(row); });
+	b.on_profile_saved([this] { save_form_profile(); });
+	b.on_profile_delete_confirmed([this] { delete_form_profile(); });
+	b.set_ca_choices(ca_choices_);
+	b.set_cert_choices(cert_choices_);
+	b.on_is_pkcs12([](const slint::SharedString &file) { return is_pkcs12(std::filesystem::path(to_string(file))); });
+	b.on_ca_picked([this](const slint::SharedString &key) {
+		const auto &b = ui_->global<Browser>();
+		b.set_form_ca_key(key);
+		if (key != file_key.data()) {
+			b.set_form_ca_file("");
+		}
+		push_certificate_choices();
+	});
+	b.on_cert_picked([this](const slint::SharedString &key) {
+		const auto &b = ui_->global<Browser>();
+		b.set_form_cert_key(key);
+		if (key != file_key.data()) {
+			b.set_form_cert_file("");
+			b.set_form_key_file("");
+			b.set_form_cert_password("");
+		}
+		b.set_form_errors({});
+		push_certificate_choices();
+	});
 	b.on_sidebar_closed([this](int row) { sidebar_closed(row); });
 	b.on_new_connection([this] { new_connection(); });
 	b.on_form_submit([this] { submit(); });
@@ -151,6 +179,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	}));
 	b.on_tree_key(with_active([this](const auto &t, const slint::SharedString &key) { tree_key(t, to_string(key)); }));
 	b.on_refresh(with_active([this](const auto &t) { refresh(t); }));
+	b.on_upgrade_tls(with_active([this](const auto &t) { upgrade_tls(t); }));
 	b.on_reveal([this](const slint::SharedString &dn) { reveal(to_string(dn)); });
 	b.on_run_search([this](bool typed) { search(typed); });
 	b.on_attribute_filter_changed(with_active([this](const auto &t) {
@@ -214,7 +243,13 @@ auto app::shown(const tab &t) const -> bool
 	return a.get() == &t && ui_->global<Browser>().get_page() == page_browse;
 }
 
-void app::set_page(int page) { ui_->global<Browser>().set_page(page); }
+void app::set_page(int page)
+{
+	ui_->global<Browser>().set_page(page);
+	if (page == page_form) {
+		load_certificates();
+	}
+}
 
 void app::show(const tab &t)
 {
@@ -942,6 +977,8 @@ auto app::close_requested() -> slint::CloseRequestResponse
 auto app::read_form() const -> connect_params
 {
 	const auto &b = ui_->global<Browser>();
+	const std::string ca_key = to_string(b.get_form_ca_key());
+	const std::string cert_key = to_string(b.get_form_cert_key());
 	return {
 		.security = static_cast<transport>(std::clamp(b.get_form_security(), 0, 3)),
 		.host = to_string(b.get_form_host()),
@@ -953,9 +990,12 @@ auto app::read_form() const -> connect_params
 		.password = to_string(b.get_form_password()),
 		.allow_cleartext_passwords = b.get_form_allow_cleartext(),
 		.verify_certificate = b.get_form_verify(),
-		.ca_file = to_string(b.get_form_ca_file()),
-		.cert_file = to_string(b.get_form_cert_file()),
-		.key_file = to_string(b.get_form_key_file()),
+		.ca_file = ca_key == file_key ? to_string(b.get_form_ca_file()) : std::string(),
+		.ca_store = ca_key == file_key ? std::string() : ca_key,
+		.cert_file = cert_key == file_key ? to_string(b.get_form_cert_file()) : std::string(),
+		.key_file = cert_key == file_key ? to_string(b.get_form_key_file()) : std::string(),
+		.cert_password = cert_key == file_key ? to_string(b.get_form_cert_password()) : std::string(),
+		.cert_store = cert_key == file_key ? std::string() : cert_key,
 		.base_dn = to_string(b.get_form_base_dn()),
 	};
 }
@@ -977,6 +1017,12 @@ void app::fill_form(const connect_params &p, std::string_view name)
 	b.set_form_ca_file(slint::SharedString(p.ca_file));
 	b.set_form_cert_file(slint::SharedString(p.cert_file));
 	b.set_form_key_file(slint::SharedString(p.key_file));
+	b.set_form_cert_password(slint::SharedString(p.cert_password));
+	b.set_form_ca_key(slint::SharedString(
+	  !p.ca_store.empty() ? p.ca_store : !p.ca_file.empty() ? std::string(file_key) : std::string()));
+	b.set_form_cert_key(slint::SharedString(
+	  !p.cert_store.empty() ? p.cert_store : !p.cert_file.empty() ? std::string(file_key) : std::string()));
+	push_certificate_choices();
 	b.set_form_base_dn(slint::SharedString(p.base_dn));
 	b.set_form_errors({});
 	b.set_form_message("");
@@ -1058,6 +1104,9 @@ void app::submit()
 	b.set_form_message("");
 	const std::string name = to_string(b.get_form_name());
 	const bool save = b.get_form_save();
+	const int index = b.get_profile_index();
+	const std::string previous =
+	  index >= 0 && static_cast<std::size_t>(index) < profiles_.size() ? profiles_[static_cast<std::size_t>(index)].name : std::string();
 	const bool remember = save && b.get_form_remember_password() && needs_password(p.auth);
 
 	auto t = std::make_shared<tab>();
@@ -1079,7 +1128,7 @@ void app::submit()
 		  s = std::make_unique<session>(std::move(*opened));
 		  return std::pair{ s->roots(), s->schema() };
 	  },
-	  [this, p, name, save, remember](const std::shared_ptr<tab> &t,
+	  [this, p, name, save, remember, previous](const std::shared_ptr<tab> &t,
 		ldap::result<std::pair<std::vector<std::string>, std::shared_ptr<const directory_schema>>> roots) {
 		  const auto &b = ui_->global<Browser>();
 		  connecting_.reset();
@@ -1103,7 +1152,7 @@ void app::submit()
 		  t->schema = roots->second;
 		  connected(t, roots->first);
 		  if (save) {
-			  save_profile(t, p, name.empty() ? t->title : name, remember);
+			  save_profile(t, previous, p, name.empty() ? t->title : name, remember);
 		  }
 	  });
 }
@@ -1207,45 +1256,140 @@ void app::delete_profile(int index)
 	}
 }
 
-void app::save_profile(const std::shared_ptr<tab> &t, const connect_params &p, std::string name, bool remember)
+void app::save_profile(
+  const std::shared_ptr<tab> &t, const std::string &previous, const connect_params &p, std::string name, bool remember)
 {
-	profile saved{ .name = std::move(name), .params = p, .remember_password = remember };
-	saved.params.password.clear();
-	const auto same = std::ranges::find(profiles_, saved.name, &profile::name);
-	std::optional<secret_id> stale;
-	if (same != profiles_.end()) {
-		if (same->remember_password && (!remember || secret_for(same->params) != secret_for(p))) {
-			stale = secret_for(same->params);
+	auto stored = store_profile(previous, p, name, remember, [this, weak = std::weak_ptr<tab>(t)](std::string error) {
+		if (const auto t = weak.lock()) {
+			set_status(*t, "Connected; the password was not saved", true, std::move(error));
 		}
-		*same = saved;
+	});
+	if (!stored) {
+		set_status(*t, std::format("Connected, but the connection was not saved: {}", stored.error()), true);
+	}
+}
+
+auto app::store_profile(const std::string &previous,
+  const connect_params &p,
+  const std::string &name,
+  bool remember,
+  std::function<void(std::string)> secret_failed) -> std::expected<void, std::string>
+{
+	auto slot = previous.empty() ? profiles_.end() : std::ranges::find(profiles_, previous, &profile::name);
+	const auto clash = std::ranges::find(profiles_, name, &profile::name);
+	if (slot == profiles_.end()) {
+		slot = clash;
+	} else if (clash != profiles_.end() && clash != slot) {
+		return std::unexpected(std::format("Another saved connection is already named \"{}\"", name));
+	}
+	profile saved{ .name = name, .params = p, .remember_password = remember };
+	saved.params.password.clear();
+	saved.params.cert_password.clear();
+	const auto id = secret_for(p);
+	// Remembered but not typed again: the stored password stays, if it is
+	// still this server's and identity's.
+	const bool store = remember && !p.password.empty();
+	std::optional<secret_id> stale;
+	if (slot != profiles_.end() && slot->remember_password) {
+		const auto old = secret_for(slot->params);
+		if (!remember || old != id) {
+			stale = old;
+		}
+	}
+	const auto before = profiles_;
+	if (slot != profiles_.end()) {
+		*slot = saved;
 	} else {
 		profiles_.push_back(saved);
 	}
 	if (auto written = save_profiles(profiles_file_, profiles_); !written) {
-		set_status(*t, std::format("Connected, but the connection was not saved: {}", written.error()), true);
+		profiles_ = before;
+		return std::unexpected(written.error());
 	}
 	push_profiles();
-	if (!remember && !stale) {
-		return;
+	if (!store && !stale) {
+		return {};
 	}
 	++secret_jobs_;
-	secrets_worker_.post(
-	  [this, weak = std::weak_ptr<tab>(t), id = secret_for(p), password = p.password, remember, stale] {
-		  std::expected<void, std::string> done{};
-		  if (stale) {
-			  (void)secrets_->erase(*stale);
-		  }
-		  if (remember) {
-			  done = secrets_->store(id, password);
-		  }
-		  slint::invoke_from_event_loop([this, weak, done = std::move(done)] {
-			  --secret_jobs_;
-			  const auto t = weak.lock();
-			  if (t && !done) {
-				  set_status(*t, "Connected; the password was not saved", true, done.error());
-			  }
-		  });
-	  });
+	secrets_worker_.post([this, id, password = p.password, store, stale, secret_failed = std::move(secret_failed)] {
+		std::expected<void, std::string> done{};
+		if (stale) {
+			(void)secrets_->erase(*stale);
+		}
+		if (store) {
+			done = secrets_->store(id, password);
+		}
+		slint::invoke_from_event_loop([this, done = std::move(done), secret_failed] {
+			--secret_jobs_;
+			if (!done && secret_failed) {
+				secret_failed(done.error());
+			}
+		});
+	});
+	return {};
+}
+
+void app::save_form_profile()
+{
+	const auto &b = ui_->global<Browser>();
+	const int index = b.get_profile_index();
+	if (connecting_ || index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
+		return;
+	}
+	const auto p = read_form();
+	auto errors = validate(p);
+	errors.password.clear();// saved without it, asked when connecting
+	b.set_form_errors({
+	  .auth = slint::SharedString(errors.auth),
+	  .base_dn = slint::SharedString(errors.base_dn),
+	  .bind_dn = slint::SharedString(errors.bind_dn),
+	  .host = slint::SharedString(errors.host),
+	  .password = "",
+	  .port = slint::SharedString(errors.port),
+	  .tls = slint::SharedString(errors.tls),
+	  .username = slint::SharedString(errors.username),
+	});
+	b.set_form_details("");
+	if (!errors.ok()) {
+		b.set_form_message("Please fix the fields marked above.");
+		return;
+	}
+	const std::string typed = to_string(b.get_form_name());
+	const std::string name = typed.empty() ? connection_title(p, "") : typed;
+	const bool remember = b.get_form_remember_password() && needs_password(p.auth);
+	const std::string previous = profiles_[static_cast<std::size_t>(index)].name;
+	auto stored = store_profile(previous, p, name, remember, [this](std::string error) {
+		const auto &b = ui_->global<Browser>();
+		b.set_form_message("Saved, but the password was not");
+		b.set_form_details(slint::SharedString(error));
+	});
+	if (!stored) {
+		b.set_form_message(slint::SharedString(stored.error()));
+		return;
+	}
+	const auto at = std::ranges::find(profiles_, name, &profile::name);
+	b.set_profile_index(static_cast<int>(at - profiles_.begin()));
+	b.set_form_name(slint::SharedString(name));
+	b.set_form_message("");
+	b.set_toast(slint::SharedString(std::format("\"{}\" saved", name)));
+}
+
+void app::delete_form_profile()
+{
+	const auto &b = ui_->global<Browser>();
+	const int index = b.get_profile_index();
+	if (connecting_ || index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
+		return;
+	}
+	const std::string name = profiles_[static_cast<std::size_t>(index)].name;
+	delete_profile(index);
+	reset_form();
+	b.set_toast(slint::SharedString(std::format("\"{}\" deleted", name)));
+	if (const auto a = active()) {
+		show(*a);
+	} else {
+		show_welcome();
+	}
 }
 
 void app::sidebar_selected(int row)
@@ -1256,7 +1400,18 @@ void app::sidebar_selected(int row)
 	const auto info = *sidebar_model_->row_data(static_cast<std::size_t>(row));
 	if (info.tab >= 0) {
 		activate(static_cast<std::size_t>(info.tab));
-	} else if (info.offline && !info.busy) {
+	} else if (info.offline && !info.busy && !connecting_) {
+		open_profile(info.profile);// its settings, to change, save, delete or connect
+	}
+}
+
+void app::sidebar_activated(int row)
+{
+	if (row < 0 || static_cast<std::size_t>(row) >= sidebar_model_->row_count()) {
+		return;
+	}
+	const auto info = *sidebar_model_->row_data(static_cast<std::size_t>(row));
+	if (info.offline && !info.busy) {
 		reconnect(info.profile);
 	}
 }
@@ -1334,4 +1489,153 @@ void app::connect_saved(int index, std::string password)
 	}
 }
 
+void app::load_certificates()
+{
+	++secret_jobs_;
+	secrets_worker_.post([this] {
+		auto stores = trust_stores();
+		auto certificates = client_certificates();
+		slint::invoke_from_event_loop([this, stores = std::move(stores), certificates = std::move(certificates)] {
+			--secret_jobs_;
+			trust_stores_ = stores;
+			client_certificates_ = certificates;
+			certificates_loaded_ = true;
+			push_certificate_choices();
+		});
+	});
+}
+
+void app::push_certificate_choices()
+{
+	const auto &b = ui_->global<Browser>();
+	const auto choice = [](std::string_view key, std::string_view label, std::string_view detail, bool enabled = true) {
+		return DropChoice{
+			.key = slint::SharedString(key),
+			.label = slint::SharedString(label),
+			.detail = slint::SharedString(detail),
+			.enabled = enabled,
+		};
+	};
+
+	std::vector<DropChoice> cas;
+	cas.push_back(choice("",
+	  on_windows ? "Windows default" : "System default",
+	  on_windows ? "The authorities Windows trusts, checked as Windows does" : "The system's trusted certificates"));
+	cas.push_back(choice(file_key, "A PEM file…", "CA certificates in a file"));
+	for (const auto &store : trust_stores_) {
+		cas.push_back(choice(store.name,
+		  store.label,
+		  std::format("Store \"{}\" · {} certificate{}", store.name, store.count, store.count == 1 ? "" : "s")));
+	}
+
+	std::vector<DropChoice> certs;
+	certs.push_back(choice("", "None", ""));
+	certs.push_back(choice(file_key, "A file…", "PEM certificate and key, or .pfx / .p12"));
+	std::size_t protected_keys = 0;
+	for (const auto &c : client_certificates_) {
+		std::string detail = std::format("{} · expires {}", c.issuer, c.expires);
+		if (c.expired) {
+			detail += " (expired)";
+		}
+		if (!c.exportable) {
+			detail += " · key protected, cannot be used";
+			++protected_keys;
+		}
+		certs.push_back(choice(c.thumbprint, c.subject, detail, c.exportable));
+	}
+
+	// The labels shown for the current choices.
+	const std::string ca_key = to_string(b.get_form_ca_key());
+	const auto ca = std::ranges::find(cas, slint::SharedString(ca_key), &DropChoice::key);
+	if (ca != cas.end()) {
+		b.set_ca_label(ca->label);
+		b.set_ca_detail(ca->detail);
+	} else {
+		b.set_ca_label(slint::SharedString(std::format("Store \"{}\"", ca_key)));
+		b.set_ca_detail(certificates_loaded_ ? "Not found on this computer" : "");
+	}
+	const std::string cert_key = to_string(b.get_form_cert_key());
+	const auto cert = std::ranges::find(certs, slint::SharedString(cert_key), &DropChoice::key);
+	if (cert != certs.end()) {
+		b.set_cert_label(cert->label);
+		b.set_cert_detail(cert->detail);
+	} else {
+		b.set_cert_label("A personal certificate");
+		b.set_cert_detail(
+		  certificates_loaded_ ? slint::SharedString(std::format("{} · not in your personal store", cert_key)) : "");
+	}
+	if (protected_keys > 0) {
+		certs.push_back(choice("-",
+		  std::format("{} certificate{} with a protected key", protected_keys, protected_keys == 1 ? "" : "s"),
+		  "Smart card, TPM or non-exportable keys: not supported yet",
+		  false));
+	}
+	assign(*ca_choices_, std::move(cas));
+	assign(*cert_choices_, std::move(certs));
+}
+
+void app::upgrade_tls(const std::shared_ptr<tab> &t)
+{
+	const auto &b = ui_->global<Browser>();
+	if (t->params.security != transport::plain || b.get_upgrading()) {
+		return;
+	}
+	auto base = t->params;
+	base.password = t->password;
+	auto start_tls = base;
+	start_tls.security = transport::start_tls;
+	std::optional<connect_params> ldaps;
+	if (base.port.empty() || base.port == "389") {
+		ldaps = base;
+		ldaps->security = transport::ldaps;
+		ldaps->port.clear();
+	}
+	b.set_upgrading(true);
+	set_status(*t, "Encrypting the connection…");
+	run(
+	  t,
+	  [start_tls, ldaps](std::unique_ptr<session> &s) -> std::expected<connect_params, std::string> {
+		  auto opened = session::open(start_tls);
+		  if (opened) {
+			  s = std::make_unique<session>(std::move(*opened));
+			  return start_tls;
+		  }
+		  std::string why = "StartTLS: " + explain(opened.error()).summary;
+		  if (ldaps) {
+			  auto secure = session::open(*ldaps);
+			  if (secure) {
+				  s = std::make_unique<session>(std::move(*secure));
+				  return *ldaps;
+			  }
+			  why += "\nLDAPS (port 636): " + explain(secure.error()).summary;
+		  }
+		  return std::unexpected(why);
+	  },
+	  [this](const std::shared_ptr<tab> &t, std::expected<connect_params, std::string> used) {
+		  const auto &b = ui_->global<Browser>();
+		  b.set_upgrading(false);
+		  if (!used) {
+			  set_status(*t, std::format("Connected as {}", identity(t->params)));
+			  set_status(*t, "Could not encrypt the connection: it stays as it was", true, used.error());
+			  return;
+		  }
+		  const std::string how = used->security == transport::start_tls ? "StartTLS" : "LDAPS";
+		  t->params = *used;
+		  t->params.password.clear();
+		  t->error.clear();
+		  t->details.clear();
+		  // A saved connection stays encrypted next time; a remembered
+		  // password follows the new address.
+		  bool saved = false;
+		  if (const auto it = std::ranges::find(profiles_, t->title, &profile::name); it != profiles_.end()) {
+			  auto stored = store_profile(t->title, *used, t->title, it->remember_password, {});
+			  saved = stored.has_value();
+		  }
+		  set_status(*t, std::format("Connection encrypted with {}{}", how, saved ? "; the saved connection now uses it" : ""));
+		  b.set_toast(slint::SharedString(std::format("Encrypted with {}", how)));
+		  refresh_tabs();
+	  });
+}
+
 }// namespace browser
+

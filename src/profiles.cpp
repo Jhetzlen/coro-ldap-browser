@@ -106,6 +106,10 @@ namespace {
 			c.verify_certificate = flag;
 		} else if (key == "ca_file") {
 			c.ca_file = std::move(value);
+		} else if (key == "ca_store") {
+			c.ca_store = std::move(value);
+		} else if (key == "cert_store") {
+			c.cert_store = std::move(value);
 		} else if (key == "cert_file") {
 			c.cert_file = std::move(value);
 		} else if (key == "key_file") {
@@ -198,6 +202,8 @@ auto save_profiles(const std::filesystem::path &file, const std::vector<profile>
 			line("allow_cleartext", c.allow_cleartext_passwords ? "1" : "0");
 			line("verify_certificate", c.verify_certificate ? "1" : "0");
 			line("ca_file", c.ca_file);
+			line("ca_store", c.ca_store);
+			line("cert_store", c.cert_store);
 			line("cert_file", c.cert_file);
 			line("key_file", c.key_file);
 			line("base_dn", c.base_dn);

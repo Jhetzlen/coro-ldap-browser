@@ -166,7 +166,7 @@ cmake --build build -j6
 ```
 
 coro-ldap comes from `../coro-ldap` if that checkout exists
-(`-DCORO_LDAP_SOURCE_DIR=...` to change it), else from GitHub (0.2.0 plus its Windows DLL fix, commit 8fbf35e); a local checkout must be that version or later.
+(`-DCORO_LDAP_SOURCE_DIR=...` to change it), else from GitHub (commit 7ba25ef: 0.2.0, its Windows DLL fix and in-memory client certificates, Jhetzlen/coro-ldap#1); a local checkout must have those.
 `-DBROWSER_BUILD_GUI=OFF` builds only the model layer and its tests, without Slint.
 
 ## Run
