@@ -195,3 +195,17 @@ TEST_CASE("entry_edit is dirty until its edits are discarded or committed")
 	CHECK_FALSE(e.dirty());
 	CHECK(e.attributes().size() == entry_edit(person(), schema()).attributes().size());
 }
+
+TEST_CASE("a restored entry leaves operational attributes to the server")
+{
+	ldap::entry copy;
+	copy.dn = "cn=x,dc=org";
+	for (const auto *name : { "objectClass", "cn", "entryUUID", "createTimestamp", "sn" }) {
+		copy.attributes.emplace_back(ldap::attribute::unchecked(name), std::initializer_list<std::string_view>{ "v" });
+	}
+	const auto attrs = restore_attributes(copy, nullptr);
+	REQUIRE(attrs.size() == 3);
+	CHECK(attrs[0].name == "objectClass");
+	CHECK(attrs[1].name == "cn");
+	CHECK(attrs[2].name == "sn");
+}

@@ -94,6 +94,12 @@ enum class entry_template : std::uint8_t { person, group, unit, custom };
 [[nodiscard]] auto child_dn(std::string_view rdn_type, std::string_view rdn_value, std::string_view parent)
   -> std::string;
 
+// What re-adds a deleted entry from its copy: objectClass first, then the
+// user attributes a client may write (operational and NO-USER-MODIFICATION
+// ones, by the schema or by name, left out).
+[[nodiscard]] auto restore_attributes(const ldap::entry &copy, const directory_schema *schema)
+  -> std::vector<edit_attribute>;
+
 // The AddRequest attributes: objectClass first, empty values dropped.
 [[nodiscard]] auto add_attributes(const std::vector<std::string> &object_classes,
   const std::vector<edit_attribute> &fields) -> std::vector<edit_attribute>;

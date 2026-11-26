@@ -115,6 +115,7 @@ export struct LiveRow {
     kind: int,
     more: int,// changed attributes not shown
     old-dn: string,
+    serial: int,// the event's number, for live-open and live-reveal
     time: string,
     title: string,
 }
@@ -234,6 +235,13 @@ export global Browser {
     in property <string> groups-summary;
     in property <string> groups-note;
     callback entry-view-changed();
+    // A deleted entry shown from the live feed's last copy: read only
+    in property <bool> entry-deleted;
+    in property <string> entry-deleted-note;
+    in property <bool> can-restore;// edit mode, and a copy to re-add
+    in property <[Choice]> restore-groups;
+    callback restore-group-toggled(string);
+    callback restore-entry();
 
     // Editing
     in property <bool> editing;
@@ -252,7 +260,8 @@ export global Browser {
     callback reload-entry();
 
     // Dialogs: "", "new-entry", "rename", "move", "delete", "password", "file", "add-attribute",
-    // "unsaved" (pending edits before leaving the entry: Apply / Discard / Cancel), "export", "import"
+    // "unsaved" (pending edits before leaving the entry: Apply / Discard / Cancel), "export", "import",
+    // "restore" (a deleted entry re-added from its copy)
     in property <string> dialog;
     in property <string> dialog-error;
     in property <bool> dialog-busy;
@@ -354,7 +363,8 @@ export global Browser {
     callback live-pause-toggled();
     callback live-clear();
     callback live-export();
-    callback live-open(string);
+    callback live-open(int);// an event's serial: its entry, or the deleted entry's last copy
+    callback live-reveal(int);
 
     // Copy requests, carried out by the window
     in-out property <string> copy-text;

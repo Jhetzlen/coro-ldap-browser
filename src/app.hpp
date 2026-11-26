@@ -123,6 +123,11 @@ class app
 	void rebuild_live(tab &t);
 	void export_live(tab &t);
 	void flash(const std::shared_ptr<tab> &t, const std::string &dn);
+	// A live event's entry: where it is now, or its last copy once deleted.
+	void open_live_event(const std::shared_ptr<tab> &t, std::uint64_t serial, bool reveal);
+	void show_deleted(const std::shared_ptr<tab> &t, const live_event &deletion, std::vector<lost_membership> lost);
+	void push_deleted(const tab &t);
+	void restore_entry(const std::shared_ptr<tab> &t);
 	void refresh_tabs();
 	void set_status(tab &t, std::string text, bool error = false, std::string details = {});
 	void fail(tab &t, const ldap::error &e);
@@ -174,6 +179,8 @@ class app
 	std::string file_attribute_{};
 	int file_index_ = -1;
 	std::vector<std::string> delete_list_{};
+	// The restore dialog: the memberships to re-add, and whether each is chosen.
+	std::vector<std::pair<lost_membership, bool>> restore_groups_{};
 	// The "unsaved" dialog: whose edits, and what to do once they are settled.
 	std::weak_ptr<tab> guarded_{};
 	std::function<void(const std::shared_ptr<tab> &)> after_guard_{};

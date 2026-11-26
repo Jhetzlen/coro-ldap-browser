@@ -893,6 +893,38 @@ component AddAttributeDialog inherits VerticalLayout {
     }
 }
 
+// Re-adds a deleted entry from the live feed's copy, and the memberships it lost.
+component RestoreDialog inherits VerticalLayout {
+    spacing: 14px;
+    DialogHeader {
+        title: "Restore " + Browser.target-label;
+        subtitle: Browser.target-dn;
+        icon: Icons.undo;
+    }
+    Text {
+        text: "Adds the entry again with the user attributes the live feed saw last. Operational attributes (entryUUID, timestamps…) are left to the server; the password is kept only if the feed could read it.";
+        color: Theme.text-secondary;
+        wrap: word-wrap;
+    }
+    if Browser.restore-groups.length > 0: Text {
+        text: "Also re-add to \{Browser.restore-groups.length} " + (Browser.restore-groups.length == 1 ? "group" : "groups") + " that dropped it when it was deleted:";
+        font-weight: 600;
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    if Browser.restore-groups.length > 0: ChoiceList {
+        height: min(Browser.restore-groups.length * 42px + 8px, 220px);
+        items: Browser.restore-groups;
+        checks: true;
+        picked(name) => { Browser.restore-group-toggled(name); }
+    }
+    if Browser.dialog-error != "": DialogError { }
+    DialogFooter {
+        action: "Restore";
+        act => { Browser.restore-entry(); }
+    }
+}
+
 // Pending edits before leaving the entry: apply them, drop them, or stay.
 component UnsavedDialog inherits VerticalLayout {
     spacing: 14px;
@@ -1192,6 +1224,7 @@ export component Dialogs inherits Rectangle {
             if Browser.dialog == "file": FileDialog { }
             if Browser.dialog == "add-attribute": AddAttributeDialog { }
             if Browser.dialog == "unsaved": UnsavedDialog { }
+            if Browser.dialog == "restore": RestoreDialog { }
             if Browser.dialog == "export": ExportDialog { }
             if Browser.dialog == "import": ImportDialog { }
         }

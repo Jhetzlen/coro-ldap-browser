@@ -156,6 +156,21 @@ void app::run_export(const std::shared_ptr<tab> &t)
 		b.set_dialog_error("Type the path of the file to write");
 		return;
 	}
+	if (scope == 0 && t->deleted && same_dn(dialog_dn_, t->deleted->dn)) {
+		if (!t->deleted->copy) {
+			b.set_dialog_error("The live feed kept no copy of this deleted entry");
+			return;
+		}
+		const std::vector<ldap::entry> copy{ to_entry(*t->deleted->copy) };
+		const std::span<const ldap::entry> entries(copy);
+		if (!write_bytes(path, csv ? to_csv(entries) : to_ldif(entries))) {
+			b.set_dialog_error(slint::SharedString(std::format("Could not write {}", path)));
+			return;
+		}
+		close_dialog();
+		set_status(*t, std::format("Exported the deleted entry's copy to {}", path));
+		return;
+	}
 	std::vector<std::string> dns;
 	if (scope == 2) {
 		for (std::size_t i = 0; i < t->result_model->row_count(); ++i) {

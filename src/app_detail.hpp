@@ -104,6 +104,7 @@ struct live_view
 	std::deque<live_event> events{};// newest first
 	std::array<int, change_kinds> counts{};
 	live_filter filter{};
+	std::uint64_t next_serial = 1;
 	bool paused = false;
 	int unseen = 0;
 	std::string base{};
@@ -187,6 +188,16 @@ struct app::tab
 	std::string groups_summary{};
 	std::string groups_note{};
 	std::shared_ptr<slint::VectorModel<GroupRow>> group_model = std::make_shared<slint::VectorModel<GroupRow>>();
+
+	// A deleted entry shown from the live feed's copy
+	struct deleted_view
+	{
+		std::string dn{};
+		std::string note{};
+		std::optional<cached_entry> copy{};
+		std::vector<lost_membership> memberships{};
+	};
+	std::optional<deleted_view> deleted{};
 
 	live_view live{};
 	std::set<std::string> flashing{};// tree rows highlighted for a moment

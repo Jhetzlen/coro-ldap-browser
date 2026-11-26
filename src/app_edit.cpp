@@ -317,6 +317,7 @@ void app::toggle_editing(const std::shared_ptr<tab> &t)
 	t->conflict = false;
 	push_attributes(*t);
 	push_edit(*t);
+	push_deleted(*t);
 }
 
 void app::leave_entry(const std::shared_ptr<tab> &t, std::function<void(const std::shared_ptr<tab> &)> proceed)
@@ -501,6 +502,18 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 		b.set_file_path("");
 		b.set_file_has_preview(false);
 		b.set_file_info("");
+	} else if (kind == "restore") {
+		restore_groups_.clear();
+		std::vector<Choice> rows;
+		if (t->deleted) {
+			for (const auto &m : t->deleted->memberships) {
+				restore_groups_.emplace_back(m, true);
+				rows.push_back({ .checked = true,
+				  .detail = slint::SharedString(std::format("{}: {}", m.attribute, m.value)),
+				  .name = slint::SharedString(m.group) });
+			}
+		}
+		b.set_restore_groups(std::make_shared<slint::VectorModel<Choice>>(std::move(rows)));
 	} else if (kind == "add-attribute") {
 		push_addable(*t);
 	} else if (kind == "export") {

@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <span>
 #include <string>
@@ -65,7 +66,40 @@ struct live_event
 	std::string old_dn{};// renamed: the DN before
 	entry_kind entry = entry_kind::other;
 	std::vector<attribute_change> changes{};
+	// deleted: the entry as last seen, if it was cached
+	std::optional<cached_entry> snapshot{};
+	std::uint64_t serial = 0;// the timeline's own numbering, from 1
 };
+
+// Where an event's entry is now: its DN after later renames, or deleted.
+struct event_target
+{
+	std::string dn{};
+	bool deleted = false;
+	const live_event *deletion = nullptr;// the delete event, when deleted
+};
+
+// For the event numbered `serial` in `newest_first`; nullopt if not there.
+[[nodiscard]] auto resolve_target(const std::deque<live_event> &newest_first, std::uint64_t serial)
+  -> std::optional<event_target>;
+
+// A group's value naming the deleted entry, dropped by a modify close to the
+// delete (by hand, or by referential integrity).
+struct lost_membership
+{
+	std::string group{};
+	std::string attribute{};// member, uniqueMember or memberUid
+	std::string value{};
+};
+
+inline constexpr std::chrono::seconds membership_window{ 60 };
+
+[[nodiscard]] auto lost_memberships(const std::deque<live_event> &newest_first,
+  const live_event &deletion,
+  std::chrono::seconds window = membership_window) -> std::vector<lost_membership>;
+
+// A cached entry as an ldap::entry, for the entry view and LDIF.
+[[nodiscard]] auto to_entry(const cached_entry &e) -> ldap::entry;
 
 // The content of a syncrepl search, by entryUUID. A refresh with nothing
 // cached and no cookie only fills the cache; any later one, and the persist

@@ -1483,13 +1483,48 @@ component EntryCard inherits Card {
                     }
                 }
             }
-            if !Browser.editing: Button {
+            if !Browser.editing && !Browser.entry-deleted: Button {
                 y: 0px;
                 text: "Show in tree";
                 kind: "secondary";
                 has-icon: true;
                 icon: Icons.network;
                 clicked => { Browser.reveal(Browser.selected-dn); }
+            }
+        }
+        if Browser.entry-deleted: Rectangle {
+            height: deleted-row.preferred-height;
+            border-radius: Theme.radius-md;
+            background: Theme.danger-soft;
+            border-width: 1px;
+            border-color: Theme.danger.with-alpha(0.3);
+            deleted-row := HorizontalLayout {
+                padding: 10px;
+                padding-left: 12px;
+                spacing: 10px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    source: Icons.trash;
+                    tint: Theme.danger;
+                }
+                Text {
+                    text: Browser.entry-deleted-note + (Browser.editing ? "" : ". Read only: press Edit to restore it.");
+                    font-size: Theme.text-sm;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if Browser.can-restore: Button {
+                    y: (parent.height - self.height) / 2;
+                    height: 30px;
+                    font-size: Theme.text-sm;
+                    kind: "primary";
+                    text: "Restore…";
+                    has-icon: true;
+                    icon: Icons.undo;
+                    clicked => { Browser.open-dialog("restore", ""); }
+                }
             }
         }
         if Browser.editing && Browser.can-edit: EditActions { }
@@ -1499,14 +1534,14 @@ component EntryCard inherits Card {
         }
         HorizontalLayout {
             spacing: 10px;
-            if Browser.editing: Text {
+            if Browser.editing || Browser.entry-deleted: Text {
                 text: "Attributes";
                 font-size: Theme.text-lg;
                 font-weight: 600;
                 color: Theme.text;
                 vertical-alignment: center;
             }
-            if !Browser.editing: Segmented {
+            if !Browser.editing && !Browser.entry-deleted: Segmented {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
                 options: ["Attributes", Browser.entry-is-group ? "Members" : "Member of"];
@@ -1541,7 +1576,7 @@ component EntryCard inherits Card {
         }
         Rectangle {
             vertical-stretch: 1;
-            if Browser.editing: ListView {
+            if Browser.editing && !Browser.entry-deleted: ListView {
                 for row in Browser.attributes: AttributeEditor {
                     item: row;
                 }
@@ -1567,7 +1602,7 @@ component EntryCard inherits Card {
                 title: Browser.entry-is-group ? "No members" : "In no group";
                 hint: Browser.entry-is-group ? "This group lists no member, or none you can read." : "No group lists this entry as a member (member, uniqueMember, memberUid).";
             }
-            if !Browser.editing && Browser.entry-view == 0: ListView {
+            if (!Browser.editing || Browser.entry-deleted) && Browser.entry-view == 0: ListView {
                 for row[i] in Browser.attributes: AttributeItem {
                     item: row;
                     selected: i == root.value-index;
@@ -1585,7 +1620,7 @@ component EntryCard inherits Card {
         }
         if Browser.editing && Browser.can-edit: PendingPanel { }
         // The picked value in full
-        if !Browser.editing && Browser.entry-view == 0 && root.value-index >= 0 && root.value-index < Browser.attributes.length && !Browser.attributes[root.value-index].header: Rectangle {
+        if (!Browser.editing || Browser.entry-deleted) && Browser.entry-view == 0 && root.value-index >= 0 && root.value-index < Browser.attributes.length && !Browser.attributes[root.value-index].header: Rectangle {
             property <AttrRow> attr: Browser.attributes[root.value-index];
             height: attr.details != "" ? 240px : attr.summary != "" ? 156px : 132px;
             border-radius: Theme.radius-md;

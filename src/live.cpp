@@ -221,6 +221,7 @@ auto sync_tracker::removed(const std::string &uuid, std::string_view dn) -> std:
 		return live_event{ .kind = change_kind::deleted, .dn = std::string(dn), .entry = kind_of_dn(dn) };
 	}
 	live_event out{ .kind = change_kind::deleted, .dn = it->second.dn, .entry = kind_of(it->second) };
+	out.snapshot = std::move(it->second);
 	cache_.erase(it);
 	if (silent_) {
 		return std::nullopt;
@@ -331,6 +332,7 @@ auto dirsync_tracker::apply(const ldap::entry &e) -> std::optional<live_event>
 						   : std::nullopt;
 		}
 		live_event out{ .kind = change_kind::deleted, .dn = it->second.dn, .entry = kind_of(it->second) };
+		out.snapshot = std::move(it->second);
 		cache_.erase(it);
 		return loaded_ ? std::optional<live_event>{ std::move(out) } : std::nullopt;
 	}
@@ -464,6 +466,86 @@ auto to_json(std::span<const live_event> events) -> std::string
 		out += "]}";
 	}
 	out += events.empty() ? "]\n" : "\n]\n";
+	return out;
+}
+
+auto resolve_target(const std::deque<live_event> &newest_first, std::uint64_t serial) -> std::optional<event_target>
+{
+	const auto it = std::ranges::find(newest_first, serial, &live_event::serial);
+	if (it == newest_first.end()) {
+		return std::nullopt;
+	}
+	event_target out{ .dn = it->dn };
+	if (it->kind == change_kind::deleted) {
+		out.deleted = true;
+		out.deletion = &*it;
+		return out;
+	}
+	for (auto later = std::make_reverse_iterator(it); later != newest_first.rend(); ++later) {
+		if (later->kind == change_kind::renamed && same_dn(later->old_dn, out.dn)) {
+			out.dn = later->dn;
+		} else if (later->kind == change_kind::deleted && same_dn(later->dn, out.dn)) {
+			out.deleted = true;
+			out.deletion = &*later;
+			return out;
+		}
+	}
+	return out;
+}
+
+auto lost_memberships(const std::deque<live_event> &newest_first,
+  const live_event &deletion,
+  std::chrono::seconds window) -> std::vector<lost_membership>
+{
+	std::vector<std::string> uids;
+	if (deletion.snapshot) {
+		if (const auto *uid = deletion.snapshot->find("uid")) {
+			uids = uid->values;
+		}
+	}
+	const auto names_deleted = [&](std::string_view attribute, std::string_view value) {
+		const auto a = lower(attribute);
+		if (a == "memberuid") {
+			return std::ranges::find(uids, value) != uids.end();
+		}
+		if (a == "uniquemember") {
+			const auto hash = value.rfind("#'");
+			return same_dn(hash == std::string_view::npos ? value : value.substr(0, hash), deletion.dn);
+		}
+		return a == "member" && same_dn(value, deletion.dn);
+	};
+	std::vector<lost_membership> out;
+	for (const auto &e : newest_first) {
+		if (e.kind != change_kind::modified || &e == &deletion) {
+			continue;
+		}
+		const auto gap = e.time > deletion.time ? e.time - deletion.time : deletion.time - e.time;
+		if (gap > window) {
+			continue;
+		}
+		for (const auto &c : e.changes) {
+			for (const auto &v : c.before) {
+				if (names_deleted(c.name, v) && std::ranges::find(c.after, v) == c.after.end()
+					&& std::ranges::none_of(out, [&](const lost_membership &m) {
+						   return same_dn(m.group, e.dn) && lower(m.attribute) == lower(c.name) && m.value == v;
+					   })) {
+					out.push_back({ .group = e.dn, .attribute = c.name, .value = v });
+				}
+			}
+		}
+	}
+	return out;
+}
+
+auto to_entry(const cached_entry &e) -> ldap::entry
+{
+	ldap::entry out;
+	out.dn = e.dn;
+	for (const auto &a : e.attributes) {
+		auto &added =
+		  out.attributes.emplace_back(ldap::attribute::unchecked(a.name), std::initializer_list<std::string_view>{});
+		added.values.assign(a.values.begin(), a.values.end());
+	}
 	return out;
 }
 

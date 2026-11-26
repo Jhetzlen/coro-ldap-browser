@@ -300,3 +300,59 @@ TEST_CASE("dit_tree: live inserts and erases")
 	CHECK(tree.rows().size() == 3);
 	CHECK_FALSE(tree.erase("ou=nowhere,dc=example,dc=org"));
 }
+
+TEST_CASE("an event's entry is followed through renames to its delete")
+{
+	const auto t0 = std::chrono::system_clock::now();
+	std::deque<live_event> events;// newest first
+	const auto push = [&](live_event e) {
+		e.serial = events.size() + 1;
+		events.push_front(std::move(e));
+	};
+	push({ .kind = change_kind::added, .time = t0, .dn = "cn=a,dc=org" });
+	push({ .kind = change_kind::modified, .time = t0, .dn = "cn=a,dc=org" });
+	push({ .kind = change_kind::renamed, .time = t0, .dn = "cn=b,dc=org", .old_dn = "CN=A,dc=org" });
+	push({ .kind = change_kind::added, .time = t0, .dn = "cn=other,dc=org" });
+
+	auto moved = resolve_target(events, 1);
+	REQUIRE(moved);
+	CHECK(moved->dn == "cn=b,dc=org");
+	CHECK_FALSE(moved->deleted);
+	CHECK_FALSE(resolve_target(events, 99));
+
+	live_event gone{ .kind = change_kind::deleted, .time = t0, .dn = "cn=b,dc=org" };
+	gone.snapshot =
+	  entry("cn=b,dc=org", { { .name = "cn", .values = { "b" } }, { .name = "uid", .values = { "bee" } } });
+	push(gone);
+	push({ .kind = change_kind::modified,
+	  .time = t0 + std::chrono::seconds(1),
+	  .dn = "cn=g,dc=org",
+	  .changes = { { .name = "member", .before = { "CN=B,DC=org" } } } });
+	push({ .kind = change_kind::modified,
+	  .time = t0 + std::chrono::seconds(2),
+	  .dn = "cn=posix,dc=org",
+	  .changes = { { .name = "memberUid", .before = { "bee" } } } });
+	push({ .kind = change_kind::modified,
+	  .time = t0 + std::chrono::hours(1),
+	  .dn = "cn=late,dc=org",
+	  .changes = { { .name = "member", .before = { "cn=b,dc=org" } } } });
+
+	for (const std::uint64_t serial : { 1U, 2U, 3U, 5U }) {
+		auto target = resolve_target(events, serial);
+		REQUIRE(target);
+		CHECK(target->deleted);
+		REQUIRE(target->deletion != nullptr);
+		CHECK(target->deletion->snapshot);
+	}
+	auto other = resolve_target(events, 4);
+	REQUIRE(other);
+	CHECK_FALSE(other->deleted);
+
+	const auto lost = lost_memberships(events, *resolve_target(events, 5)->deletion);
+	REQUIRE(lost.size() == 2);
+	CHECK(std::ranges::any_of(
+	  lost, [](const lost_membership &m) { return m.group == "cn=g,dc=org" && m.attribute == "member"; }));
+	CHECK(std::ranges::any_of(
+	  lost, [](const lost_membership &m) { return m.attribute == "memberUid" && m.value == "bee"; }));
+	CHECK(to_entry(*gone.snapshot).find("uid")->front() == "bee");
+}

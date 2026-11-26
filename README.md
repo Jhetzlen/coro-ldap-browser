@@ -96,7 +96,7 @@ connection has its own tree, search and entry view. C++23 with the
   clear message when the account lacks "Replicating Directory Changes"). A timeline of
   adds, modifications (each attribute's values before → after, from a cache of the
   entries), renames and deletes, with counters that filter by type, a text filter, pause,
-  click to open the entry, double-click to show it in the tree, and export as JSON to a
+  click to open the entry (followed through later renames; once deleted, its last copy, read only, with LDIF export and, in edit mode, Restore… that re-adds it and, on request, the group memberships dropped with it), double-click to show it in the tree, and export as JSON to a
   typed path. The tree follows adds, deletes and renames with a brief highlight. Stopping
   keeps the cookie: Start again catches up on what changed meanwhile. A lost connection
   is retried after 1, 2, 4… up to 60 s; a refresh-required restarts the sync.

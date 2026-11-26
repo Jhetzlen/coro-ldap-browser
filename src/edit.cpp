@@ -337,6 +337,55 @@ auto child_dn(std::string_view rdn_type, std::string_view rdn_value, std::string
 	return out;
 }
 
+auto restore_attributes(const ldap::entry &copy, const directory_schema *schema) -> std::vector<edit_attribute>
+{
+	static constexpr std::string_view operational[] = {
+		"entryuuid",
+		"entrycsn",
+		"entrydn",
+		"createtimestamp",
+		"modifytimestamp",
+		"creatorsname",
+		"modifiersname",
+		"structuralobjectclass",
+		"hassubordinates",
+		"subschemasubentry",
+		"memberof",
+		"contextcsn",
+		"pwdchangedtime",
+		"objectguid",
+		"objectsid",
+		"whencreated",
+		"whenchanged",
+		"usncreated",
+		"usnchanged",
+		"dscorepropagationdata",
+		"instancetype",
+		"isdeleted",
+		"distinguishedname",
+		"name",
+		"objectcategory",
+	};
+	std::vector<std::string> classes;
+	std::vector<edit_attribute> fields;
+	for (const auto &a : copy.attributes) {
+		const auto name = lower(a.type.name());
+		if (name == "objectclass") {
+			classes.assign(a.values.begin(), a.values.end());
+			continue;
+		}
+		if (std::ranges::find(operational, name) != std::end(operational)) {
+			continue;
+		}
+		const auto *type = schema != nullptr ? schema->attribute(a.type.name()) : nullptr;
+		if (type != nullptr && (type->no_user_modification || !type->user_application)) {
+			continue;
+		}
+		fields.push_back({ .name = std::string(a.type.name()), .values = { a.values.begin(), a.values.end() } });
+	}
+	return add_attributes(classes, fields);
+}
+
 auto add_attributes(const std::vector<std::string> &object_classes, const std::vector<edit_attribute> &fields)
   -> std::vector<edit_attribute>
 {

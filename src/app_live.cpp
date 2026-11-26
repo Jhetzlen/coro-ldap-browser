@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "app_detail.hpp"
+#include "values.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -58,6 +59,7 @@ namespace {
 			.kind = static_cast<int>(e.kind),
 			.more = static_cast<int>(e.changes.size() > row_changes ? e.changes.size() - row_changes : 0),
 			.old_dn = slint::SharedString(e.old_dn),
+			.serial = static_cast<int>(e.serial),
 			.time = slint::SharedString(clock_time(e.time)),
 			.title = slint::SharedString(rdn_label(e.dn)),
 		};
@@ -138,7 +140,24 @@ void app::connect_live_callbacks()
 		stash_live(*t);
 		export_live(*t);
 	}));
-	b.on_live_open(with_active([this](const auto &t, const slint::SharedString &dn) { select(t, to_string(dn)); }));
+	b.on_live_open(with_active(
+	  [this](const auto &t, int serial) { open_live_event(t, static_cast<std::uint64_t>(serial), false); }));
+	b.on_live_reveal(
+	  with_active([this](const auto &t, int serial) { open_live_event(t, static_cast<std::uint64_t>(serial), true); }));
+	b.on_restore_group_toggled([this](const slint::SharedString &name) {
+		const std::string group = to_string(name);
+		std::vector<Choice> rows;
+		for (auto &[m, chosen] : restore_groups_) {
+			if (m.group == group) {
+				chosen = !chosen;
+			}
+			rows.push_back({ .checked = chosen,
+			  .detail = slint::SharedString(std::format("{}: {}", m.attribute, m.value)),
+			  .name = slint::SharedString(m.group) });
+		}
+		ui_->global<Browser>().set_restore_groups(std::make_shared<slint::VectorModel<Choice>>(std::move(rows)));
+	});
+	b.on_restore_entry(with_active([this](const auto &t) { restore_entry(t); }));
 }
 
 void app::push_live(const tab &t, bool fields)
@@ -255,6 +274,7 @@ void app::live_events(const std::shared_ptr<tab> &t, std::vector<live_event> eve
 	auto &v = t->live;
 	bool reload = false;
 	for (auto &e : events) {
+		e.serial = v.next_serial++;
 		++v.counts[static_cast<std::size_t>(e.kind)];
 		switch (e.kind) {
 		case change_kind::added:
@@ -340,6 +360,163 @@ void app::flash(const std::shared_ptr<tab> &t, const std::string &dn)
 			push_tree(*t);
 		}
 	});
+}
+
+void app::open_live_event(const std::shared_ptr<tab> &t, std::uint64_t serial, bool reveal)
+{
+	const auto target = resolve_target(t->live.events, serial);
+	if (!target) {
+		return;
+	}
+	if (!target->deleted) {
+		if (reveal) {
+			this->reveal(target->dn);
+		} else {
+			open_entry(t, target->dn);
+		}
+		return;
+	}
+	const live_event deletion = *target->deletion;
+	if (reveal) {
+		set_status(*t,
+		  std::format(
+			"{} was deleted at {}: it is not in the tree", rdn_label(deletion.dn), clock_time(deletion.time)));
+		return;
+	}
+	auto lost = lost_memberships(t->live.events, deletion);
+	leave_entry(t, [this, deletion, lost = std::move(lost)](const std::shared_ptr<tab> &t) mutable {
+		show_deleted(t, deletion, std::move(lost));
+	});
+}
+
+void app::show_deleted(const std::shared_ptr<tab> &t, const live_event &deletion, std::vector<lost_membership> lost)
+{
+	stash(*t);
+	++t->query;
+	t->selected = deletion.dn;
+	t->entry_loading = false;
+	t->has_current = false;
+	t->edit.reset();
+	t->groups_for.clear();
+	t->groups_summary.clear();
+	t->groups_note.clear();
+	assign(*t->group_model, {});
+	t->entry_view = 0;
+	ui_->global<Browser>().set_entry_view(0);
+	const std::string when = clock_time(deletion.time);
+	t->deleted = tab::deleted_view{
+		.dn = deletion.dn,
+		.note = deletion.snapshot ? std::format("Deleted at {}: shown as the live feed last saw it", when)
+								  : std::format("This entry was deleted at {}; the live feed had no copy of it", when),
+		.copy = deletion.snapshot,
+		.memberships = std::move(lost),
+	};
+	t->entry_has_photo = false;
+	std::vector<slint::SharedString> classes;
+	if (deletion.snapshot) {
+		const auto e = to_entry(*deletion.snapshot);
+		t->rows = attribute_rows(e, nullptr, value_describer(t->schema));
+		t->entry_title = display_name(e);
+		t->entry_kind_ = kind_of(e.find("objectClass"));
+		if (const auto *oc = e.find("objectClass")) {
+			for (const auto &c : *oc) {
+				if (c != "top") {
+					classes.emplace_back(c);
+				}
+			}
+		}
+	} else {
+		t->rows.clear();
+		t->entry_title = rdn_label(deletion.dn);
+		t->entry_kind_ = deletion.entry;
+	}
+	t->entry_initials = initials(t->entry_title);
+	t->entry_slot = avatar_slot(t->entry_title);
+	assign(*t->class_model, std::move(classes));
+	push_attributes(*t);
+	push_entry(*t);
+	push_edit(*t);
+	push_groups(*t);
+	push_deleted(*t);
+	set_status(*t, t->deleted->note);
+}
+
+void app::push_deleted(const tab &t)
+{
+	if (active().get() != &t) {
+		return;
+	}
+	const auto &b = ui_->global<Browser>();
+	b.set_entry_deleted(t.deleted.has_value());
+	b.set_entry_deleted_note(slint::SharedString(t.deleted ? t.deleted->note : std::string()));
+	b.set_can_restore(t.editing && t.deleted && t.deleted->copy);
+}
+
+void app::restore_entry(const std::shared_ptr<tab> &t)
+{
+	if (!t->deleted || !t->deleted->copy) {
+		return;
+	}
+	const auto &b = ui_->global<Browser>();
+	std::vector<lost_membership> groups;
+	for (const auto &[m, chosen] : restore_groups_) {
+		if (chosen) {
+			groups.push_back(m);
+		}
+	}
+	const std::string dn = t->deleted->dn;
+	auto attributes = restore_attributes(to_entry(*t->deleted->copy), t->schema.get());
+	b.set_dialog_busy(true);
+	b.set_dialog_error("");
+	struct restored
+	{
+		ldap::result<void> added{};
+		std::size_t regrouped = 0;
+		std::vector<std::string> failures{};
+	};
+	run(
+	  t,
+	  [dn, attributes = std::move(attributes), groups = std::move(groups)](std::unique_ptr<session> &s) {
+		  restored out{ .added = s->add(dn, attributes) };
+		  if (!out.added) {
+			  return out;
+		  }
+		  for (const auto &g : groups) {
+			  auto done =
+				s->modify(g.group, { ldap::mod::add(g.attribute, std::vector<std::string>{ g.value }) }, std::nullopt);
+			  if (done || done.error().code == ldap::errc::attribute_or_value_exists) {
+				  ++out.regrouped;
+			  } else {
+				  out.failures.push_back(std::format("{}: {}", rdn_label(g.group), explain(done.error()).summary));
+			  }
+		  }
+		  return out;
+	  },
+	  [this, dn](const std::shared_ptr<tab> &t, restored r) {
+		  if (!r.added) {
+			  dialog_failed(r.added.error());
+			  return;
+		  }
+		  if (!r.failures.empty()) {
+			  const auto &b = ui_->global<Browser>();
+			  b.set_dialog_busy(false);
+			  std::string text = std::format("Restored, but not re-added to {} group(s):", r.failures.size());
+			  for (const auto &f : r.failures) {
+				  text += "\n" + f;
+			  }
+			  b.set_dialog_error(slint::SharedString(text));
+			  t->deleted.reset();
+			  push_deleted(*t);
+			  return;
+		  }
+		  close_dialog();
+		  t->deleted.reset();
+		  push_deleted(*t);
+		  set_status(*t,
+			r.regrouped > 0 ? std::format("Restored {} and re-added it to {} groups", rdn_label(dn), r.regrouped)
+							: std::format("Restored {}", rdn_label(dn)));
+		  refresh_and_reveal(t, parent_text(dn), dn);
+	  });
 }
 
 }// namespace browser

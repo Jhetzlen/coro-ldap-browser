@@ -46,17 +46,9 @@ component LiveItem inherits Rectangle {
     border-radius: Theme.radius-sm;
     background: selected ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
     area := TouchArea {
-        mouse-cursor: root.item.kind == 3 ? MouseCursor.default : MouseCursor.pointer;
-        clicked => {
-            if root.item.kind != 3 {
-                Browser.live-open(root.item.dn);
-            }
-        }
-        double-clicked => {
-            if root.item.kind != 3 {
-                Browser.reveal(root.item.dn);
-            }
-        }
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { Browser.live-open(root.item.serial); }
+        double-clicked => { Browser.live-reveal(root.item.serial); }
     }
     layout := HorizontalLayout {
         padding: 8px;

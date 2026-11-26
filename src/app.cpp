@@ -217,6 +217,7 @@ void app::show(const tab &t)
 	push_entry(t);
 	push_edit(t);
 	push_groups(t);
+	push_deleted(t);
 	push_live(t, true);
 	push_status(t);
 }
@@ -408,6 +409,8 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 	stash(*t);
 	t->selected = dn;
 	t->entry_loading = true;
+	t->deleted.reset();
+	push_deleted(*t);
 	t->groups_for.clear();
 	t->groups_loading = false;
 	t->groups_summary.clear();
@@ -628,7 +631,7 @@ void app::refresh(const std::shared_ptr<tab> &t)
 		leave_entry(t, [this](const std::shared_ptr<tab> &t) { refresh(t); });
 		return;
 	}
-	if (t->selected.empty()) {
+	if (t->selected.empty() || t->deleted) {
 		t->tree.reset(t->roots);
 		push_tree(*t);
 		set_status(*t, "Tree reloaded");
