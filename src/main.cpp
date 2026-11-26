@@ -29,6 +29,8 @@ struct options
 	std::string select{};
 	std::string scene{ "browse" };
 	std::string search{};
+	int width = 1280;
+	int height = 800;
 	bool dark = false;
 };
 
@@ -40,8 +42,8 @@ struct options
 	std::cerr << "usage: coro-ldap-browser [URL] [-D binddn] [-w password] [-Y EXTERNAL|SCRAM-SHA-256] [-U user]\n"
 				 "         [-b base] [-Z] [--allow-cleartext] [--insecure] [--ca file] [--cert file --key file]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|browse|search|edit|new-entry|delete] "
-				 "[--select dn] [--search text]]\n";
+				 "         [--screenshot file.ppm [--scene welcome|connect|browse|disconnected|reconnect|search|edit|new-entry|delete] "
+				 "[--select dn] [--search text] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
 
@@ -124,6 +126,18 @@ auto parse_args(int argc, char **argv) -> options
 			o.search = value();
 		} else if (a == "--dark") {
 			o.dark = true;
+		} else if (a == "--size") {
+			const auto size = value();
+			const auto x = size.find('x');
+			try {
+				o.width = x == std::string::npos ? 0 : std::stoi(size.substr(0, x));
+				o.height = x == std::string::npos ? 0 : std::stoi(size.substr(x + 1));
+			} catch (const std::exception &) {
+				o.width = 0;
+			}
+			if (o.width < 320 || o.height < 240) {
+				usage(std::format("--size {}: WxH, at least 320x240", size));
+			}
 		} else if (a == "--select") {
 			o.select = value();
 		} else if (a == "-h" || a == "--help") {
@@ -196,6 +210,19 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 		});
 	}
 	const auto browser = [&a]() -> const Browser & { return a.window()->global<Browser>(); };
+	if (o.scene == "disconnected" || o.scene == "reconnect") {
+		// Saved with the password remembered, then disconnected: the sidebar
+		// keeps its row, offline; "reconnect" clicks it.
+		steps.front() = [&a, &o, browser] {
+			a.fill_form(o.params, o.name);
+			browser().set_form_remember_password(true);
+			a.submit();
+		};
+		steps.emplace_back([browser] { browser().invoke_sidebar_closed(0); });
+		if (o.scene == "reconnect") {
+			steps.emplace_back([browser] { browser().invoke_sidebar_selected(0); });
+		}
+	}
 	if (o.scene == "edit") {
 		steps.emplace_back([browser] { browser().invoke_edit_toggled(); });
 		steps.emplace_back([browser] {
@@ -230,7 +257,7 @@ auto main(int argc, char **argv) -> int
 	if (o.dump) {
 		return browser::dump(o.params, std::cout, std::cerr);
 	}
-	if (!o.screenshot.empty() && !browser::headless::install(1280, 800)) {
+	if (!o.screenshot.empty() && !browser::headless::install(o.width, o.height)) {
 		std::cerr << "coro-ldap-browser: --screenshot needs Slint's software renderer\n";
 		return 1;
 	}
@@ -260,7 +287,9 @@ auto main(int argc, char **argv) -> int
 			steps[next++]();
 			return;
 		}
-		status = browser::headless::save_ppm(o.screenshot) && (o.scene != "browse" || a.tab_count() == 2) ? 0 : 1;
+		const std::size_t tabs = o.scene == "browse" ? 2 : o.scene == "disconnected" ? 0 : 1;
+		const bool checked = o.scene != "browse" && o.scene != "disconnected" && o.scene != "reconnect";
+		status = browser::headless::save_ppm(o.screenshot) && (checked || a.tab_count() == tabs) ? 0 : 1;
 		std::cout << std::string_view(a.window()->global<Browser>().get_status()) << '\n';
 		slint::quit_event_loop();
 	});

@@ -5,9 +5,12 @@ export struct ConnectionInfo {
     error: bool,
     identity: string,
     initials: string,
+    offline: bool,// a saved connection that is not open: a click reconnects
+    profile: int,// sidebar rows: the saved connection, -1 for none
     security: int,// 0 plain, 1 TLS, 2 local socket
     server: string,
     slot: int,
+    tab: int,// sidebar rows: the open connection, -1 when offline
     title: string,
 }
 
@@ -205,6 +208,11 @@ export global Browser {
     in property <[ProfileCard]> profiles;
     callback connection-selected(int);
     callback connection-closed(int);
+    // The sidebar: every saved connection in order (open or offline), then
+    // the open ones that are not saved. Its rows are indexes into this list.
+    in property <[ConnectionInfo]> sidebar;
+    callback sidebar-selected(int);
+    callback sidebar-closed(int);
     callback new-connection();
     callback profile-opened(int);
     callback profile-deleted(int);
@@ -233,6 +241,8 @@ export global Browser {
     in property <string> form-message;
     in property <string> form-details;
     in property <bool> gssapi-available;
+    // GSSAPI is then SSPI's Kerberos with the Windows sign-in: shown as "Windows".
+    in property <bool> windows;
     callback form-submit();
     callback form-cancel();
 

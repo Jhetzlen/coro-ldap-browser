@@ -109,6 +109,7 @@ export component TextField inherits Rectangle {
     in property <length> font-size: Theme.text-md;
     out property <bool> has-focus: input.has-focus;
     in property <string> chip;
+    in property <length> chip-max-width: 220px;
     property <bool> revealed;
     callback accepted();
     callback edited();
@@ -154,7 +155,7 @@ export component TextField inherits Rectangle {
                     color: Theme.accent;
                     vertical-alignment: center;
                     overflow: elide;
-                    max-width: 220px;
+                    max-width: root.chip-max-width;
                 }
                 Rectangle {
                     width: 18px;

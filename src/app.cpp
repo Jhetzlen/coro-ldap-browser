@@ -16,6 +16,15 @@ namespace {
 	using detail::patch;
 	using detail::to_string;
 
+	// SASL GSSAPI: on Windows, SSPI's Kerberos with the Windows sign-in.
+#ifdef _WIN32
+	constexpr bool on_windows = true;
+	constexpr std::string_view sso_label = "Windows";
+#else
+	constexpr bool on_windows = false;
+	constexpr std::string_view sso_label = "Kerberos";
+#endif
+
 	auto identity(const connect_params &p) -> std::string
 	{
 		switch (p.auth) {
@@ -28,7 +37,7 @@ namespace {
 		case auth_method::scram:
 			return std::format("{} (SCRAM-SHA-256)", p.username);
 		case auth_method::gssapi:
-			return p.username.empty() ? std::string("Kerberos") : std::format("{} (Kerberos)", p.username);
+			return p.username.empty() ? std::string(sso_label) : std::format("{} ({})", p.username, sso_label);
 		}
 		return {};
 	}
@@ -49,7 +58,7 @@ namespace {
 		case auth_method::scram:
 			return "SCRAM";
 		case auth_method::gssapi:
-			return "Kerberos";
+			return sso_label;
 		}
 		return {};
 	}
@@ -91,12 +100,16 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 {
 	const auto &b = ui_->global<Browser>();
 	b.set_connections(tab_model_);
+	b.set_sidebar(sidebar_model_);
 	b.set_profiles(profile_model_);
 	b.set_gssapi_available(gssapi_available());
+	b.set_windows(on_windows);
 	push_profiles();
 
 	b.on_connection_selected([this](int i) { activate(static_cast<std::size_t>(i)); });
 	b.on_connection_closed([this](int i) { close_tab(static_cast<std::size_t>(i)); });
+	b.on_sidebar_selected([this](int row) { sidebar_selected(row); });
+	b.on_sidebar_closed([this](int row) { sidebar_closed(row); });
 	b.on_new_connection([this] { new_connection(); });
 	b.on_form_submit([this] { submit(); });
 	b.on_form_cancel([this] { cancel_form(); });
@@ -298,22 +311,62 @@ void app::push_tree(tab &t)
 
 void app::refresh_tabs()
 {
+	const auto info_for = [](const connect_params &params, const std::string &title) -> ConnectionInfo {
+		return {
+			.identity = slint::SharedString(identity(params)),
+			.initials = slint::SharedString(initials(title)),
+			.profile = -1,
+			.security = params.security == transport::ldapi ? 2 : uses_tls(params.security) ? 1 : 0,
+			.server = slint::SharedString(server_url(params)),
+			.slot = avatar_slot(title),
+			.tab = -1,
+			.title = slint::SharedString(title),
+		};
+	};
 	std::vector<ConnectionInfo> infos;
 	std::vector<slint::SharedString> titles;
 	for (const auto &t : tabs_) {
 		titles.emplace_back(t->title);
-		const int security = t->params.security == transport::ldapi ? 2 : uses_tls(t->params.security) ? 1 : 0;
-		infos.push_back({
-		  .busy = t->pending > 0,
-		  .error = !t->error.empty(),
-		  .identity = slint::SharedString(identity(t->params)),
-		  .initials = slint::SharedString(initials(t->title)),
-		  .security = security,
-		  .server = slint::SharedString(server_url(t->params)),
-		  .slot = avatar_slot(t->title),
-		  .title = slint::SharedString(t->title),
-		});
+		auto info = info_for(t->params, t->title);
+		info.busy = t->pending > 0;
+		info.error = !t->error.empty();
+		infos.push_back(std::move(info));
 	}
+
+	// The sidebar: each saved connection where it is in the list, open (its
+	// tabs, saved under the tab's title) or offline; then unsaved tabs.
+	std::vector<ConnectionInfo> rows;
+	std::vector<bool> listed(tabs_.size(), false);
+	for (std::size_t p = 0; p < profiles_.size(); ++p) {
+		const profile &saved = profiles_[p];
+		bool open = false;
+		for (std::size_t i = 0; i < tabs_.size(); ++i) {
+			if (tabs_[i]->title != saved.name) {
+				continue;
+			}
+			auto row = infos[i];
+			row.profile = static_cast<int>(p);
+			row.tab = static_cast<int>(i);
+			rows.push_back(std::move(row));
+			listed[i] = true;
+			open = true;
+		}
+		if (!open) {
+			auto row = info_for(saved.params, saved.name);
+			row.offline = true;
+			row.busy = connecting_ && reconnecting_ && connecting_->title == saved.name;
+			row.profile = static_cast<int>(p);
+			rows.push_back(std::move(row));
+		}
+	}
+	for (std::size_t i = 0; i < tabs_.size(); ++i) {
+		if (!listed[i]) {
+			auto row = infos[i];
+			row.tab = static_cast<int>(i);
+			rows.push_back(std::move(row));
+		}
+	}
+	assign(*sidebar_model_, std::move(rows));
 	assign(*tab_model_, std::move(infos));
 	detail::patch(*tab_titles_, std::move(titles));
 	ui_->global<Browser>().set_compare_connections(tab_titles_);
@@ -962,8 +1015,10 @@ void app::cancel_form()
 	if (connecting_) {
 		retire(connecting_);
 		connecting_.reset();
+		reconnecting_ = false;
 		b.set_form_busy(false);
 		b.set_form_message("");
+		refresh_tabs();
 		return;
 	}
 	if (const auto a = active()) {
@@ -1008,6 +1063,7 @@ void app::submit()
 	t->params.password.clear();
 	connecting_ = t;
 	b.set_form_busy(true);
+	refresh_tabs();
 	run(
 	  t,
 	  [p](std::unique_ptr<session> &s)
@@ -1023,12 +1079,21 @@ void app::submit()
 		ldap::result<std::pair<std::vector<std::string>, std::shared_ptr<const directory_schema>>> roots) {
 		  const auto &b = ui_->global<Browser>();
 		  connecting_.reset();
+		  const bool from_sidebar = std::exchange(reconnecting_, false);
 		  b.set_form_busy(false);
 		  if (!roots) {
 			  const auto why = explain(roots.error());
 			  b.set_form_message(slint::SharedString(why.summary));
 			  b.set_form_details(slint::SharedString(why.details));
 			  retire(t);
+			  refresh_tabs();
+			  if (from_sidebar) {
+				  // The form, filled in, says why; Connect tries again.
+				  if (const auto a = active()) {
+					  stash(*a);
+				  }
+				  set_page(page_form);
+			  }
 			  return;
 		  }
 		  t->schema = roots->second;
@@ -1066,6 +1131,7 @@ void app::push_profiles()
 		});
 	}
 	assign(*profile_model_, std::move(cards));
+	refresh_tabs();
 }
 
 void app::open_profile(int index)
@@ -1176,6 +1242,92 @@ void app::save_profile(const std::shared_ptr<tab> &t, const connect_params &p, s
 			  }
 		  });
 	  });
+}
+
+void app::sidebar_selected(int row)
+{
+	if (row < 0 || static_cast<std::size_t>(row) >= sidebar_model_->row_count()) {
+		return;
+	}
+	const auto info = *sidebar_model_->row_data(static_cast<std::size_t>(row));
+	if (info.tab >= 0) {
+		activate(static_cast<std::size_t>(info.tab));
+	} else if (info.offline && !info.busy) {
+		reconnect(info.profile);
+	}
+}
+
+void app::sidebar_closed(int row)
+{
+	if (row < 0 || static_cast<std::size_t>(row) >= sidebar_model_->row_count()) {
+		return;
+	}
+	const auto info = *sidebar_model_->row_data(static_cast<std::size_t>(row));
+	if (info.tab >= 0) {
+		close_tab(static_cast<std::size_t>(info.tab));
+	}
+}
+
+void app::reconnect(int index)
+{
+	if (connecting_ || index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
+		return;
+	}
+	const profile &p = profiles_[static_cast<std::size_t>(index)];
+	if (!needs_password(p.params.auth)) {
+		connect_saved(index, {});
+		return;
+	}
+	if (!p.remember_password) {
+		open_profile(index);// the password is asked
+		return;
+	}
+	const int generation = ++form_generation_;
+	++secret_jobs_;
+	secrets_worker_.post([this, id = secret_for(p.params), index, generation] {
+		auto password = secrets_->load(id);
+		slint::invoke_from_event_loop([this, password = std::move(password), index, generation] {
+			--secret_jobs_;
+			if (generation != form_generation_ || connecting_) {
+				return;
+			}
+			if (!password || !*password) {
+				open_profile(index);
+				if (!password) {
+					ui_->global<Browser>().set_form_message(
+					  slint::SharedString(std::format("The saved password is not available: {}", password.error())));
+				}
+				return;
+			}
+			connect_saved(index, std::move(**password));
+		});
+	});
+}
+
+void app::connect_saved(int index, std::string password)
+{
+	if (index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
+		return;
+	}
+	const profile &p = profiles_[static_cast<std::size_t>(index)];
+	auto params = p.params;
+	params.password = std::move(password);
+	++form_generation_;
+	fill_form(params, p.name);
+	const auto &b = ui_->global<Browser>();
+	b.set_profile_index(index);
+	b.set_form_save(true);
+	b.set_form_remember_password(p.remember_password);
+	reconnecting_ = true;
+	submit();
+	if (!connecting_) {
+		// The saved fields did not validate: the form shows what to fix.
+		reconnecting_ = false;
+		if (const auto a = active()) {
+			stash(*a);
+		}
+		set_page(page_form);
+	}
 }
 
 }// namespace browser

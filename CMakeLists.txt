@@ -15,7 +15,7 @@ set(CORO_LDAP_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../coro-ldap" CACHE PATH
 
 include(FetchContent)
 
-# coro-ldap: the local checkout, else the v0.1.0 release.
+# coro-ldap: the local checkout, else 0.2.0 plus its Windows DLL fix (main @ 8fbf35e).
 set(JHETZ_LDAP_BUILD_TESTS OFF)
 set(JHETZ_LDAP_BUILD_EXAMPLES OFF)
 set(JHETZ_LDAP_INSTALL OFF)
@@ -24,7 +24,7 @@ if(EXISTS "${CORO_LDAP_SOURCE_DIR}/CMakeLists.txt")
 else()
     FetchContent_Declare(coro_ldap
         GIT_REPOSITORY https://github.com/Jhetzlen/coro-ldap.git
-        GIT_TAG v0.1.0
+        GIT_TAG 8fbf35e8daef71460087646b5484528bc605f1cc
         EXCLUDE_FROM_ALL
         SYSTEM
     )
@@ -96,6 +96,8 @@ if(BROWSER_BUILD_GUI)
     set_property(TARGET coro-ldap-browser PROPERTY SLINT_EMBED_RESOURCES embed-files)
     slint_target_sources(coro-ldap-browser ui/app.slint)
     if(WIN32)
+        # UTF-8 process code page: non-ASCII DNs on the command line, non-ASCII file paths.
+        target_sources(coro-ldap-browser PRIVATE src/coro-ldap-browser.manifest)
         # No rpath on Windows: slint_cpp.dll (and any other imported DLL) next to the executable.
         add_custom_command(TARGET coro-ldap-browser POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different

@@ -182,15 +182,26 @@ class app
 	void delete_profile(int index);
 	void save_profile(const std::shared_ptr<tab> &t, const connect_params &p, std::string name, bool remember);
 	void push_profiles();
+	// A sidebar row: show its open connection, or reconnect its saved one.
+	void sidebar_selected(int row);
+	void sidebar_closed(int row);
+	// Connects the saved connection straight away, with its remembered
+	// password; the form, filled in, when one is missing or connecting fails.
+	void reconnect(int index);
+	void connect_saved(int index, std::string password);
 
 	slint::ComponentHandle<AppWindow> ui_;
 	std::filesystem::path profiles_file_;
 	std::vector<profile> profiles_;
 	std::vector<std::shared_ptr<tab>> tabs_;
 	std::shared_ptr<tab> connecting_;
+	// connecting_ started from the sidebar, not the form: on failure, show the form.
+	bool reconnecting_ = false;
 	int active_ = -1;
 	int form_generation_ = 0;
 	std::shared_ptr<slint::VectorModel<ConnectionInfo>> tab_model_;
+	std::shared_ptr<slint::VectorModel<ConnectionInfo>> sidebar_model_ =
+	  std::make_shared<slint::VectorModel<ConnectionInfo>>();
 	std::shared_ptr<slint::VectorModel<ProfileCard>> profile_model_;
 	std::shared_ptr<slint::VectorModel<slint::SharedString>> tab_titles_ =
 	  std::make_shared<slint::VectorModel<slint::SharedString>>();

@@ -203,6 +203,8 @@ auto open_connection(const connect_params &p, std::optional<std::chrono::millise
 	if (!conn) {
 		return std::unexpected(std::move(conn.error()));
 	}
+	// coro-ldap 0.2 binds return a new handle on the same session: this one is kept.
+	const auto bound_only = [](auto &&) {};
 	ldap::result<void> bound;
 	switch (p.auth) {
 	case auth_method::anonymous:
@@ -212,17 +214,17 @@ auto open_connection(const connect_params &p, std::optional<std::chrono::millise
 		if (!name) {
 			return std::unexpected(std::move(name.error()));
 		}
-		bound = conn->simple_bind(std::move(*name), p.password);
+		bound = conn->simple_bind(std::move(*name), p.password).transform(bound_only);
 		break;
 	}
 	case auth_method::external: {
 		ldap::sasl_external mechanism(p.authz_id);
-		bound = conn->sasl_bind(mechanism);
+		bound = conn->sasl_bind(mechanism).transform(bound_only);
 		break;
 	}
 	case auth_method::scram: {
 		ldap::sasl_scram_sha256 mechanism(p.username, p.password, p.authz_id);
-		bound = conn->sasl_bind(mechanism);
+		bound = conn->sasl_bind(mechanism).transform(bound_only);
 		break;
 	}
 	case auth_method::gssapi: {
@@ -230,7 +232,7 @@ auto open_connection(const connect_params &p, std::optional<std::chrono::millise
 		if (!mechanism) {
 			return ldap::fail(ldap::client_errc::unsupported_operation, "built without SASL GSSAPI");
 		}
-		bound = conn->sasl_bind(*mechanism);
+		bound = conn->sasl_bind(*mechanism).transform(bound_only);
 		break;
 	}
 	}
