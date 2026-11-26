@@ -73,6 +73,9 @@ class app
 	void push_entry(const tab &t);
 	void push_scope(const tab &t);
 	void push_edit(const tab &t);
+	void push_groups(const tab &t);
+	// The groups view of the selected entry, when shown and not loaded yet.
+	void load_groups(const std::shared_ptr<tab> &t);
 
 	// app_edit.cpp: editing and its dialogs.
 	void connect_edit_callbacks();

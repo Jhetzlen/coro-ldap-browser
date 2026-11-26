@@ -94,6 +94,11 @@ using row_describer = std::function<void(attribute_row &row, std::string_view ra
 // The same DN, compared on its RFC 4514 form ignoring ASCII case.
 [[nodiscard]] auto same_dn(std::string_view a, std::string_view b) -> bool;
 
+// A DN as a lookup key: types in lower case, values case folded with
+// LDAPprep (RFC 4518), each RDN's AVAs sorted; the text itself when it does
+// not parse. Equal keys name the same entry.
+[[nodiscard]] auto dn_key(std::string_view dn) -> std::string;
+
 // The leftmost RDN with its values unescaped ("cn=Jürgen Müller"); the text
 // itself if it does not parse, "Root DSE" for the empty DN.
 [[nodiscard]] auto rdn_label(std::string_view dn) -> std::string;

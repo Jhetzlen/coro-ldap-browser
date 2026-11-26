@@ -152,6 +152,10 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		push_status(*t);
 		refresh_tabs();
 	}));
+	b.on_entry_view_changed(with_active([this](const auto &t) {
+		stash(*t);
+		load_groups(t);
+	}));
 	connect_edit_callbacks();
 	connect_live_callbacks();
 	connect_io_callbacks();
@@ -206,10 +210,13 @@ void app::show(const tab &t)
 	b.set_search_scope(t.scope);
 	b.set_left_tab(t.left_tab);
 	b.set_attribute_filter(slint::SharedString(t.attribute_filter));
+	b.set_entry_view(t.entry_view);
+	b.set_group_rows(t.group_model);
 	set_page(page_browse);
 	push_scope(t);
 	push_entry(t);
 	push_edit(t);
+	push_groups(t);
 	push_live(t, true);
 	push_status(t);
 }
@@ -226,6 +233,7 @@ void app::stash(tab &t)
 	t.scope = std::clamp(b.get_search_scope(), 0, 2);
 	t.left_tab = b.get_left_tab();
 	t.attribute_filter = to_string(b.get_attribute_filter());
+	t.entry_view = std::clamp(b.get_entry_view(), 0, 1);
 	stash_live(t);
 }
 
@@ -400,6 +408,11 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 	stash(*t);
 	t->selected = dn;
 	t->entry_loading = true;
+	t->groups_for.clear();
+	t->groups_loading = false;
+	t->groups_summary.clear();
+	t->groups_note.clear();
+	assign(*t->group_model, {});
 	push_status(*t);
 	run(
 	  t,
@@ -454,7 +467,71 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  push_attributes(*t);
 		  push_entry(*t);
 		  push_edit(*t);
+		  load_groups(t);
 		  set_status(*t, std::format("{} attributes", std::ranges::count_if(t->rows, &attribute_row::first)));
+	  });
+}
+
+void app::push_groups(const tab &t)
+{
+	if (active().get() != &t) {
+		return;
+	}
+	const auto &b = ui_->global<Browser>();
+	b.set_entry_is_group(t.has_current && is_group(t.current.user));
+	b.set_groups_loading(t.groups_loading);
+	b.set_groups_summary(slint::SharedString(t.groups_summary));
+	b.set_groups_note(slint::SharedString(t.groups_note));
+}
+
+void app::load_groups(const std::shared_ptr<tab> &t)
+{
+	push_groups(*t);
+	if (t->entry_view != 1 || !t->has_current || t->selected.empty() || t->groups_for == t->selected) {
+		return;
+	}
+	const std::string dn = t->selected;
+	const bool group = is_group(t->current.user);
+	t->groups_for = dn;
+	t->groups_loading = true;
+	t->groups_summary.clear();
+	t->groups_note.clear();
+	assign(*t->group_model, {});
+	push_groups(*t);
+	run(
+	  t,
+	  [dn, group](std::unique_ptr<session> &s) { return group ? s->group_members(dn) : s->group_memberships(dn); },
+	  [this, dn, group](const std::shared_ptr<tab> &t, ldap::result<group_listing> listing) {
+		  if (t->groups_for != dn) {
+			  return;
+		  }
+		  t->groups_loading = false;
+		  if (!listing) {
+			  t->groups_for.clear();
+			  push_groups(*t);
+			  fail(*t, listing.error());
+			  return;
+		  }
+		  std::vector<GroupRow> rows;
+		  for (const auto &r : listing->rows) {
+			  rows.push_back({
+				.depth = r.depth,
+				.dn = slint::SharedString(r.dn),
+				.group = r.group,
+				.kind = static_cast<int>(r.kind),
+				.missing = r.missing,
+				.repeated = r.repeated,
+				.title = slint::SharedString(r.title),
+				.via = slint::SharedString(r.via),
+			  });
+		  }
+		  assign(*t->group_model, std::move(rows));
+		  const auto noun = group ? std::string_view("members") : std::string_view("groups");
+		  t->groups_summary = listing->nested > 0
+								? std::format("{} direct · {} nested", listing->direct, listing->nested)
+								: std::format("{} {}", listing->direct, noun);
+		  t->groups_note = listing->note;
+		  push_groups(*t);
 	  });
 }
 

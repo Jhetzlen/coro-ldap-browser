@@ -6,11 +6,11 @@ import { ListView, Palette, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
 import { Avatar, Banner, Button, Card, Checkbox, Chip, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
 
-import { Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow } from "state.slint";
+import { Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow } from "state.slint";
 import { EditActions, PendingPanel, Dialogs, AttributeEditor } from "editing.slint";
 import { LivePane } from "live.slint";
 
-export { Theme, Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow }
+export { Theme, Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow }
 
 // ---------------------------------------------------------------- sidebar
 
@@ -1316,6 +1316,89 @@ component AttributeItem inherits Rectangle {
     }
 }
 
+// A row of the groups view: a member or a group, indented by nesting.
+component GroupItem inherits Rectangle {
+    in property <GroupRow> item;
+    in property <bool> selected;
+    height: 48px;
+    border-radius: Theme.radius-sm;
+    background: selected ? Theme.accent-soft : area.has-hover && root.item.dn != "" ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: root.item.dn != "" ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if root.item.dn != "" {
+                Browser.open-dn(root.item.dn);
+            }
+        }
+        double-clicked => {
+            if root.item.dn != "" {
+                Browser.reveal(root.item.dn);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 8px + root.item.depth * 18px;
+        padding-right: 8px;
+        spacing: 10px;
+        if root.item.depth > 0: Rectangle {
+            width: 2px;
+            background: Theme.border-strong;
+        }
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 26px;
+            height: 26px;
+            border-radius: 7px;
+            background: Kinds.color(root.item.kind).with-alpha(root.item.missing ? 0.06 : 0.14);
+            Icon {
+                width: 14px;
+                height: 14px;
+                source: Icons.kinds[root.item.kind];
+                tint: root.item.missing ? Theme.text-muted : Kinds.color(root.item.kind);
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.title;
+                font-size: Theme.text-md;
+                font-weight: 600;
+                color: root.item.missing ? Theme.text-muted : root.selected ? Theme.accent : Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.dn != "" ? root.item.dn : "memberUid naming no entry";
+                font-size: Theme.text-xs;
+                font-family: Theme.mono;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+        if root.item.via != "": Chip {
+            y: (parent.height - self.height) / 2;
+            text: "via " + root.item.via;
+        }
+        if root.item.depth > 0 && root.item.via == "": Chip {
+            y: (parent.height - self.height) / 2;
+            text: "nested";
+        }
+        if root.item.repeated: Chip {
+            y: (parent.height - self.height) / 2;
+            text: "listed above";
+            tint: Theme.warning;
+            fill: Theme.warning-soft;
+        }
+        if root.item.missing: Chip {
+            y: (parent.height - self.height) / 2;
+            text: "not found";
+            tint: Theme.danger;
+            fill: Theme.danger-soft;
+        }
+    }
+}
+
 component EntryCard inherits Card {
     property <int> value-index: -1;
     property <bool> show-base64;
@@ -1416,18 +1499,33 @@ component EntryCard inherits Card {
         }
         HorizontalLayout {
             spacing: 10px;
-            Text {
+            if Browser.editing: Text {
                 text: "Attributes";
                 font-size: Theme.text-lg;
                 font-weight: 600;
                 color: Theme.text;
                 vertical-alignment: center;
+            }
+            if !Browser.editing: Segmented {
+                y: (parent.height - self.height) / 2;
+                item-height: 28px;
+                options: ["Attributes", Browser.entry-is-group ? "Members" : "Member of"];
+                current <=> Browser.entry-view;
+                changed => { Browser.entry-view-changed(); }
+            }
+            Rectangle {
                 horizontal-stretch: 1;
             }
-            if Browser.entry-loading: LoadingDot {
+            if Browser.entry-loading || (Browser.groups-loading && Browser.entry-view == 1 && !Browser.editing): LoadingDot {
                 y: (parent.height - self.height) / 2;
             }
-            TextField {
+            if !Browser.editing && Browser.entry-view == 1: Text {
+                text: Browser.groups-summary;
+                font-size: Theme.text-sm;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            if Browser.editing || Browser.entry-view == 0: TextField {
                 width: 240px;
                 height: 32px;
                 font-size: Theme.text-sm;
@@ -1448,7 +1546,28 @@ component EntryCard inherits Card {
                     item: row;
                 }
             }
-            if !Browser.editing: ListView {
+            if !Browser.editing && Browser.entry-view == 1: VerticalLayout {
+                spacing: 6px;
+                if Browser.groups-note != "": Chip {
+                    text: Browser.groups-note;
+                    tint: Theme.warning;
+                    fill: Theme.warning-soft;
+                    has-icon: true;
+                    icon: Icons.info;
+                }
+                ListView {
+                    for g in Browser.group-rows: GroupItem {
+                        item: g;
+                        selected: g.dn == Browser.selected-dn;
+                    }
+                }
+            }
+            if !Browser.editing && Browser.entry-view == 1 && Browser.group-rows.length == 0 && !Browser.groups-loading: EmptyState {
+                icon: Icons.group;
+                title: Browser.entry-is-group ? "No members" : "In no group";
+                hint: Browser.entry-is-group ? "This group lists no member, or none you can read." : "No group lists this entry as a member (member, uniqueMember, memberUid).";
+            }
+            if !Browser.editing && Browser.entry-view == 0: ListView {
                 for row[i] in Browser.attributes: AttributeItem {
                     item: row;
                     selected: i == root.value-index;
@@ -1458,7 +1577,7 @@ component EntryCard inherits Card {
                     }
                 }
             }
-            if Browser.attributes.length == 0 && !Browser.entry-loading: EmptyState {
+            if (Browser.editing || Browser.entry-view == 0) && Browser.attributes.length == 0 && !Browser.entry-loading: EmptyState {
                 icon: Icons.search;
                 title: Browser.attribute-filter != "" ? "No matching attribute" : "No attributes";
                 hint: Browser.attribute-filter != "" ? "No attribute name contains \"\{Browser.attribute-filter}\"." : "";
@@ -1466,7 +1585,7 @@ component EntryCard inherits Card {
         }
         if Browser.editing && Browser.can-edit: PendingPanel { }
         // The picked value in full
-        if !Browser.editing && root.value-index >= 0 && root.value-index < Browser.attributes.length && !Browser.attributes[root.value-index].header: Rectangle {
+        if !Browser.editing && Browser.entry-view == 0 && root.value-index >= 0 && root.value-index < Browser.attributes.length && !Browser.attributes[root.value-index].header: Rectangle {
             property <AttrRow> attr: Browser.attributes[root.value-index];
             height: attr.details != "" ? 240px : attr.summary != "" ? 156px : 132px;
             border-radius: Theme.radius-md;

@@ -180,6 +180,14 @@ struct app::tab
 	bool conflict = false;
 	std::string edit_error{};
 
+	// The groups view of the entry
+	int entry_view = 0;
+	std::string groups_for{};// the DN the rows are of
+	bool groups_loading = false;
+	std::string groups_summary{};
+	std::string groups_note{};
+	std::shared_ptr<slint::VectorModel<GroupRow>> group_model = std::make_shared<slint::VectorModel<GroupRow>>();
+
 	live_view live{};
 	std::set<std::string> flashing{};// tree rows highlighted for a moment
 };

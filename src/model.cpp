@@ -1,6 +1,7 @@
 #include "model.hpp"
 
 #include "jhetz/ldap/dn.hpp"
+#include "jhetz/ldap/matching.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -459,6 +460,32 @@ auto same_dn(std::string_view a, std::string_view b) -> bool
 		return out;
 	};
 	return a == b || canonical(a) == canonical(b);
+}
+
+auto dn_key(std::string_view dn) -> std::string
+{
+	auto parsed = ldap::dn::parse(dn);
+	if (!parsed) {
+		return std::string(dn);
+	}
+	std::string out;
+	for (const auto &r : parsed->rdns()) {
+		std::vector<std::string> avas;
+		for (const auto &a : r.avas) {
+			auto value = ldap::prepare_string(a.value, { .case_fold = true });
+			avas.push_back(std::format("{}={}",
+			  ascii_lower(a.type.name()),
+			  std::string_view(ldap::escape_dn_value(value ? std::string_view(*value) : std::string_view(a.value)))));
+		}
+		std::ranges::sort(avas);
+		if (!out.empty()) {
+			out += ',';
+		}
+		for (std::size_t i = 0; i < avas.size(); ++i) {
+			out += (i == 0 ? "" : "+") + avas[i];
+		}
+	}
+	return out;
 }
 
 auto rdn_label(std::string_view dn) -> std::string

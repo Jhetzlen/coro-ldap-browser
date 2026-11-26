@@ -149,3 +149,38 @@ cn: Michèle Legrand
 sn: Legrand
 givenName: Michèle
 telephoneNumber: +33 1 23 45 67 89
+
+dn: cn=engineering,ou=groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: engineering
+member: cn=platform,ou=groups,dc=example,dc=org
+member: uid=jdoe,ou=people,dc=example,dc=org
+
+dn: cn=platform,ou=groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: platform
+member: cn=Anne Martin,ou=people,dc=example,dc=org
+member: cn=ring-a,ou=groups,dc=example,dc=org
+
+dn: cn=ring-a,ou=groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: ring-a
+member: cn=ring-b,ou=groups,dc=example,dc=org
+
+dn: cn=ring-b,ou=groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: ring-b
+member: cn=ring-a,ou=groups,dc=example,dc=org
+member: cn=Paul Bernard,ou=people,dc=example,dc=org
+
+dn: cn=auditors,ou=groups,dc=example,dc=org
+objectClass: groupOfUniqueNames
+cn: auditors
+uniqueMember: uid=jdoe,ou=people,dc=example,dc=org
+uniqueMember: cn=engineering,ou=groups,dc=example,dc=org
+
+dn: cn=staff,ou=groups,dc=example,dc=org
+objectClass: posixGroup
+cn: staff
+gidNumber: 5000
+memberUid: jdoe

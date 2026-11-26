@@ -37,6 +37,7 @@ add_library(browser_core STATIC
     src/directory_schema.cpp
     src/dump.cpp
     src/edit.cpp
+    src/groups.cpp
     src/live.cpp
     src/ldif.cpp
     src/live_feed.cpp
@@ -45,6 +46,7 @@ add_library(browser_core STATIC
     src/search.cpp
     src/secret_id.cpp
     src/session.cpp
+    src/session_groups.cpp
     src/values.cpp
     src/worker.cpp
 )
@@ -97,7 +99,7 @@ if(BROWSER_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(Catch2)
     enable_testing()
-    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp)
+    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp)
     target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain OpenSSL::Crypto)
     target_compile_options(browser_tests PRIVATE -Wall -Wextra)
     add_test(NAME browser_tests COMMAND browser_tests)

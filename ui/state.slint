@@ -53,6 +53,18 @@ export struct AttrRow {
     link: string,// the DN the value names, opened on click
 }
 
+// A group or member of the entry's groups view; depth 0 is direct.
+export struct GroupRow {
+    depth: int,
+    dn: string,
+    group: bool,
+    kind: int,
+    missing: bool,// not found or not readable
+    repeated: bool,// a group listed above, not expanded again
+    title: string,
+    via: string,
+}
+
 // One line of the pending changes: kind "+", "-" or "~".
 export struct DiffRow {
     attribute: string,
@@ -214,6 +226,14 @@ export global Browser {
     in property <image> entry-photo;
     in property <bool> entry-has-photo;
     in property <[string]> entry-classes;
+    // 0 attributes, 1 groups (a group's members, else the groups it is in)
+    in-out property <int> entry-view;
+    in property <bool> entry-is-group;
+    in property <[GroupRow]> group-rows;
+    in property <bool> groups-loading;
+    in property <string> groups-summary;
+    in property <string> groups-note;
+    callback entry-view-changed();
 
     // Editing
     in property <bool> editing;

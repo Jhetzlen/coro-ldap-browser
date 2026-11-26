@@ -56,6 +56,12 @@ connection has its own tree, search and entry view. C++23 with the
   fingerprint, key); on Active Directory objectSid, objectGUID, FILETIMEs
   (lastLogon, pwdLastSet, accountExpires… with "Never" and "Must change at next
   logon"), intervals (maxPwdAge) and userAccountControl / groupType flags by name.
+- **Groups** (the entry's "Member of" or, for a group, "Members" view): a group's members
+  with display names and nested groups expanded below them (member, uniqueMember,
+  memberUid by uid), or every group an entry is in, directly or through other groups
+  ("via …"): by memberOf where the server keeps it, else member / uniqueMember /
+  memberUid searches, on Active Directory LDAP_MATCHING_RULE_IN_CHAIN. Cycles stop
+  ("listed above"); depth, rows and reads are capped, with a note. A click opens the entry.
 - **Editing**, off until "Edit" is pressed in the header (an accent bar and an
   "Editing" badge show it): change, add and remove values in place, add the attributes
   the entry's object classes allow (schema MUST/MAY through SUP chains and auxiliary
@@ -104,6 +110,7 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/directory_schema.*`, `src/edit.*`: schema rules, pending edits and the modify they make, templates
 - `src/ldif.*`: LDIF read and written (content and change records), CSV export
 - `src/values.*`: what a value means: DN links, times, certificates, AD decoders
+- `src/groups.*`: nested members and memberships, cycle-safe; `src/session_groups.cpp`: their lookups
 - `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
 - `src/live.*`: the live feed's model: entry cache and diffs, syncrepl and DirSync trackers, filter, JSON

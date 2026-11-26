@@ -5,6 +5,7 @@
 #include "connect_params.hpp"
 #include "directory_schema.hpp"
 #include "edit.hpp"
+#include "groups.hpp"
 #include "ldif.hpp"
 #include "model.hpp"
 #include "search.hpp"
@@ -164,9 +165,20 @@ class session
 	// The record's add, modify, delete or modrdn.
 	[[nodiscard]] auto apply(const ldif_record &r) -> ldap::result<void>;
 
+	// The group's members, nested groups expanded, memberUid names found by uid.
+	[[nodiscard]] auto group_members(std::string_view dn, const group_limits &limits = {})
+	  -> ldap::result<group_listing>;
+	// The groups `dn` is in, directly or nested: by memberOf where the server
+	// keeps it, else member / uniqueMember / memberUid searches; on Active
+	// Directory LDAP_MATCHING_RULE_IN_CHAIN.
+	[[nodiscard]] auto group_memberships(std::string_view dn, const group_limits &limits = {})
+	  -> ldap::result<group_listing>;
+
 	void close();
 
   private:
+	// Groups matching `filter` under the roots, every page.
+	[[nodiscard]] auto find_groups(const std::string &filter) -> ldap::result<std::vector<group_ref>>;
 	void load_schema(const ldap::entry *root_dse);
 	[[nodiscard]] auto exists(std::string_view dn) -> ldap::result<bool>;
 	[[nodiscard]] auto run_search(std::string_view base,
