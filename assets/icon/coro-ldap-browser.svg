@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7c7cf0"/>
+      <stop offset="0.55" stop-color="#5b5bd6"/>
+      <stop offset="1" stop-color="#3b2fa8"/>
+    </linearGradient>
+    <radialGradient id="shine" cx="0.3" cy="0.15" r="0.9">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="node" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e6e6ff"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#5eead4" stop-opacity="0.75"/>
+      <stop offset="1" stop-color="#5eead4" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#1e1066" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- squircle background -->
+  <rect x="64" y="64" width="896" height="896" rx="210" fill="url(#bg)"/>
+  <rect x="64" y="64" width="896" height="896" rx="210" fill="url(#shine)"/>
+
+  <!-- tree edges -->
+  <g fill="none" stroke="#ffffff" stroke-opacity="0.85" stroke-width="30" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M512 330 V430"/>
+    <path d="M512 430 H300 a40 40 0 0 0 -40 40 V560"/>
+    <path d="M512 430 H724 a40 40 0 0 1 40 40 V560"/>
+    <path d="M512 430 V560"/>
+  </g>
+
+  <!-- root: directory (stacked disc) -->
+  <g filter="url(#shadow)">
+    <rect x="392" y="190" width="240" height="160" rx="48" fill="url(#node)"/>
+    <path d="M430 246 H594" stroke="#5b5bd6" stroke-width="20" stroke-linecap="round" stroke-opacity="0.55"/>
+    <path d="M430 294 H540" stroke="#5b5bd6" stroke-width="20" stroke-linecap="round" stroke-opacity="0.35"/>
+  </g>
+
+  <!-- children -->
+  <g filter="url(#shadow)">
+    <!-- person -->
+    <circle cx="260" cy="620" r="86" fill="url(#node)"/>
+    <circle cx="260" cy="596" r="26" fill="#5b5bd6"/>
+    <path d="M214 664 a46 40 0 0 1 92 0 z" fill="#5b5bd6"/>
+    <!-- group -->
+    <circle cx="512" cy="620" r="86" fill="url(#node)"/>
+    <circle cx="488" cy="600" r="20" fill="#5b5bd6" fill-opacity="0.55"/>
+    <circle cx="536" cy="600" r="20" fill="#5b5bd6"/>
+    <path d="M452 662 a36 32 0 0 1 72 0 z" fill="#5b5bd6" fill-opacity="0.55"/>
+    <path d="M500 662 a36 32 0 0 1 72 0 z" fill="#5b5bd6"/>
+    <!-- org unit (folder) -->
+    <circle cx="764" cy="620" r="86" fill="url(#node)"/>
+    <path d="M722 590 h28 l14 14 h40 a8 8 0 0 1 8 8 v44 a8 8 0 0 1 -8 8 h-82 a8 8 0 0 1 -8 -8 v-58 a8 8 0 0 1 8 -8 z" fill="#5b5bd6"/>
+  </g>
+
+  <!-- live sync pulse -->
+  <circle cx="826" cy="688" r="80" fill="url(#glow)"/>
+  <circle cx="826" cy="688" r="34" fill="#5eead4" stroke="#ffffff" stroke-width="10"/>
+  <path d="M808 688 h10 l6 -12 l8 24 l6 -12 h10" fill="none" stroke="#0f3d5c" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
