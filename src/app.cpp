@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "app_detail.hpp"
+#include "values.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -112,6 +113,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	b.on_toggle_node(with_active([this](const auto &t, const slint::SharedString &dn) { toggle(t, to_string(dn)); }));
 	b.on_load_more(with_active([this](const auto &t, const slint::SharedString &dn) { load_more(t, to_string(dn)); }));
 	b.on_more_results(with_active([this](const auto &t) { more_results(t); }));
+	b.on_open_dn(with_active([this](const auto &t, const slint::SharedString &dn) { open_entry(t, to_string(dn)); }));
 	b.on_select_entry(with_active([this](const auto &t, const slint::SharedString &text) {
 		const std::string dn = to_string(text);
 		if (same_dn(dn, t->selected) && unsaved(*t)) {
@@ -427,7 +429,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 			  t->edit_error.clear();
 			  t->conflict = false;
 		  }
-		  t->rows = attribute_rows(e->user, &e->operational);
+		  t->rows = attribute_rows(e->user, &e->operational, value_describer(t->schema));
 		  t->entry_title = display_name(e->user);
 		  t->entry_initials = initials(t->entry_title);
 		  t->entry_slot = avatar_slot(t->entry_title);

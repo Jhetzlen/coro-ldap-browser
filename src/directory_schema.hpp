@@ -42,6 +42,8 @@ class directory_schema
 	[[nodiscard]] auto binary(std::string_view attribute) const -> bool;
 	// "Text", "Telephone number", "DN", ...; empty when unknown.
 	[[nodiscard]] auto syntax_hint(std::string_view attribute) const -> std::string;
+	// The syntax OID, through SUP; empty when unknown.
+	[[nodiscard]] auto syntax(std::string_view attribute) const -> std::string;
 	// The equality rule, through SUP; empty when none.
 	[[nodiscard]] auto equality(std::string_view attribute) const -> std::string;
 

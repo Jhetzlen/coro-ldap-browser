@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -59,12 +60,19 @@ struct attribute_row
 	bool binary = false;
 	bool first = true;
 	section group = section::other;
+	std::string summary{};// what the value means ("3 days ago · …"), empty: none
+	std::string details{};// more of it, for the value panel
+	std::string link{};// a DN the value names
 };
+
+// Fills a row's summary, details and link from the raw value.
+using row_describer = std::function<void(attribute_row &row, std::string_view raw)>;
 
 // The rows of `user` (objectClass left out) then of `operational`, ordered by
 // section, attributes in server order within one.
-[[nodiscard]] auto attribute_rows(const ldap::entry &user, const ldap::entry *operational = nullptr)
-  -> std::vector<attribute_row>;
+[[nodiscard]] auto attribute_rows(const ldap::entry &user,
+  const ldap::entry *operational = nullptr,
+  const row_describer &describe = {}) -> std::vector<attribute_row>;
 
 // displayName, else cn, else the leftmost RDN's value.
 [[nodiscard]] auto display_name(const ldap::entry &e) -> std::string;

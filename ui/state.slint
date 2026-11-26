@@ -48,6 +48,9 @@ export struct AttrRow {
     required: bool,
     single: bool,
     value: string,
+    summary: string,// what the value means: "3 days ago · …", a certificate's subject…
+    details: string,// more lines of it, for the value panel
+    link: string,// the DN the value names, opened on click
 }
 
 // One line of the pending changes: kind "+", "-" or "~".
@@ -179,6 +182,7 @@ export global Browser {
     callback toggle-node(string);
     callback load-more(string);// the next page of a node's children
     callback more-results();
+    callback open-dn(string);// a DN value clicked: open that entry
     callback select-entry(string);
     callback tree-key(string);
     callback refresh();

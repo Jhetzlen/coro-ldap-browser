@@ -1235,7 +1235,40 @@ component AttributeItem inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
-        if !root.item.binary: Text {
+        if root.item.link != "": Rectangle {
+            horizontal-stretch: 1;
+            link-text := Text {
+                x: 0px;
+                width: min(self.preferred-width, parent.width);
+                text: root.item.value;
+                font-size: Theme.text-md;
+                color: link-area.has-hover ? Theme.accent-hover : Theme.accent;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if link-area.has-hover: Rectangle {
+                x: 0px;
+                y: parent.height / 2 + 8px;
+                width: link-text.width;
+                height: 1px;
+                background: Theme.accent-hover;
+            }
+            link-area := TouchArea {
+                x: 0px;
+                width: link-text.width;
+                mouse-cursor: pointer;
+                clicked => { Browser.open-dn(root.item.link); }
+            }
+        }
+        if root.item.link == "" && root.item.summary != "": Text {
+            horizontal-stretch: 1;
+            text: root.item.summary;
+            font-size: Theme.text-md;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.item.link == "" && root.item.summary == "" && !root.item.binary: Text {
             horizontal-stretch: 1;
             text: root.item.value;
             font-size: Theme.text-md;
@@ -1243,7 +1276,7 @@ component AttributeItem inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
-        if root.item.binary: HorizontalLayout {
+        if root.item.link == "" && root.item.summary == "" && root.item.binary: HorizontalLayout {
             horizontal-stretch: 1;
             alignment: start;
             Chip {
@@ -1415,7 +1448,7 @@ component EntryCard inherits Card {
         // The picked value in full
         if !Browser.editing && root.value-index >= 0 && root.value-index < Browser.attributes.length && !Browser.attributes[root.value-index].header: Rectangle {
             property <AttrRow> attr: Browser.attributes[root.value-index];
-            height: 132px;
+            height: attr.details != "" ? 240px : attr.summary != "" ? 156px : 132px;
             border-radius: Theme.radius-md;
             background: Theme.sunken;
             border-width: 1px;
@@ -1438,6 +1471,15 @@ component EntryCard inherits Card {
                         color: Theme.text-muted;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
+                    }
+                    if attr.link != "": Button {
+                        height: 28px;
+                        font-size: Theme.text-sm;
+                        kind: "ghost";
+                        has-icon: true;
+                        icon: Icons.chevron-right;
+                        text: "Open";
+                        clicked => { Browser.open-dn(attr.link); }
                     }
                     if attr.binary: Button {
                         height: 28px;
@@ -1463,14 +1505,36 @@ component EntryCard inherits Card {
                 }
                 Flickable {
                     vertical-stretch: 1;
-                    content-height: full-text.preferred-height;
-                    full-text := Text {
+                    content-height: value-lines.preferred-height;
+                    value-lines := VerticalLayout {
                         width: parent.width;
-                        text: attr.binary && !root.show-base64 ? "Binary value (" + attr.value + "). Show base64 to see its content." : attr.full;
-                        font-family: attr.binary ? Theme.mono : "Inter";
-                        font-size: Theme.text-sm;
-                        color: attr.binary && !root.show-base64 ? Theme.text-muted : Theme.text;
-                        wrap: word-wrap;
+                        spacing: 8px;
+                        if attr.summary != "" && attr.details == "": Text {
+                            text: attr.summary;
+                            font-size: Theme.text-md;
+                            font-weight: 600;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        if attr.details != "": Text {
+                            text: attr.details;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        if attr.summary != "" || attr.details != "": Text {
+                            text: "Raw value";
+                            font-size: Theme.text-xs;
+                            color: Theme.text-muted;
+                        }
+                        Text {
+                            text: attr.binary && !root.show-base64 ? "Binary value (" + attr.value + "). Show base64 to see its content." : attr.full;
+                            font-family: attr.binary || attr.summary != "" ? Theme.mono : "Inter";
+                            font-size: Theme.text-sm;
+                            color: attr.binary && !root.show-base64 ? Theme.text-muted : Theme.text;
+                            wrap: word-wrap;
+                        }
                     }
                 }
             }

@@ -164,10 +164,11 @@ auto format_value(std::string_view type, std::string_view value) -> display_valu
 	return shown;
 }
 
-auto attribute_rows(const ldap::entry &user, const ldap::entry *operational) -> std::vector<attribute_row>
+auto attribute_rows(const ldap::entry &user, const ldap::entry *operational, const row_describer &describe)
+  -> std::vector<attribute_row>
 {
 	std::vector<attribute_row> rows;
-	const auto add = [&rows](const ldap::entry &e, bool is_operational) {
+	const auto add = [&rows, &describe](const ldap::entry &e, bool is_operational) {
 		for (const auto &a : e.attributes) {
 			if (!is_operational && iequals_ascii(a.type.name(), "objectClass")) {
 				continue;
@@ -183,6 +184,9 @@ auto attribute_rows(const ldap::entry &user, const ldap::entry *operational) -> 
 				  .first = std::exchange(first, false),
 				  .group = is_operational ? section::operational : section_of(a.type.name()),
 				});
+				if (describe) {
+					describe(rows.back(), v);
+				}
 			}
 		}
 	};

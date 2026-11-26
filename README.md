@@ -49,6 +49,13 @@ connection has its own tree, search and entry view. C++23 with the
   Membership, Security and Other sections, operational ones (`+`) in a collapsed
   section; a name filter; long values cut to one line with the full text on click;
   binary values as `image/jpeg · 3098 bytes` with base64 on demand; copy on hover.
+  Values read for what they are, the raw one still in the value panel: DN values
+  (by schema syntax, else member, manager, seeAlso…) are links that open the entry;
+  GeneralizedTime as "2 days ago · 2026-11-24 10:00:00 UTC"; userCertificate and
+  cACertificate decoded with OpenSSL (subject, issuer, validity, serial, SHA-256
+  fingerprint, key); on Active Directory objectSid, objectGUID, FILETIMEs
+  (lastLogon, pwdLastSet, accountExpires… with "Never" and "Must change at next
+  logon"), intervals (maxPwdAge) and userAccountControl / groupType flags by name.
 - **Editing**, off until "Edit" is pressed in the header (an accent bar and an
   "Editing" badge show it): change, add and remove values in place, add the attributes
   the entry's object classes allow (schema MUST/MAY through SUP chains and auxiliary
@@ -86,6 +93,7 @@ connection has its own tree, search and entry view. C++23 with the
 
 - `src/model.*`: value formatting, attribute rows, the DIT tree (no I/O, no UI)
 - `src/directory_schema.*`, `src/edit.*`: schema rules, pending edits and the modify they make, templates
+- `src/values.*`: what a value means: DN links, times, certificates, AD decoders
 - `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
 - `src/live.*`: the live feed's model: entry cache and diffs, syncrepl and DirSync trackers, filter, JSON

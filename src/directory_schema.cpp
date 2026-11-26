@@ -180,6 +180,11 @@ auto directory_schema::syntax_hint(std::string_view name) const -> std::string
 	return s == nullptr ? std::string() : std::string(s->hint);
 }
 
+auto directory_schema::syntax(std::string_view name) const -> std::string
+{
+	return inherited(name, &schema_attribute::syntax);
+}
+
 auto directory_schema::equality(std::string_view name) const -> std::string
 {
 	return inherited(name, &schema_attribute::equality);

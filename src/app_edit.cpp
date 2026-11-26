@@ -125,6 +125,9 @@ void app::push_attributes(tab &t)
 		v.full = slint::SharedString(r.full);
 		v.name = slint::SharedString(r.name);
 		v.value = slint::SharedString(r.value);
+		v.summary = slint::SharedString(r.summary);
+		v.details = slint::SharedString(r.details);
+		v.link = slint::SharedString(r.link);
 		rows.push_back(std::move(v));
 	}
 	assign(*t.attribute_model, std::move(rows));
