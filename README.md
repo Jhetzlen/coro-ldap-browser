@@ -51,7 +51,7 @@ connection has its own tree, search and entry view. C++23 with the
   binary values as `image/jpeg · 3098 bytes` with base64 on demand; copy on hover.
   Values read for what they are, the raw one still in the value panel: DN values
   (by schema syntax, else member, manager, seeAlso…) are links that open the entry;
-  GeneralizedTime as "2 days ago · 2026-11-24 10:00:00 UTC"; userCertificate and
+  GeneralizedTime as "2 days ago · 24/11/2026 11:00:00 UTC+1" (local time in the locale's format, ICU; the UTC time in the value panel); userCertificate and
   cACertificate decoded with OpenSSL (subject, issuer, validity, serial, SHA-256
   fingerprint, key); on Active Directory objectSid, objectGUID, FILETIMEs
   (lastLogon, pwdLastSet, accountExpires… with "Never" and "Must change at next

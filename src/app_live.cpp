@@ -379,8 +379,9 @@ void app::open_live_event(const std::shared_ptr<tab> &t, std::uint64_t serial, b
 	const live_event deletion = *target->deletion;
 	if (reveal) {
 		set_status(*t,
-		  std::format(
-			"{} was deleted at {}: it is not in the tree", rdn_label(deletion.dn), clock_time(deletion.time)));
+		  std::format("{} was deleted at {}: it is not in the tree",
+			rdn_label(deletion.dn),
+			system_dates().date_time(std::chrono::floor<std::chrono::seconds>(deletion.time))));
 		return;
 	}
 	auto lost = lost_memberships(t->live.events, deletion);
@@ -403,7 +404,7 @@ void app::show_deleted(const std::shared_ptr<tab> &t, const live_event &deletion
 	assign(*t->group_model, {});
 	t->entry_view = 0;
 	ui_->global<Browser>().set_entry_view(0);
-	const std::string when = clock_time(deletion.time);
+	const std::string when = system_dates().date_time(std::chrono::floor<std::chrono::seconds>(deletion.time));
 	t->deleted = tab::deleted_view{
 		.dn = deletion.dn,
 		.note = deletion.snapshot ? std::format("Deleted at {}: shown as the live feed last saw it", when)

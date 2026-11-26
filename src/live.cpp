@@ -425,14 +425,9 @@ auto matches(const live_event &e, const live_filter &f) -> bool
 	return std::ranges::all_of(words, has);
 }
 
-auto clock_time(std::chrono::system_clock::time_point t) -> std::string
+auto clock_time(std::chrono::system_clock::time_point t, const date_formatter &dates) -> std::string
 {
-	const auto s = std::chrono::floor<std::chrono::seconds>(t);
-	try {
-		return std::format("{:%H:%M:%S}", std::chrono::zoned_time(std::chrono::current_zone(), s));
-	} catch (const std::exception &) {
-		return std::format("{:%H:%M:%S}", s);
-	}
+	return dates.time_of_day(std::chrono::floor<std::chrono::seconds>(t));
 }
 
 auto to_json(std::span<const live_event> events) -> std::string

@@ -19,6 +19,9 @@ namespace {
 
 const chrono::sys_seconds monday = chrono::sys_days(chrono::year(2026) / 11 / 24) + chrono::hours(10);
 const chrono::sys_seconds wednesday = monday + chrono::days(2);
+// A fixed zone and locale, whatever the machine's.
+const date_formatter paris("Europe/Paris", "fr_FR.UTF-8");
+const std::string monday_paris = "24/11/2026 11:00:00";
 
 auto bytes(std::initializer_list<unsigned> list) -> std::string
 {
@@ -141,8 +144,9 @@ TEST_CASE("times read relative and absolute")
 	CHECK(relative_time(monday, monday + chrono::days(90)) == "3 months ago");
 	CHECK(relative_time(monday + chrono::days(800), monday) == "in 2 years");
 	CHECK(utc_text(monday) == "2026-11-24 10:00:00 UTC");
-	CHECK(describe_value(value_kind::time, "modifyTimestamp", "20261124100000Z", wednesday).summary
-		  == "2 days ago · 2026-11-24 10:00:00 UTC");
+	const auto stamp = describe_value(value_kind::time, "modifyTimestamp", "20261124100000Z", wednesday, paris);
+	CHECK(stamp.summary.starts_with("2 days ago · " + monday_paris + " "));
+	CHECK(stamp.details.ends_with("\nUTC: 2026-11-24 10:00:00 UTC"));
 	CHECK(describe_value(value_kind::time, "modifyTimestamp", "yesterday", wednesday).summary.empty());
 }
 
@@ -189,7 +193,7 @@ TEST_CASE("Active Directory SIDs and GUIDs in their string forms")
 TEST_CASE("Active Directory FILETIMEs with their sentinels, and intervals")
 {
 	const auto now = chrono::system_clock::time_point(wednesday);
-	CHECK(filetime_text("lastLogon", "134399880000000000", now) == "2 days ago · 2026-11-24 10:00:00 UTC");
+	CHECK(filetime_text("lastLogon", "134399880000000000", now, paris).starts_with("2 days ago · " + monday_paris));
 	CHECK(filetime_text("pwdLastSet", "0", now) == "Must change at next logon");
 	CHECK(filetime_text("accountExpires", "9223372036854775807", now) == "Never expires");
 	CHECK(filetime_text("accountExpires", "0", now) == "Never expires");
@@ -232,9 +236,10 @@ TEST_CASE("certificates decode with subject, issuer, validity and fingerprint")
 		CHECK(c->sha256.size() == 32 * 3 - 1);
 		CHECK(c->key == "EC 256 bits");
 	}
-	const auto in = describe_value(value_kind::certificate, "userCertificate", certificate(false), wednesday);
+	const auto in = describe_value(value_kind::certificate, "userCertificate", certificate(false), wednesday, paris);
 	CHECK(in.summary == "CN=Jürgen Müller,O=Exemple · expires in 28 days");
-	CHECK(in.details.find("Valid from: 2026-11-24 10:00:00 UTC\n") != std::string::npos);
+	CHECK(in.details.find("Valid from: " + monday_paris) != std::string::npos);
+	CHECK(in.details.find("(2026-11-24 10:00:00 UTC)\n") != std::string::npos);
 	CHECK(describe_value(value_kind::certificate, "userCertificate", certificate(false), wednesday + chrono::days(40))
 		.summary.ends_with("expired 12 days ago"));
 	CHECK_FALSE(decode_certificate("not a certificate"));
@@ -250,10 +255,23 @@ TEST_CASE("the describer fills attribute rows from the raw values")
 	e.attributes.emplace_back(
 	  ldap::attribute::unchecked("modifyTimestamp"), std::initializer_list<std::string_view>{ "20261124100000Z" });
 	e.attributes.emplace_back(ldap::attribute::unchecked("cn"), std::initializer_list<std::string_view>{ "admins" });
-	const auto rows = attribute_rows(e, nullptr, value_describer(nullptr, chrono::system_clock::time_point(wednesday)));
+	const auto rows =
+	  attribute_rows(e, nullptr, value_describer(nullptr, chrono::system_clock::time_point(wednesday), paris));
 	const auto row = [&rows](std::string_view name) { return *std::ranges::find(rows, name, &attribute_row::name); };
 	CHECK(row("member").link == "cn=Zoë\\, the second,ou=people,dc=example,dc=org");
-	CHECK(row("modifyTimestamp").summary == "2 days ago · 2026-11-24 10:00:00 UTC");
+	CHECK(row("modifyTimestamp").summary.starts_with("2 days ago · " + monday_paris));
 	CHECK(row("cn").summary.empty());
 	CHECK(row("cn").link.empty());
+}
+
+TEST_CASE("dates follow the zone and locale given")
+{
+	CHECK(paris.time_of_day(monday) == "11:00:00");
+	CHECK(paris.date_time(monday).starts_with(monday_paris + " "));
+	const date_formatter tokyo("Asia/Tokyo", "en_US");
+	CHECK(tokyo.time_of_day(monday).starts_with("7:00:00"));
+	CHECK(tokyo.date_time(monday).starts_with("11/24/26"));
+	CHECK(icu_locale_id("fr_FR.UTF-8@euro") == "fr_FR");
+	CHECK(icu_locale_id("C") == "en_US_POSIX");
+	CHECK(icu_locale_id("de_DE") == "de_DE");
 }

@@ -47,13 +47,14 @@ add_library(browser_core STATIC
     src/secret_id.cpp
     src/session.cpp
     src/session_groups.cpp
+    src/time_format.cpp
     src/values.cpp
     src/worker.cpp
 )
 target_include_directories(browser_core PUBLIC src)
-find_package(ICU REQUIRED COMPONENTS uc)
+find_package(ICU REQUIRED COMPONENTS uc i18n)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-target_link_libraries(browser_core PUBLIC jhetz::ldap PRIVATE jhetz::ldap_ad ICU::uc OpenSSL::Crypto)
+target_link_libraries(browser_core PUBLIC jhetz::ldap PRIVATE jhetz::ldap_ad ICU::uc ICU::i18n OpenSSL::Crypto)
 if(JHETZ_LDAP_WITH_GSSAPI)
     target_sources(browser_core PRIVATE src/gssapi_on.cpp)
 else()

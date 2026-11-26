@@ -4,6 +4,7 @@
 
 #include "directory_schema.hpp"
 #include "model.hpp"
+#include "time_format.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -42,12 +43,14 @@ struct value_insight
 [[nodiscard]] auto describe_value(value_kind kind,
   std::string_view attribute,
   std::string_view value,
-  std::chrono::system_clock::time_point now) -> value_insight;
+  std::chrono::system_clock::time_point now,
+  const date_formatter &dates = system_dates()) -> value_insight;
 
 // For attribute_rows(): fills each row's summary, details and link, with
 // the schema's syntaxes when there is one.
 [[nodiscard]] auto value_describer(std::shared_ptr<const directory_schema> schema,
-  std::chrono::system_clock::time_point now = std::chrono::system_clock::now()) -> row_describer;
+  std::chrono::system_clock::time_point now = std::chrono::system_clock::now(),
+  date_formatter dates = system_dates()) -> row_describer;
 
 // GeneralizedTime (RFC 4517 section 3.3.13): fractions of a second, minute
 // or hour, and Z or a ±hh[mm] offset; nullopt if malformed.
@@ -55,7 +58,7 @@ struct value_insight
   -> std::optional<std::chrono::sys_time<std::chrono::milliseconds>>;
 // "just now", "5 minutes ago", "in 3 days", "2 years ago".
 [[nodiscard]] auto relative_time(std::chrono::sys_seconds t, std::chrono::sys_seconds now) -> std::string;
-// "2026-11-24 10:00:00 UTC".
+// "2026-11-24 10:00:00 UTC", for the value panel next to the local time.
 [[nodiscard]] auto utc_text(std::chrono::sys_seconds t) -> std::string;
 
 // "S-1-5-21-…"; empty if malformed.
@@ -66,7 +69,8 @@ struct value_insight
 // empty if malformed.
 [[nodiscard]] auto filetime_text(std::string_view attribute,
   std::string_view decimal,
-  std::chrono::system_clock::time_point now) -> std::string;
+  std::chrono::system_clock::time_point now,
+  const date_formatter &dates = system_dates()) -> std::string;
 // A negative tick interval: "42 days", "30 minutes", "Forever"; empty if malformed.
 [[nodiscard]] auto interval_text(std::string_view decimal) -> std::string;
 // The names of userAccountControl's bits set (MS-ADTS 2.2.16), unknown ones in hex.

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "model.hpp"
+#include "time_format.hpp"
 
 #include "jhetz/ldap/content_sync.hpp"
 #include "jhetz/ldap/error.hpp"
@@ -165,8 +166,9 @@ struct live_filter
 
 [[nodiscard]] auto matches(const live_event &e, const live_filter &f) -> bool;
 
-// "14:03:27", local time.
-[[nodiscard]] auto clock_time(std::chrono::system_clock::time_point t) -> std::string;
+// "14:03:27": the time of day in the formatter's zone and locale.
+[[nodiscard]] auto clock_time(std::chrono::system_clock::time_point t, const date_formatter &dates = system_dates())
+  -> std::string;
 // A JSON array; binary values as {"base64": ...}.
 [[nodiscard]] auto to_json(std::span<const live_event> events) -> std::string;
 

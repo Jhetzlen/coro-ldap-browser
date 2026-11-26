@@ -147,9 +147,14 @@ namespace {
 		return out;
 	}
 
-	auto when(chrono::sys_seconds t, chrono::system_clock::time_point now) -> std::string
+	auto when(chrono::sys_seconds t, chrono::system_clock::time_point now, const date_formatter &dates) -> std::string
 	{
-		return std::format("{} · {}", relative_time(t, chrono::floor<chrono::seconds>(now)), utc_text(t));
+		return std::format("{} · {}", relative_time(t, chrono::floor<chrono::seconds>(now)), dates.date_time(t));
+	}
+
+	auto when_details(const std::string &summary, chrono::sys_seconds t) -> std::string
+	{
+		return std::format("{}\nUTC: {}", summary, utc_text(t));
 	}
 
 	// ---- OpenSSL
@@ -247,7 +252,8 @@ auto value_kind_of(std::string_view attribute, std::string_view syntax_oid) -> v
 auto describe_value(value_kind kind,
   std::string_view attribute,
   std::string_view value,
-  chrono::system_clock::time_point now) -> value_insight
+  chrono::system_clock::time_point now,
+  const date_formatter &dates) -> value_insight
 {
 	value_insight out;
 	switch (kind) {
@@ -263,7 +269,8 @@ auto describe_value(value_kind kind,
 	}
 	case value_kind::time:
 		if (const auto t = parse_generalized_time(value)) {
-			out.summary = when(chrono::floor<chrono::seconds>(*t), now);
+			out.summary = when(chrono::floor<chrono::seconds>(*t), now, dates);
+			out.details = when_details(out.summary, chrono::floor<chrono::seconds>(*t));
 		}
 		break;
 	case value_kind::certificate:
@@ -278,8 +285,8 @@ auto describe_value(value_kind kind,
 			  "{}\nSHA-256: {}\nKey: {}",
 			  c->subject,
 			  c->issuer,
-			  utc_text(c->not_before),
-			  utc_text(c->not_after),
+			  std::format("{} ({})", dates.date_time(c->not_before), utc_text(c->not_before)),
+			  std::format("{} ({})", dates.date_time(c->not_after), utc_text(c->not_after)),
 			  relative_time(c->not_after, at),
 			  c->serial,
 			  c->sha256,
@@ -293,7 +300,12 @@ auto describe_value(value_kind kind,
 		out.summary = guid_text(value);
 		break;
 	case value_kind::filetime:
-		out.summary = filetime_text(attribute, value, now);
+		out.summary = filetime_text(attribute, value, now, dates);
+		if (auto t = ldap::value_traits<ldap::ad::filetime_clock::time_point>::decode(value);
+		  t && out.summary.find(" · ") != std::string::npos) {
+			out.details =
+			  when_details(out.summary, chrono::floor<chrono::seconds>(ldap::ad::filetime_clock::to_sys(*t)));
+		}
 		break;
 	case value_kind::interval:
 		out.summary = interval_text(value);
@@ -311,16 +323,17 @@ auto describe_value(value_kind kind,
 	return out;
 }
 
-auto value_describer(std::shared_ptr<const directory_schema> schema, chrono::system_clock::time_point now)
-  -> row_describer
+auto value_describer(std::shared_ptr<const directory_schema> schema,
+  chrono::system_clock::time_point now,
+  date_formatter dates) -> row_describer
 {
-	return [schema = std::move(schema), now](attribute_row &row, std::string_view raw) {
+	return [schema = std::move(schema), now, dates = std::move(dates)](attribute_row &row, std::string_view raw) {
 		const std::string syntax = schema ? schema->syntax(base_name(row.name)) : std::string();
 		const auto kind = value_kind_of(row.name, syntax);
 		if (kind == value_kind::plain) {
 			return;
 		}
-		auto in = describe_value(kind, row.name, raw, now);
+		auto in = describe_value(kind, row.name, raw, now, dates);
 		row.summary = std::move(in.summary);
 		row.details = std::move(in.details);
 		row.link = std::move(in.link);
@@ -466,8 +479,10 @@ auto guid_text(std::string_view raw) -> std::string
 	return g ? g->to_string() : std::string();
 }
 
-auto filetime_text(std::string_view attribute, std::string_view decimal, chrono::system_clock::time_point now)
-  -> std::string
+auto filetime_text(std::string_view attribute,
+  std::string_view decimal,
+  chrono::system_clock::time_point now,
+  const date_formatter &dates) -> std::string
 {
 	auto t = ldap::value_traits<ldap::ad::filetime_clock::time_point>::decode(decimal);
 	if (!t) {
@@ -486,7 +501,7 @@ auto filetime_text(std::string_view attribute, std::string_view decimal, chrono:
 		}
 		return "Never";
 	}
-	return when(chrono::floor<chrono::seconds>(ldap::ad::filetime_clock::to_sys(*t)), now);
+	return when(chrono::floor<chrono::seconds>(ldap::ad::filetime_clock::to_sys(*t)), now, dates);
 }
 
 auto interval_text(std::string_view decimal) -> std::string
