@@ -5,6 +5,7 @@
 #include "connect_params.hpp"
 #include "directory_schema.hpp"
 #include "edit.hpp"
+#include "ldif.hpp"
 #include "model.hpp"
 #include "search.hpp"
 
@@ -15,6 +16,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
+#include <span>
 #include <stop_token>
 #include <utility>
 
@@ -67,6 +70,14 @@ struct delete_report
 	std::size_t total = 0;
 	std::optional<ldap::error> failure{};
 	std::string failed_dn{};
+};
+
+// What a dry run has done so far: the DNs earlier records would add or
+// remove, in a normalized form.
+struct dry_run
+{
+	std::set<std::string> added{};
+	std::set<std::string> removed{};
 };
 
 // Connected and bound as `p` says; `connect_timeout` caps the connect.
@@ -141,10 +152,23 @@ class session
 	[[nodiscard]] auto remove(const std::vector<std::string> &dns,
 	  const std::function<void(std::size_t)> &progress = {}) -> delete_report;
 
+	// User attributes ("*") of `base` and what `scope` takes below it, every
+	// page, parents before children.
+	[[nodiscard]] auto entries(std::string_view base, ldap::search_scope scope)
+	  -> ldap::result<std::vector<ldap::entry>>;
+	// User attributes of each DN, in order.
+	[[nodiscard]] auto entries(std::span<const std::string> dns) -> ldap::result<std::vector<ldap::entry>>;
+	// Why the record would fail (read only, after the earlier records of
+	// `state`); empty if it would go through.
+	[[nodiscard]] auto check(const ldif_record &r, dry_run &state) -> std::string;
+	// The record's add, modify, delete or modrdn.
+	[[nodiscard]] auto apply(const ldif_record &r) -> ldap::result<void>;
+
 	void close();
 
   private:
 	void load_schema(const ldap::entry *root_dse);
+	[[nodiscard]] auto exists(std::string_view dn) -> ldap::result<bool>;
 	[[nodiscard]] auto run_search(std::string_view base,
 	  ldap::search_scope scope,
 	  std::string_view filter,

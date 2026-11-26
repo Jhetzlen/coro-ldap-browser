@@ -186,6 +186,8 @@ class dit_tree
 	void more_failed(std::string_view dn);
 	// Ends a failed load: collapsed, to be retried on the next toggle.
 	void set_failed(std::string_view dn);
+	// Its children were read (and not forgotten since).
+	[[nodiscard]] auto loaded(std::string_view dn) const -> bool;
 	// Forgets the children of `dn` and marks it loading; false if unknown.
 	[[nodiscard]] auto reload(std::string_view dn) -> bool;
 	// Expands the loaded ancestors of `dn` under its root; call again after

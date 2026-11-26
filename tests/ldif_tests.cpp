@@ -1,0 +1,283 @@
+#include "ldif.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+using namespace browser;
+
+namespace {
+
+auto entry(std::string dn, std::initializer_list<std::pair<const char *, std::vector<std::string>>> attributes)
+  -> ldap::entry
+{
+	ldap::entry e;
+	e.dn = dn;
+	for (const auto &[name, values] : attributes) {
+		auto &a = e.attributes.emplace_back(ldap::attribute::unchecked(name), std::initializer_list<std::string_view>{});
+		for (const auto &v : values) {
+			a.values.emplace_back(std::string_view(v));
+		}
+	}
+	return e;
+}
+
+auto binary_bytes() -> std::string
+{
+	std::string out;
+	for (int i = 0; i < 256; ++i) {
+		out.push_back(static_cast<char>(i));
+	}
+	return out;
+}
+
+// Each line of `text` at most 76 columns.
+auto folded(std::string_view text) -> bool
+{
+	while (!text.empty()) {
+		const auto nl = text.find('\n');
+		if (text.substr(0, nl).size() > 76) {
+			return false;
+		}
+		text = nl == std::string_view::npos ? std::string_view() : text.substr(nl + 1);
+	}
+	return true;
+}
+
+auto without_lines(std::vector<ldif_record> records) -> std::vector<ldif_record>
+{
+	for (auto &r : records) {
+		r.line = 0;
+	}
+	return records;
+}
+
+}// namespace
+
+TEST_CASE("SAFE-STRING values stay text, the others go base64")
+{
+	CHECK(ldif_safe("Jane Doe"));
+	CHECK(ldif_safe(""));
+	CHECK(ldif_safe("a:b<c"));
+	CHECK_FALSE(ldif_safe("Jürgen"));
+	CHECK_FALSE(ldif_safe(" leading"));
+	CHECK_FALSE(ldif_safe("trailing "));
+	CHECK_FALSE(ldif_safe(":colon"));
+	CHECK_FALSE(ldif_safe("<less"));
+	CHECK_FALSE(ldif_safe("two\nlines"));
+	CHECK_FALSE(ldif_safe(std::string("nul\0here", 8)));
+	CHECK(ldif_line("cn", "Jane Doe") == "cn: Jane Doe\n");
+	CHECK(ldif_line("cn", "Jürgen") == "cn:: SsO8cmdlbg==\n");
+	CHECK(ldif_line("description", "") == "description:\n");
+}
+
+TEST_CASE("long lines fold at 76 columns and unfold back")
+{
+	const std::string value(300, 'x');
+	const auto line = ldif_line("description", value);
+	CHECK(folded(line));
+	CHECK(line.starts_with("description: xxx"));
+	CHECK(line.find("\n x") != std::string::npos);
+	const auto doc = parse_ldif("dn: cn=a,dc=example,dc=org\n" + line);
+	REQUIRE(doc.records.size() == 1);
+	REQUIRE(doc.records[0].attributes.size() == 1);
+	CHECK(doc.records[0].attributes[0].values[0] == value);
+	CHECK(ldif_fold(std::string(76, 'y')) == std::string(76, 'y'));
+	CHECK(ldif_fold(std::string(77, 'y')) == std::string(76, 'y') + "\n y");
+}
+
+TEST_CASE("entries round-trip through LDIF with UTF-8 and binary values")
+{
+	const std::vector<ldap::entry> entries{
+		entry("cn=Jürgen Müller,ou=people,dc=example,dc=org",
+		  {
+			{ "objectClass", { "top", "inetOrgPerson" } },
+			{ "cn", { "Jürgen Müller" } },
+			{ "sn", { "Müller" } },
+			{ "description", { "日本語のテキスト", std::string(200, 'z'), " spaced " } },
+			{ "jpegPhoto", { binary_bytes() } },
+		  }),
+		entry("cn=Zoë\\, the second,ou=people,dc=example,dc=org",
+		  { { "objectClass", { "person" } }, { "cn", { "Zoë, the second" } }, { "sn", { "Zoë" } } }),
+	};
+	const auto text = to_ldif(std::span<const ldap::entry>(entries));
+	CHECK(text.starts_with("version: 1\n\n"));
+	CHECK(folded(text));
+	CHECK(text.find("dn:: ") != std::string::npos);// a non-ASCII DN
+	CHECK(text.find("Jürgen") == std::string::npos);
+
+	const auto doc = parse_ldif(text);
+	CHECK(doc.problems.empty());
+	REQUIRE(doc.records.size() == 2);
+	for (std::size_t i = 0; i < entries.size(); ++i) {
+		const auto &r = doc.records[i];
+		CHECK(r.content);
+		CHECK(r.change == ldif_change::add);
+		CHECK(r.dn == std::string(entries[i].dn));
+		REQUIRE(r.attributes.size() == entries[i].attributes.size());
+		for (std::size_t a = 0; a < r.attributes.size(); ++a) {
+			CHECK(r.attributes[a].name == std::string(entries[i].attributes[a].type.name()));
+			CHECK(std::ranges::equal(r.attributes[a].values,
+			  entries[i].attributes[a].values,
+			  [](std::string_view x, std::string_view y) { return x == y; }));
+		}
+	}
+}
+
+TEST_CASE("change records round-trip: add, modify, delete, modrdn")
+{
+	const std::vector<ldif_record> records{
+		{ .dn = "cn=Ångström,ou=people,dc=example,dc=org",
+		  .change = ldif_change::add,
+		  .attributes = { { .name = "objectClass", .values = { "person" } },
+			{ .name = "cn", .values = { "Ångström" } },
+			{ .name = "sn", .values = { "Å" } },
+			{ .name = "userCertificate;binary", .values = { binary_bytes() } } } },
+		{ .dn = "cn=Jane,dc=example,dc=org",
+		  .change = ldif_change::modify,
+		  .modifications = { { .operation = ldif_operation::add,
+							   .attribute = "mail",
+							   .values = { "jane@example.org" } },
+			{ .operation = ldif_operation::remove, .attribute = "description", .values = {} },
+			{ .operation = ldif_operation::remove, .attribute = "telephoneNumber", .values = { "+1 555" } },
+			{ .operation = ldif_operation::replace, .attribute = "title", .values = { "Ingénieure", "Chef" } },
+			{ .operation = ldif_operation::replace, .attribute = "seeAlso", .values = {} },
+			{ .operation = ldif_operation::increment, .attribute = "uidNumber", .values = { "1" } } } },
+		{ .dn = "cn=Old,dc=example,dc=org", .change = ldif_change::remove },
+		{ .dn = "cn=Old Name,dc=example,dc=org",
+		  .change = ldif_change::modrdn,
+		  .new_rdn = "cn=Nouveau Nom",
+		  .delete_old_rdn = false,
+		  .new_superior = "ou=Équipe,dc=example,dc=org" },
+		{ .dn = "cn=x,dc=example,dc=org", .change = ldif_change::modrdn, .new_rdn = "cn=y" },
+	};
+	std::string text(ldif_version);
+	for (const auto &r : records) {
+		text += to_ldif(r);
+	}
+	CHECK(folded(text));
+	CHECK(text.find("changetype: modify\nadd: mail\nmail: jane@example.org\n-\ndelete: description\n-\n")
+		  != std::string::npos);
+	const auto doc = parse_ldif(text);
+	CHECK(doc.problems.empty());
+	CHECK(without_lines(doc.records) == records);
+}
+
+TEST_CASE("LDIF parsing: comments, CRLF, folded base64, controls, URLs")
+{
+	const std::string text =
+	  "version: 1\r\n"
+	  "# a comment\r\n"
+	  "#  folded comment\r\n"
+	  "dn: cn=a,dc=example,dc=org\r\n"
+	  "control: 1.2.840.113556.1.4.805 true\r\n"
+	  "changetype: delete\r\n"
+	  "\r\n"
+	  "dn: cn=b,dc=example,dc=org\r\n"
+	  "cn:: SsO8cmdlb\r\n"
+	  " g==\r\n"
+	  "jpegPhoto:< file:///photo.jpg\r\n";
+	const auto doc = parse_ldif(text, [](std::string_view url) -> std::optional<std::string> {
+		if (url == "file:///photo.jpg") {
+			return std::string("\xFF\xD8\xFF", 3);
+		}
+		return std::nullopt;
+	});
+	CHECK(doc.problems.empty());
+	REQUIRE(doc.records.size() == 2);
+	CHECK(doc.records[0].change == ldif_change::remove);
+	CHECK(doc.records[0].line == 4);
+	CHECK(doc.records[1].content);
+	CHECK(doc.records[1].attributes[0].values[0] == "Jürgen");
+	CHECK(doc.records[1].attributes[1].values[0] == std::string("\xFF\xD8\xFF", 3));
+
+	const auto no_loader = parse_ldif("dn: cn=c,dc=example,dc=org\njpegPhoto:< file:///photo.jpg\n");
+	CHECK(no_loader.records.empty());
+	REQUIRE(no_loader.problems.size() == 1);
+	CHECK(no_loader.problems[0].line == 2);
+}
+
+TEST_CASE("bad records are left out with their line and why")
+{
+	const std::string text =
+	  "dn: cn=ok,dc=example,dc=org\n"
+	  "cn: ok\n"
+	  "\n"
+	  "cn: no dn\n"
+	  "\n"
+	  "dn: cn=x,dc=example,dc=org\n"
+	  "changetype: frobnicate\n"
+	  "\n"
+	  "dn: cn=y,dc=example,dc=org\n"
+	  "changetype: modify\n"
+	  "replace: mail\n"
+	  "cn: wrong attribute\n"
+	  "\n"
+	  "dn: cn=z,dc=example,dc=org\n"
+	  "changetype: modrdn\n"
+	  "deleteoldrdn: 1\n"
+	  "\n"
+	  "dn: cn=w,dc=example,dc=org\n"
+	  "cn:: !!!notbase64\n"
+	  "\n"
+	  "dn: cn=last,dc=example,dc=org\n"
+	  "changetype: modify\n"
+	  "add: mail\n"
+	  "mail: a@example.org\n";
+	const auto doc = parse_ldif(text);
+	REQUIRE(doc.records.size() == 2);
+	CHECK(doc.records[0].dn == "cn=ok,dc=example,dc=org");
+	CHECK(doc.records[1].dn == "cn=last,dc=example,dc=org");// the last "-" may be left out
+	REQUIRE(doc.problems.size() == 5);
+	CHECK(doc.problems[0].line == 4);
+	CHECK(doc.problems[1].line == 7);
+	CHECK(doc.problems[1].message == "unknown changetype \"frobnicate\"");
+	CHECK(doc.problems[2].line == 12);
+	CHECK(doc.problems[3].message == "a modrdn needs newrdn");
+	CHECK(doc.problems[4].line == 19);
+}
+
+TEST_CASE("base64 decodes what base64 encodes")
+{
+	const auto bytes = binary_bytes();
+	CHECK(base64_decode(base64(bytes)) == bytes);
+	CHECK(base64_decode("") == std::string());
+	CHECK(base64_decode("Zm9v") == std::string("foo"));
+	CHECK(base64_decode("Zm8=") == std::string("fo"));
+	CHECK_FALSE(base64_decode("Zm9=v"));
+	CHECK_FALSE(base64_decode("Z"));
+	CHECK_FALSE(base64_decode("Zm9v!"));
+}
+
+TEST_CASE("CSV: a dn column, then each attribute; quoting and several values")
+{
+	const std::vector<ldap::entry> entries{
+		entry("cn=Jürgen Müller,dc=example,dc=org",
+		  { { "cn", { "Jürgen Müller" } }, { "mail", { "a@example.org", "b@example.org" } } }),
+		entry("cn=Zoë\\, the second,dc=example,dc=org",
+		  { { "cn", { "Zoë, the \"second\"" } }, { "audio", { std::string("\x00\x01", 2) } } }),
+	};
+	const auto csv = to_csv(std::span<const ldap::entry>(entries));
+	CHECK(csv
+		  == "\xEF\xBB\xBF"
+			 "dn,cn,mail,audio\r\n"
+			 "\"cn=Jürgen Müller,dc=example,dc=org\",Jürgen Müller,\"a@example.org\nb@example.org\",\r\n"
+			 "\"cn=Zoë\\, the second,dc=example,dc=org\",\"Zoë, the \"\"second\"\"\",,AAE=\r\n");
+}
+
+TEST_CASE("record labels and summaries")
+{
+	CHECK(change_label(ldif_change::modrdn) == "Rename");
+	CHECK(record_summary({ .dn = "cn=a", .change = ldif_change::modrdn, .new_rdn = "cn=b" }) == "to cn=b");
+	CHECK(record_summary({ .dn = "cn=a",
+			.change = ldif_change::modify,
+			.modifications = { { .operation = ldif_operation::replace, .attribute = "mail" },
+			  { .operation = ldif_operation::remove, .attribute = "cn" } } })
+		  == "replace mail, delete cn");
+	CHECK(record_summary({ .dn = "cn=a", .attributes = { { .name = "cn", .values = { "a", "b" } } } })
+		  == "1 attribute, 2 values");
+}

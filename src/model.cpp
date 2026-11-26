@@ -682,6 +682,12 @@ void dit_tree::set_failed(std::string_view dn)
 	}
 }
 
+auto dit_tree::loaded(std::string_view dn) const -> bool
+{
+	const node *n = find_same(dn);
+	return n != nullptr && n->loaded && !n->loading;
+}
+
 auto dit_tree::reload(std::string_view dn) -> bool
 {
 	node *n = find(dn);

@@ -6,11 +6,11 @@ import { ListView, Palette, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
 import { Avatar, Banner, Button, Card, Checkbox, Chip, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
 
-import { Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice } from "state.slint";
+import { Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow } from "state.slint";
 import { EditActions, PendingPanel, Dialogs, AttributeEditor } from "editing.slint";
 import { LivePane } from "live.slint";
 
-export { Theme, Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice }
+export { Theme, Browser, Clipboard, ConnectionInfo, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow }
 
 // ---------------------------------------------------------------- sidebar
 
@@ -771,6 +771,22 @@ component Header inherits Rectangle {
             }
             Button {
                 y: (parent.height - self.height) / 2;
+                text: "Export";
+                kind: "ghost";
+                has-icon: true;
+                icon: Icons.download;
+                clicked => { Browser.open-dialog("export", ""); }
+            }
+            Button {
+                y: (parent.height - self.height) / 2;
+                text: "Import";
+                kind: "ghost";
+                has-icon: true;
+                icon: Icons.upload;
+                clicked => { Browser.open-dialog("import", ""); }
+            }
+            Button {
+                y: (parent.height - self.height) / 2;
                 text: "New entry";
                 kind: "ghost";
                 has-icon: true;
@@ -927,6 +943,10 @@ component TreeItem inherits Rectangle {
                 MenuItem {
                     title: "Move to…";
                     activated => { Browser.open-dialog("move", root.node.dn); }
+                }
+                MenuItem {
+                    title: "Export…";
+                    activated => { Browser.open-dialog("export", root.node.dn); }
                 }
                 MenuItem {
                     title: "Delete…";

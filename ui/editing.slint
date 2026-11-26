@@ -1,6 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
-import { Theme, Icons } from "theme.slint";
-import { Browser, Clipboard, AttrRow, DiffRow, NewField, Choice } from "state.slint";
+import { Theme, Icons, Changes } from "theme.slint";
+import { Browser, Clipboard, AttrRow, DiffRow, NewField, Choice, ImportRow } from "state.slint";
 import { Banner, Button, Card, Checkbox, Chip, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
 
 // One row of the attribute list in edit mode.
@@ -958,6 +958,218 @@ component UnsavedDialog inherits VerticalLayout {
     }
 }
 
+component ExportDialog inherits VerticalLayout {
+    spacing: 14px;
+    DialogHeader {
+        title: "Export";
+        subtitle: Browser.export-scope == 2 ? "\{Browser.export-results} search results" : Browser.target-dn;
+        icon: Icons.download;
+    }
+    Field {
+        label: "What";
+        Segmented {
+            options: ["This entry", "Entry and everything below", "Search results"];
+            current <=> Browser.export-scope;
+        }
+    }
+    Field {
+        label: "Format";
+        hint: Browser.export-format == 0 ? "RFC 2849: base64 for binary and non-ASCII values, lines folded at 76 columns" : "UTF-8, one row per entry, one column per attribute; several values on separate lines of a cell";
+        Segmented {
+            options: ["LDIF", "CSV"];
+            current <=> Browser.export-format;
+            changed => { Browser.export-format-changed(); }
+        }
+    }
+    Field {
+        label: "File";
+        TextField {
+            mono: true;
+            text <=> Browser.export-path;
+            accepted => { Browser.run-export(); }
+        }
+    }
+    if Browser.dialog-error != "": DialogError { }
+    DialogFooter {
+        action: "Export";
+        enabled: Browser.export-path != "";
+        act => { Browser.run-export(); }
+    }
+}
+
+component ImportRecord inherits Rectangle {
+    in property <ImportRow> record;
+    height: record.message != "" ? 48px : 34px;
+    border-radius: Theme.radius-sm;
+    background: record.status == 2 ? Theme.danger-soft : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        Rectangle {
+            y: 8px;
+            width: 64px;
+            height: 18px;
+            border-radius: 4px;
+            background: Changes.color(root.record.kind == 2 ? 3 : root.record.kind == 3 ? 2 : root.record.kind).with-alpha(0.14);
+            Text {
+                text: root.record.label;
+                font-size: Theme.text-xs;
+                font-weight: 600;
+                color: Changes.color(root.record.kind == 2 ? 3 : root.record.kind == 3 ? 2 : root.record.kind);
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.record.dn;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-sm;
+                    color: Theme.text;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.record.summary;
+                    font-size: Theme.text-xs;
+                    color: Theme.text-muted;
+                    overflow: elide;
+                    horizontal-alignment: right;
+                    max-width: 220px;
+                }
+            }
+            if root.record.message != "": Text {
+                text: root.record.message;
+                font-size: Theme.text-xs;
+                color: Theme.danger;
+                overflow: elide;
+            }
+        }
+        Rectangle {
+            width: 18px;
+            if root.record.status == 1: Icon {
+                width: 14px;
+                height: 14px;
+                source: Icons.check;
+                tint: Theme.success;
+            }
+            if root.record.status == 2: Icon {
+                width: 14px;
+                height: 14px;
+                source: Icons.alert;
+                tint: Theme.danger;
+            }
+        }
+    }
+}
+
+component ImportDialog inherits VerticalLayout {
+    spacing: 14px;
+    DialogHeader {
+        title: "Import LDIF";
+        subtitle: "content records are added; change records add, modify, delete or rename";
+        icon: Icons.upload;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        TextField {
+            horizontal-stretch: 1;
+            mono: true;
+            placeholder: "~/changes.ldif";
+            text <=> Browser.import-path;
+            accepted => { Browser.import-read(); }
+        }
+        Button {
+            text: "Read";
+            enabled: Browser.import-path != "" && Browser.import-state != 2;
+            clicked => { Browser.import-read(); }
+        }
+    }
+    if Browser.import-problems != "": Rectangle {
+        border-radius: Theme.radius-md;
+        background: Theme.warning-soft;
+        height: min(problem-text.preferred-height + 20px, 96px);
+        Flickable {
+            x: 10px;
+            y: 10px;
+            width: parent.width - 20px;
+            height: parent.height - 20px;
+            content-height: problem-text.preferred-height;
+            problem-text := Text {
+                width: parent.width;
+                text: "Left out:\n" + Browser.import-problems;
+                font-size: Theme.text-sm;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+        }
+    }
+    if Browser.import-records.length > 0: Rectangle {
+        height: 260px;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        ListView {
+            for r in Browser.import-records: ImportRecord {
+                record: r;
+            }
+        }
+    }
+    if Browser.import-state >= 2: ProgressBar {
+        running: Browser.import-state == 2;
+    }
+    if Browser.import-result != "": Text {
+        text: Browser.import-result;
+        font-weight: 600;
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    if Browser.import-state == 2: Text {
+        text: "\{Browser.import-done} of \{Browser.import-records.length}…";
+        color: Theme.text-muted;
+    }
+    if Browser.dialog-error != "": DialogError { }
+    HorizontalLayout {
+        spacing: 10px;
+        Checkbox {
+            text: "Stop at the first error";
+            checked <=> Browser.import-stop-on-error;
+        }
+        if Browser.dialog-busy || Browser.import-state == 2: LoadingDot {
+            y: (parent.height - self.height) / 2;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Button {
+            text: Browser.import-state == 3 && !Browser.import-dry ? "Close" : "Cancel";
+            kind: "ghost";
+            enabled: Browser.import-state != 2;
+            clicked => { Browser.dialog-closed(); }
+        }
+        Button {
+            text: "Dry run";
+            has-icon: true;
+            icon: Icons.check;
+            enabled: Browser.import-records.length > 0 && Browser.import-state != 2;
+            clicked => { Browser.import-run(true); }
+        }
+        Button {
+            text: "Apply";
+            kind: "primary";
+            enabled: Browser.import-records.length > 0 && Browser.import-state != 2;
+            clicked => { Browser.import-run(false); }
+        }
+    }
+}
+
 // The open dialog, over a dimmed window.
 export component Dialogs inherits Rectangle {
     background: #0a0d1499;
@@ -965,7 +1177,7 @@ export component Dialogs inherits Rectangle {
     Card {
         x: (parent.width - self.width) / 2;
         y: max(24px, (parent.height - self.height) / 2);
-        width: Browser.dialog == "new-entry" ? 640px : 520px;
+        width: Browser.dialog == "new-entry" ? 640px : Browser.dialog == "import" ? 720px : Browser.dialog == "export" ? 600px : 520px;
         height: content.preferred-height;
         drop-shadow-blur: 40px;
         drop-shadow-offset-y: 12px;
@@ -980,6 +1192,8 @@ export component Dialogs inherits Rectangle {
             if Browser.dialog == "file": FileDialog { }
             if Browser.dialog == "add-attribute": AddAttributeDialog { }
             if Browser.dialog == "unsaved": UnsavedDialog { }
+            if Browser.dialog == "export": ExportDialog { }
+            if Browser.dialog == "import": ImportDialog { }
         }
     }
 }

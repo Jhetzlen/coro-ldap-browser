@@ -12,6 +12,7 @@ namespace browser {
 namespace {
 
 	using detail::assign;
+	using detail::expand_home;
 	using detail::to_string;
 
 	// Events kept per tab, newest first.
@@ -84,19 +85,6 @@ namespace {
 			break;
 		}
 		return 0;
-	}
-
-	auto expand_home(std::string path) -> std::string
-	{
-		if (!path.starts_with("~/")) {
-			return path;
-		}
-#ifdef _WIN32
-		const char *home = std::getenv("USERPROFILE");// NOLINT(concurrency-mt-unsafe): read-only
-#else
-		const char *home = std::getenv("HOME");// NOLINT(concurrency-mt-unsafe): read-only
-#endif
-		return home != nullptr ? std::string(home) + path.substr(1) : path;
 	}
 
 }// namespace

@@ -20,6 +20,8 @@ struct edit_attribute
 {
 	std::string name{};
 	std::vector<std::string> values{};// raw bytes; empty strings are values still being typed
+
+	friend auto operator==(const edit_attribute &, const edit_attribute &) -> bool = default;
 };
 
 struct diff_line

@@ -6,6 +6,7 @@
 
 #include "app.h"
 #include "connect_params.hpp"
+#include "ldif.hpp"
 #include "live_feed.hpp"
 #include "profiles.hpp"
 #include "secret_store.hpp"
@@ -99,6 +100,15 @@ class app
 	void refresh_and_reveal(const std::shared_ptr<tab> &t, const std::string &parent, const std::string &dn);
 	void narrow_search(tab &t, const std::string &dn);
 
+	// app_io.cpp: LDIF and CSV export, LDIF import.
+	void connect_io_callbacks();
+	void prepare_export(const tab &t, const std::string &dn, bool subtree);
+	void run_export(const std::shared_ptr<tab> &t);
+	void read_import(const std::shared_ptr<tab> &t);
+	void run_import(const std::shared_ptr<tab> &t, bool dry);
+	// Reloads the loaded tree nodes that hold `dns`, and the entry shown if it is one.
+	void refresh_after(const std::shared_ptr<tab> &t, const std::vector<std::string> &dns);
+
 	// app_live.cpp: the Live tab.
 	void connect_live_callbacks();
 	void push_live(const tab &t, bool fields = false);
@@ -164,6 +174,10 @@ class app
 	// The "unsaved" dialog: whose edits, and what to do once they are settled.
 	std::weak_ptr<tab> guarded_{};
 	std::function<void(const std::shared_ptr<tab> &)> after_guard_{};
+	// The import dialog: the records read, one row each.
+	std::vector<ldif_record> import_records_{};
+	std::shared_ptr<slint::VectorModel<ImportRow>> import_model_ = std::make_shared<slint::VectorModel<ImportRow>>();
+	int import_generation_ = 0;
 	// Closed tabs' backends, released off the UI thread.
 	std::vector<std::jthread> closers_;
 	// Touched only on secrets_worker_.

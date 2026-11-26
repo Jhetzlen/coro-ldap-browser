@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -19,6 +20,20 @@
 namespace browser::detail {
 
 inline auto to_string(const slint::SharedString &s) -> std::string { return std::string(std::string_view(s)); }
+
+// "~/x" under the home directory.
+inline auto expand_home(std::string path) -> std::string
+{
+	if (!path.starts_with("~/")) {
+		return path;
+	}
+#ifdef _WIN32
+	const char *home = std::getenv("USERPROFILE");// NOLINT(concurrency-mt-unsafe): read-only
+#else
+	const char *home = std::getenv("HOME");// NOLINT(concurrency-mt-unsafe): read-only
+#endif
+	return home != nullptr ? std::string(home) + path.substr(1) : path;
+}
 
 template<class T> void assign(slint::VectorModel<T> &model, std::vector<T> rows)
 {

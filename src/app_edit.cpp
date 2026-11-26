@@ -415,7 +415,8 @@ void app::reload_entry(const std::shared_ptr<tab> &t)
 
 void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::string dn)
 {
-	if ((kind == "new-entry" || kind == "rename" || kind == "move" || kind == "delete") && unsaved(*t)) {
+	if ((kind == "new-entry" || kind == "rename" || kind == "move" || kind == "delete" || kind == "import")
+		&& unsaved(*t)) {
 		leave_entry(t, [this, kind = std::move(kind), dn = std::move(dn)](const std::shared_ptr<tab> &t) {
 			open_dialog(t, kind, dn);
 		});
@@ -428,6 +429,7 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 		file_index_ = nl == std::string::npos ? -1 : std::stoi(dn.substr(nl + 1));
 		dn.clear();
 	}
+	const bool from_tree = !dn.empty();
 	if (dn.empty()) {
 		dn = t->selected;
 	}
@@ -501,6 +503,17 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 		b.set_file_info("");
 	} else if (kind == "add-attribute") {
 		push_addable(*t);
+	} else if (kind == "export") {
+		prepare_export(*t, dn, from_tree);
+	} else if (kind == "import") {
+		++import_generation_;
+		import_records_.clear();
+		detail::assign(*import_model_, {});
+		b.set_import_path("");
+		b.set_import_state(0);
+		b.set_import_problems("");
+		b.set_import_result("");
+		b.set_import_done(0);
 	}
 	b.set_dialog(slint::SharedString(kind));
 }

@@ -67,6 +67,15 @@ connection has its own tree, search and entry view. C++23 with the
   a rename, move, delete or new entry, closing the tab, quitting) asks first:
   Apply, Discard or Cancel.
   Binary values (jpegPhoto, certificates) from a file, with a preview.
+- **Export** (header, or right-click a tree node): the entry, the entry and everything
+  below it (parents first, every page) or the search results, as LDIF (RFC 2849:
+  base64 for binary and any non-ASCII value, lines folded at 76 columns) or CSV
+  (UTF-8, a column per attribute, several values on separate lines of a cell).
+- **Import** an LDIF file: content records (added) and change records (add, modify
+  with add / delete / replace / increment, delete, modrdn), `attr:< file://` values;
+  a preview of every record and of those left out (line and why), a dry run that
+  checks each record against the server and the file's earlier records without
+  writing, then Apply with a result per record, stopping at the first error or not.
 - **Set password…** with the Password Modify operation (RFC 3062), typed or generated
   by the server; userPassword is never written through a modify.
 - **New entry…** (header, or right-click a tree node): Person, Group or Organizational
@@ -93,6 +102,7 @@ connection has its own tree, search and entry view. C++23 with the
 
 - `src/model.*`: value formatting, attribute rows, the DIT tree (no I/O, no UI)
 - `src/directory_schema.*`, `src/edit.*`: schema rules, pending edits and the modify they make, templates
+- `src/ldif.*`: LDIF read and written (content and change records), CSV export
 - `src/values.*`: what a value means: DN links, times, certificates, AD decoders
 - `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
@@ -101,7 +111,7 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/session.*`: the LDAP calls over `ldap::sync::connection`, friendly errors
 - `src/profiles.*`, `src/secret_store*`: saved connections and the keyring
 - `src/worker.*`: a thread that runs jobs one at a time
-- `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab; `src/main.cpp`: options
+- `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import; `src/main.cpp`: options
 - `src/dump.*`: `--dump`; `src/screenshot.*`: offscreen rendering for `--screenshot`
 - `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/theme.slint`: colour, spacing and type tokens, icons;
   `ui/widgets.slint`: buttons, fields, segmented control, avatar, banner...

@@ -650,6 +650,205 @@ auto session::remove(const std::vector<std::string> &dns, const std::function<vo
 	return report;
 }
 
+auto session::entries(std::string_view base, ldap::search_scope scope) -> ldap::result<std::vector<ldap::entry>>
+{
+	auto b = parse_dn(base);
+	if (!b) {
+		return std::unexpected(std::move(b.error()));
+	}
+	auto found =
+	  ldap::sync::search_paged(conn_, { .base = std::move(*b), .scope = scope, .attributes = { "*" } }, tree_page_size);
+	if (!found) {
+		return std::unexpected(std::move(found.error()));
+	}
+	if (auto e = refused(*found)) {
+		return std::unexpected(std::move(*e));
+	}
+	std::vector<std::pair<std::size_t, ldap::entry>> depth;
+	for (auto &e : found->entries) {
+		auto parsed = ldap::dn::parse(e.dn);
+		depth.emplace_back(parsed ? parsed->rdns().size() : 0, std::move(e));
+	}
+	std::ranges::stable_sort(depth, {}, &std::pair<std::size_t, ldap::entry>::first);
+	std::vector<ldap::entry> out;
+	out.reserve(depth.size());
+	for (auto &d : depth) {
+		out.push_back(std::move(d.second));
+	}
+	return out;
+}
+
+auto session::entries(std::span<const std::string> dns) -> ldap::result<std::vector<ldap::entry>>
+{
+	std::vector<ldap::entry> out;
+	out.reserve(dns.size());
+	for (const auto &dn : dns) {
+		auto one = entries(dn, ldap::search_scope::base_object);
+		if (!one) {
+			return std::unexpected(std::move(one.error()));
+		}
+		for (auto &e : *one) {
+			out.push_back(std::move(e));
+		}
+	}
+	return out;
+}
+
+auto session::exists(std::string_view dn) -> ldap::result<bool>
+{
+	auto base = parse_dn(dn);
+	if (!base) {
+		return std::unexpected(std::move(base.error()));
+	}
+	auto found =
+	  conn_.search({ .base = std::move(*base), .scope = ldap::search_scope::base_object, .attributes = { "1.1" } });
+	if (!found) {
+		if (found.error().code == ldap::errc::no_such_object) {
+			return false;
+		}
+		return std::unexpected(std::move(found.error()));
+	}
+	if (static_cast<ldap::errc>(found->result_code) == ldap::errc::no_such_object) {
+		return false;
+	}
+	if (auto e = refused(*found)) {
+		return std::unexpected(std::move(*e));
+	}
+	return !found->entries.empty();
+}
+
+auto session::check(const ldif_record &r, dry_run &state) -> std::string
+{
+	const auto key = [](std::string_view dn) {
+		auto parsed = ldap::dn::parse(dn);
+		std::string out = parsed ? std::string(parsed->to_string()) : std::string(dn);
+		for (char &c : out) {
+			if (c >= 'A' && c <= 'Z') {
+				c = static_cast<char>(c + ('a' - 'A'));
+			}
+		}
+		return out;
+	};
+	std::string problem;
+	const auto present = [&](std::string_view dn) -> bool {
+		const auto k = key(dn);
+		if (state.added.contains(k)) {
+			return true;
+		}
+		if (state.removed.contains(k)) {
+			return false;
+		}
+		auto there = exists(dn);
+		if (!there) {
+			problem = explain(there.error()).summary;
+			return false;
+		}
+		return *there;
+	};
+	auto dn = ldap::dn::parse(r.dn);
+	if (!dn) {
+		return std::format("Not a valid DN: {}", r.dn);
+	}
+	const std::string parent(dn->parent().to_string());
+	switch (r.change) {
+	case ldif_change::add:
+		if (present(r.dn)) {
+			return "An entry with this name already exists";
+		}
+		if (!problem.empty()) {
+			return problem;
+		}
+		if (!parent.empty() && !present(parent)) {
+			return problem.empty() ? std::format("Its parent {} does not exist", parent) : problem;
+		}
+		state.removed.erase(key(r.dn));
+		state.added.insert(key(r.dn));
+		return {};
+	case ldif_change::modify:
+	case ldif_change::remove:
+	case ldif_change::modrdn:
+		break;
+	}
+	if (!present(r.dn)) {
+		return problem.empty() ? std::string("No such entry") : problem;
+	}
+	if (r.change == ldif_change::remove) {
+		state.added.erase(key(r.dn));
+		state.removed.insert(key(r.dn));
+		return {};
+	}
+	if (r.change == ldif_change::modify) {
+		return {};
+	}
+	auto rdn = ldap::rdn::parse(r.new_rdn);
+	if (!rdn) {
+		return std::format("Not a valid RDN: {}", r.new_rdn);
+	}
+	const std::string superior = r.new_superior.empty() ? parent : r.new_superior;
+	auto under = ldap::dn::parse(superior);
+	if (!under) {
+		return std::format("Not a valid DN: {}", superior);
+	}
+	if (!r.new_superior.empty() && !present(superior)) {
+		return problem.empty() ? std::format("The new parent {} does not exist", superior) : problem;
+	}
+	auto moved = under->child(std::move(*rdn));
+	if (!moved) {
+		return explain(moved.error()).summary;
+	}
+	const std::string target(moved->to_string());
+	if (key(target) != key(r.dn) && present(target)) {
+		return "An entry with the new name already exists";
+	}
+	state.added.erase(key(r.dn));
+	state.removed.insert(key(r.dn));
+	state.removed.erase(key(target));
+	state.added.insert(key(target));
+	return problem;
+}
+
+auto session::apply(const ldif_record &r) -> ldap::result<void>
+{
+	switch (r.change) {
+	case ldif_change::add:
+		return add(r.dn, r.attributes);
+	case ldif_change::remove: {
+		auto report = remove({ r.dn });
+		if (report.failure) {
+			return std::unexpected(std::move(*report.failure));
+		}
+		return {};
+	}
+	case ldif_change::modrdn: {
+		auto moved = rename(r.dn, r.new_rdn, r.delete_old_rdn, r.new_superior);
+		if (!moved) {
+			return std::unexpected(std::move(moved.error()));
+		}
+		return {};
+	}
+	case ldif_change::modify:
+		break;
+	}
+	std::vector<ldap::modify_change> changes;
+	for (const auto &m : r.modifications) {
+		switch (m.operation) {
+		case ldif_operation::add:
+			changes.push_back(ldap::mod::add(m.attribute, m.values));
+			break;
+		case ldif_operation::remove:
+			changes.push_back(ldap::mod::remove(m.attribute, m.values));
+			break;
+		case ldif_operation::replace:
+			changes.push_back(ldap::mod::replace(m.attribute, m.values));
+			break;
+		case ldif_operation::increment:
+			changes.emplace_back(ldap::modify_operation::increment, ldap::partial_attribute(m.attribute, m.values));
+			break;
+		}
+	}
+	return modify(r.dn, std::move(changes), std::nullopt);
+}
+
 void session::close()
 {
 	if (conn_.is_open()) {

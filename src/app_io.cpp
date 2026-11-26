@@ -1,0 +1,357 @@
+// LDIF and CSV export, LDIF import with a preview, a dry run and per-record results.
+#include "app.hpp"
+#include "app_detail.hpp"
+
+#include <charconv>
+#include <expected>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <set>
+#include <span>
+
+namespace browser {
+
+namespace {
+
+	using detail::expand_home;
+	using detail::to_string;
+
+	constexpr std::uintmax_t max_import_size = 64U << 20U;
+
+	auto read_bytes(const std::filesystem::path &path) -> std::optional<std::string>
+	{
+		std::error_code ec;
+		const auto size = std::filesystem::file_size(path, ec);
+		if (ec || size > max_import_size) {
+			return std::nullopt;
+		}
+		std::ifstream in(path, std::ios::binary);
+		if (!in) {
+			return std::nullopt;
+		}
+		std::string bytes{ std::istreambuf_iterator<char>(in), {} };
+		return bytes;
+	}
+
+	auto write_bytes(const std::string &path, std::string_view bytes) -> bool
+	{
+		std::ofstream out(path, std::ios::binary | std::ios::trunc);
+		out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+		out.close();
+		return static_cast<bool>(out);
+	}
+
+	// file:///path, percent-decoded.
+	auto load_url(std::string_view url) -> std::optional<std::string>
+	{
+		constexpr std::string_view scheme = "file://";
+		if (!url.starts_with(scheme)) {
+			return std::nullopt;
+		}
+		url.remove_prefix(scheme.size());
+		std::string path;
+		for (std::size_t i = 0; i < url.size(); ++i) {
+			if (url[i] == '%' && i + 2 < url.size()) {
+				int v = 0;
+				const auto [p, ec] = std::from_chars(url.data() + i + 1, url.data() + i + 3, v, 16);
+				if (ec == std::errc{} && p == url.data() + i + 3) {
+					path.push_back(static_cast<char>(v));
+					i += 2;
+					continue;
+				}
+			}
+			path.push_back(url[i]);
+		}
+		return read_bytes(path);
+	}
+
+	// A file name from an RDN's value, UTF-8 kept.
+	auto file_stem(std::string_view dn) -> std::string
+	{
+		std::string label = rdn_label(dn);
+		if (const auto eq = label.find('='); eq != std::string::npos) {
+			label.erase(0, eq + 1);
+		}
+		for (char &c : label) {
+			if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>'
+				|| c == '|') {
+				c = '_';
+			}
+		}
+		return label.empty() ? std::string("export") : label;
+	}
+
+	auto with_extension(std::string path, std::string_view extension) -> std::string
+	{
+		for (const std::string_view old : { ".ldif", ".csv" }) {
+			if (path.ends_with(old)) {
+				path.resize(path.size() - old.size());
+				return path + std::string(extension);
+			}
+		}
+		return path;
+	}
+
+	auto row_of(const ldif_record &r) -> ImportRow
+	{
+		return {
+			.dn = slint::SharedString(r.dn),
+			.kind = static_cast<int>(r.change),
+			.label = slint::SharedString(change_label(r.change)),
+			.message = {},
+			.status = 0,
+			.summary = slint::SharedString(record_summary(r)),
+		};
+	}
+
+	struct import_outcome
+	{
+		std::size_t done = 0;
+		std::size_t failed = 0;
+		bool stopped = false;
+		std::vector<std::string> touched{};// DNs whose parents' children changed
+	};
+
+}// namespace
+
+void app::connect_io_callbacks()
+{
+	const auto &b = ui_->global<Browser>();
+	const auto with_active = [this](auto f) {
+		return [this, f](auto... args) {
+			if (auto t = active()) {
+				f(t, args...);
+			}
+		};
+	};
+	b.set_import_records(import_model_);
+	b.on_export_format_changed([this] {
+		const auto &b = ui_->global<Browser>();
+		b.set_export_path(slint::SharedString(
+		  with_extension(to_string(b.get_export_path()), b.get_export_format() == 1 ? ".csv" : ".ldif")));
+	});
+	b.on_run_export(with_active([this](const auto &t) { run_export(t); }));
+	b.on_import_read(with_active([this](const auto &t) { read_import(t); }));
+	b.on_import_run(with_active([this](const auto &t, bool dry) { run_import(t, dry); }));
+}
+
+void app::prepare_export(const tab &t, const std::string &dn, bool subtree)
+{
+	const auto &b = ui_->global<Browser>();
+	b.set_export_scope(dn.empty() ? 2 : subtree ? 1 : 0);
+	b.set_export_format(0);
+	b.set_export_results(static_cast<int>(t.result_model->row_count()));
+	b.set_export_path(slint::SharedString(std::format("~/{}.ldif", file_stem(dn))));
+}
+
+void app::run_export(const std::shared_ptr<tab> &t)
+{
+	const auto &b = ui_->global<Browser>();
+	const int scope = std::clamp(b.get_export_scope(), 0, 2);
+	const bool csv = b.get_export_format() == 1;
+	const std::string path = expand_home(to_string(b.get_export_path()));
+	if (path.empty()) {
+		b.set_dialog_error("Type the path of the file to write");
+		return;
+	}
+	std::vector<std::string> dns;
+	if (scope == 2) {
+		for (std::size_t i = 0; i < t->result_model->row_count(); ++i) {
+			dns.push_back(to_string(t->result_model->row_data(i)->dn));
+		}
+		if (dns.empty()) {
+			b.set_dialog_error("There are no search results to export");
+			return;
+		}
+	} else {
+		if (dialog_dn_.empty()) {
+			b.set_dialog_error("Select an entry first, or export the search results");
+			return;
+		}
+		dns.push_back(dialog_dn_);
+	}
+	b.set_dialog_busy(true);
+	b.set_dialog_error("");
+	run(
+	  t,
+	  [scope, csv, path, dns = std::move(dns)](std::unique_ptr<session> &s) -> std::expected<std::size_t, std::string> {
+		  auto found = scope == 1 ? s->entries(dns.front(), ldap::search_scope::whole_subtree) : s->entries(dns);
+		  if (!found) {
+			  return std::unexpected(explain(found.error()).summary);
+		  }
+		  const std::span<const ldap::entry> entries(*found);
+		  if (!write_bytes(path, csv ? to_csv(entries) : to_ldif(entries))) {
+			  return std::unexpected(std::format("Could not write {}", path));
+		  }
+		  return found->size();
+	  },
+	  [this, path](const std::shared_ptr<tab> &t, std::expected<std::size_t, std::string> written) {
+		  const auto &b = ui_->global<Browser>();
+		  b.set_dialog_busy(false);
+		  if (!written) {
+			  b.set_dialog_error(slint::SharedString(written.error()));
+			  return;
+		  }
+		  close_dialog();
+		  const std::string what = *written == 1 ? std::string("1 entry") : std::format("{} entries", *written);
+		  b.set_toast(slint::SharedString(std::format("Exported {}", what)));
+		  set_status(*t, std::format("Exported {} to {}", what, path));
+	  });
+}
+
+void app::read_import(const std::shared_ptr<tab> &t)
+{
+	const auto &b = ui_->global<Browser>();
+	const std::string path = expand_home(to_string(b.get_import_path()));
+	if (path.empty()) {
+		b.set_dialog_error("Type the path of an LDIF file");
+		return;
+	}
+	const int generation = ++import_generation_;
+	import_records_.clear();
+	detail::assign(*import_model_, {});
+	b.set_import_state(0);
+	b.set_import_problems("");
+	b.set_import_result("");
+	b.set_dialog_error("");
+	b.set_dialog_busy(true);
+	run(
+	  t,
+	  [path](std::unique_ptr<session> &) -> std::expected<ldif_document, std::string> {
+		  auto text = read_bytes(path);
+		  if (!text) {
+			  return std::unexpected(std::format("Cannot read {} (64 MB at most)", path));
+		  }
+		  return parse_ldif(*text, load_url);
+	  },
+	  [this, generation](const std::shared_ptr<tab> &, std::expected<ldif_document, std::string> doc) {
+		  const auto &b = ui_->global<Browser>();
+		  if (generation != import_generation_) {
+			  return;
+		  }
+		  b.set_dialog_busy(false);
+		  if (!doc) {
+			  b.set_dialog_error(slint::SharedString(doc.error()));
+			  return;
+		  }
+		  std::string problems;
+		  for (const auto &p : doc->problems) {
+			  problems += std::format("{}Line {}: {}", problems.empty() ? "" : "\n", p.line, p.message);
+		  }
+		  b.set_import_problems(slint::SharedString(problems));
+		  std::vector<ImportRow> rows;
+		  for (const auto &r : doc->records) {
+			  rows.push_back(row_of(r));
+		  }
+		  detail::assign(*import_model_, std::move(rows));
+		  import_records_ = std::move(doc->records);
+		  b.set_import_state(import_records_.empty() ? 0 : 1);
+		  if (import_records_.empty()) {
+			  b.set_dialog_error("No record to import in this file");
+		  }
+	  });
+}
+
+void app::run_import(const std::shared_ptr<tab> &t, bool dry)
+{
+	const auto &b = ui_->global<Browser>();
+	if (import_records_.empty() || b.get_import_state() == 2) {
+		return;
+	}
+	const int generation = ++import_generation_;
+	const bool stop_on_error = b.get_import_stop_on_error();
+	for (std::size_t i = 0; i < import_model_->row_count(); ++i) {
+		auto row = *import_model_->row_data(i);
+		row.status = 0;
+		row.message = "";
+		import_model_->set_row_data(i, row);
+	}
+	b.set_import_state(2);
+	b.set_import_dry(dry);
+	b.set_import_done(0);
+	b.set_import_result("");
+	b.set_dialog_error("");
+	run(
+	  t,
+	  [this, generation, dry, stop_on_error, records = import_records_](std::unique_ptr<session> &s) {
+		  import_outcome out;
+		  dry_run state;
+		  for (std::size_t i = 0; i < records.size(); ++i) {
+			  const auto &r = records[i];
+			  std::string problem;
+			  if (dry) {
+				  problem = s->check(r, state);
+			  } else if (auto done = s->apply(r); !done) {
+				  problem = explain(done.error()).summary;
+			  }
+			  ++out.done;
+			  if (problem.empty()) {
+				  out.touched.push_back(r.dn);
+				  if (r.change == ldif_change::modrdn) {
+					  out.touched.push_back(
+						r.new_superior.empty() ? r.dn : std::format("{},{}", r.new_rdn, r.new_superior));
+				  }
+			  } else {
+				  ++out.failed;
+			  }
+			  slint::invoke_from_event_loop([this, generation, i, ok = problem.empty(), problem, n = out.done] {
+				  if (generation != import_generation_ || i >= import_model_->row_count()) {
+					  return;
+				  }
+				  auto row = *import_model_->row_data(i);
+				  row.status = ok ? 1 : 2;
+				  row.message = slint::SharedString(problem);
+				  import_model_->set_row_data(i, row);
+				  ui_->global<Browser>().set_import_done(static_cast<int>(n));
+			  });
+			  if (!problem.empty() && stop_on_error) {
+				  out.stopped = i + 1 < records.size();
+				  break;
+			  }
+		  }
+		  return out;
+	  },
+	  [this, generation, dry, total = import_records_.size()](const std::shared_ptr<tab> &t, import_outcome out) {
+		  if (generation != import_generation_) {
+			  return;
+		  }
+		  const auto &b = ui_->global<Browser>();
+		  b.set_import_state(3);
+		  const std::size_t ok = out.done - out.failed;
+		  std::string result = dry ? std::format("Dry run: {} of {} records would go through", ok, total)
+								   : std::format("Applied {} of {} records", ok, total);
+		  if (out.failed > 0) {
+			  result += std::format(", {} failed", out.failed);
+		  }
+		  if (out.stopped) {
+			  result += std::format("; stopped at the first error, {} not tried", total - out.done);
+		  }
+		  b.set_import_result(slint::SharedString(result));
+		  if (!dry) {
+			  set_status(*t, result);
+			  refresh_after(t, out.touched);
+		  }
+	  });
+}
+
+void app::refresh_after(const std::shared_ptr<tab> &t, const std::vector<std::string> &dns)
+{
+	std::set<std::string> parents;
+	bool shown = false;
+	for (const auto &dn : dns) {
+		parents.insert(parent_text(dn));
+		shown |= same_dn(dn, t->selected);
+	}
+	for (const auto &p : parents) {
+		if (t->tree.loaded(p) && t->tree.reload(p)) {
+			load_children(t, p);
+		}
+	}
+	if (shown) {
+		select(t, t->selected);
+	}
+}
+
+}// namespace browser

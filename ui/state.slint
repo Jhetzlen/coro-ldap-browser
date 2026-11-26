@@ -107,6 +107,17 @@ export struct LiveRow {
     title: string,
 }
 
+// A record of an LDIF file to import: kind 0 add, 1 modify, 2 delete, 3 rename;
+// status 0 not run, 1 done (or would go through), 2 failed.
+export struct ImportRow {
+    dn: string,
+    kind: int,
+    label: string,
+    message: string,
+    status: int,
+    summary: string,
+}
+
 export struct FormErrors {
     auth: string,
     base-dn: string,
@@ -221,7 +232,7 @@ export global Browser {
     callback reload-entry();
 
     // Dialogs: "", "new-entry", "rename", "move", "delete", "password", "file", "add-attribute",
-    // "unsaved" (pending edits before leaving the entry: Apply / Discard / Cancel)
+    // "unsaved" (pending edits before leaving the entry: Apply / Discard / Cancel), "export", "import"
     in property <string> dialog;
     in property <string> dialog-error;
     in property <bool> dialog-busy;
@@ -277,6 +288,24 @@ export global Browser {
     in-out property <string> confirm-password;
     in-out property <bool> generate-password;
     in property <string> generated-password;
+    // export / import
+    in-out property <int> export-scope;// entry, subtree, search results
+    in-out property <int> export-format;// LDIF, CSV
+    in-out property <string> export-path;
+    in property <int> export-results;// search results there are
+    callback export-format-changed();
+    callback run-export();
+    in-out property <string> import-path;
+    in property <[ImportRow]> import-records;
+    in property <string> import-problems;// records that could not be read, one per line
+    in property <int> import-state;// 0 nothing read, 1 read, 2 running, 3 finished
+    in property <bool> import-dry;// the run was a dry run
+    in property <int> import-done;
+    in property <string> import-result;
+    in-out property <bool> import-stop-on-error: true;
+    callback import-read();
+    callback import-run(bool);// true: a dry run
+
     callback rename-entry();
     callback move-entry();
     callback delete-entry();
