@@ -325,6 +325,9 @@ auto dirsync_tracker::apply(const ldap::entry &e) -> std::optional<live_event>
 	const auto *guid = e.find("objectGUID");
 	const std::string key = guid != nullptr && !guid->empty() ? hex(guid->front()) : lower(e.dn);
 	const auto it = cache_.find(key);
+	if (it == cache_.end() && !base_.empty() && !dn_within(e.dn, base_)) {
+		return std::nullopt;// elsewhere in the naming context
+	}
 	if (const auto *deleted = e.find("isDeleted"); deleted != nullptr && !deleted->empty()) {
 		if (it == cache_.end()) {
 			return loaded_ ? std::optional<live_event>{ live_event{
@@ -359,6 +362,30 @@ auto dirsync_tracker::apply(const ldap::entry &e) -> std::optional<live_event>
 	sort_attributes(merged);
 	auto out = loaded_ ? changed_event(it->second, merged) : std::nullopt;
 	it->second = std::move(merged);
+	return out;
+}
+
+auto dirsync_tracker::vanished(std::span<const ldap::entry> present) -> std::vector<live_event>
+{
+	std::vector<live_event> out;
+	if (!loaded_) {
+		return out;
+	}
+	std::unordered_set<std::string> keys;
+	for (const auto &e : present) {
+		const auto *guid = e.find("objectGUID");
+		keys.insert(guid != nullptr && !guid->empty() ? hex(guid->front()) : lower(e.dn));
+	}
+	for (auto it = cache_.begin(); it != cache_.end();) {
+		if (keys.contains(it->first)) {
+			++it;
+			continue;
+		}
+		live_event gone{ .kind = change_kind::deleted, .dn = it->second.dn, .entry = kind_of(it->second) };
+		gone.snapshot = std::move(it->second);
+		out.push_back(std::move(gone));
+		it = cache_.erase(it);
+	}
 	return out;
 }
 

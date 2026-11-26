@@ -447,6 +447,22 @@ auto filter_rows(const std::vector<attribute_row> &rows, std::string_view needle
 	return out;
 }
 
+auto dn_within(std::string_view dn, std::string_view base) -> bool
+{
+	auto parsed = ldap::dn::parse(dn);
+	if (!parsed) {
+		return same_dn(dn, base);
+	}
+	for (auto d = std::move(*parsed);; d = d.parent()) {
+		if (same_dn(d.to_string(), base)) {
+			return true;
+		}
+		if (d.empty()) {
+			return false;
+		}
+	}
+}
+
 auto same_dn(std::string_view a, std::string_view b) -> bool
 {
 	const auto canonical = [](std::string_view text) {

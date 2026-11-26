@@ -15,6 +15,8 @@ namespace browser {
 namespace {
 
 	constexpr std::chrono::seconds poll_interval{ 30 };
+	// DirSync with object security: the most objects listed to find deletions.
+	constexpr std::size_t max_listed = 1000;
 	constexpr std::size_t progress_every = 500;
 
 	auto has_value(const ldap::entry &e, std::string_view type, std::string_view value) -> bool
@@ -249,11 +251,29 @@ auto live_feed::dirsync(ldap::sync::connection &c, const std::stop_token &stop, 
 	if (!filter) {
 		return failed(filter.error(), stop);
 	}
+	// DirSync and subtree notifications take the root of a naming context:
+	// the one holding the base; the tracker keeps what is under the base.
+	auto root = *base;
+	if (auto dse = c.search(ldap::root_dse({ "namingContexts" })); dse && !dse->entries.empty()) {
+		std::string best;
+		if (const auto *ncs = dse->entries.front().find("namingContexts"); ncs != nullptr) {
+			for (const auto &nc : *ncs) {
+				if (nc.size() > best.size() && dn_within(q.base, nc)) {
+					best = nc;
+				}
+			}
+		}
+		if (auto parsed = ldap::dn::parse(best); !best.empty() && parsed) {
+			root = std::move(*parsed);
+		}
+	}
+	t.watch(q.base);
 	auto flags = ldap::ad::dirsync_flags::none;
+	bool deletions_checked = true;
 	const auto poll = [&]() -> std::optional<outcome> {
 		for (;;) {
 			auto r = ldap::ad::dirsync(c,
-			  ldap::search_params{ .base = *base, .filter = *filter },
+			  ldap::search_params{ .base = root, .filter = *filter },
 			  ldap::ad::dirsync_request{ .flags = flags, .cookie = t.cookie() });
 			if (!r) {
 				if (stop.stop_requested()) {
@@ -282,6 +302,22 @@ auto live_feed::dirsync(ldap::sync::connection &c, const std::stop_token &stop, 
 				}
 			}
 			t.finish_poll(std::move(r->cookie), r->more_results);
+			if (!r->more_results && flags == ldap::ad::dirsync_flags::object_security) {
+				// Deleted objects stay out of this mode's results: what is no
+				// longer under the base was deleted (or moved away).
+				deletions_checked = t.size() <= max_listed;
+				if (deletions_checked) {
+					auto listed = c.search(ldap::search_params{ .base = *base,
+					  .scope = ldap::search_scope::whole_subtree,
+					  .filter = *filter,
+					  .attributes = { "objectGUID" } });
+					if (listed) {
+						auto gone = t.vanished(listed->entries);
+						events.insert(
+						  events.end(), std::make_move_iterator(gone.begin()), std::make_move_iterator(gone.end()));
+					}
+				}
+			}
 			emit(std::move(events));
 			if (!r->more_results) {
 				return std::nullopt;
@@ -295,12 +331,22 @@ auto live_feed::dirsync(ldap::sync::connection &c, const std::stop_token &stop, 
 		return *o;
 	}
 	attempt = 0;
-	const std::string limited = flags == ldap::ad::dirsync_flags::object_security
+	const bool limited_mode = flags == ldap::ad::dirsync_flags::object_security;
+	const std::string limited = !limited_mode ? std::string()
+								: deletions_checked
 								  ? std::string(", only what this account may read")
-								  : std::string();
-	auto notes =
-	  c.search_stream(ldap::ad::notification_search(*base, ldap::search_scope::whole_subtree, { "objectGUID" }));
-	bool notified = notes.has_value();
+								  : std::format(", only what this account may read; deletions are not reported above {} objects",
+									  max_listed);
+	// Deleted objects notify only with the show-deleted control (not critical:
+	// an account that may not see them still gets the other changes).
+	auto note_search = ldap::ad::notification_search(root, ldap::search_scope::whole_subtree, { "objectGUID" });
+	note_search.controls.push_back(ldap::ad::show_deleted{ .critical = false });
+	// With object security, deletions may not notify this account: polled.
+	std::optional<decltype(c.search_stream(note_search))> notes;
+	if (!limited_mode) {
+		notes.emplace(c.search_stream(std::move(note_search)));
+	}
+	bool notified = notes && notes->has_value();
 	const auto watching = [&] {
 		report({ .state = feed_state::live,
 		  .message = std::format("Watching {} objects{}{}",
@@ -312,7 +358,7 @@ auto live_feed::dirsync(ldap::sync::connection &c, const std::stop_token &stop, 
 	watching();
 	for (;;) {
 		if (notified) {
-			auto item = notes->next_item();
+			auto item = (*notes)->next_item();
 			if (!item) {
 				if (stop.stop_requested()) {
 					return outcome::stopped;

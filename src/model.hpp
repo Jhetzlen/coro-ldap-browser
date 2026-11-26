@@ -93,6 +93,8 @@ using row_describer = std::function<void(attribute_row &row, std::string_view ra
 
 // The same DN, compared on its RFC 4514 form ignoring ASCII case.
 [[nodiscard]] auto same_dn(std::string_view a, std::string_view b) -> bool;
+// `dn` is `base` or below it.
+[[nodiscard]] auto dn_within(std::string_view dn, std::string_view base) -> bool;
 
 // A DN as a lookup key: types in lower case, values case folded with
 // LDAPprep (RFC 4518), each RDN's AVAs sorted; the text itself when it does
