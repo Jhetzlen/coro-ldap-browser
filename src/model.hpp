@@ -147,6 +147,7 @@ struct tree_row
 	bool expanded = false;
 	bool loading = false;
 	bool more = false;
+	bool match = false;// a search result, in the filtered tree
 };
 
 // What reveal() did: `load` is the node to search next (now loading), empty
@@ -209,6 +210,10 @@ class dit_tree
 
 	// The visible rows, depth first.
 	[[nodiscard]] auto rows() const -> std::vector<tree_row>;
+
+	// For each DN, the loaded node of that DN (compared ignoring ASCII case),
+	// as the tree spells it; one walk over the loaded nodes.
+	[[nodiscard]] auto known(const std::vector<std::string> &dns) const -> std::vector<std::optional<tree_child>>;
 
   private:
 	struct node

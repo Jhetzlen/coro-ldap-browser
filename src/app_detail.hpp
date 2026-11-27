@@ -4,6 +4,7 @@
 #include "app.hpp"
 #include "edit.hpp"
 #include "live_feed.hpp"
+#include "tree_filter.hpp"
 
 #include <algorithm>
 #include <array>
@@ -269,6 +270,12 @@ struct app::tab
 
 	live_view live{};
 	std::set<std::string> flashing{};// tree rows highlighted for a moment
+
+	// The Directory tree filtered to the search results (app_filter.cpp)
+	filtered_tree filter{};
+	bool filter_on = true;// the "Filter tree" toggle
+	bool filtered = false;// the filtered tree is shown
+	std::string unfiltered_selection{};// selected when the filter came on
 };
 
 inline auto app::unsaved(const tab &t) -> bool { return t.editing && t.edit && !t.applying && t.edit->dirty(); }

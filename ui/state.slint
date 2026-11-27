@@ -39,6 +39,7 @@ export struct TreeRow {
     kind: int,
     label: string,
     loading: bool,
+    match: bool,// a search result, in the filtered tree
     more: bool,// "Show more": the children of `dn` not loaded yet
 }
 
@@ -353,6 +354,11 @@ export global Browser {
     callback open-dn(string);// a DN value clicked: open that entry
     callback select-entry(string);
     callback tree-key(string);
+    // "Filter tree": while a search is shown, the tree holds its results
+    // and their ancestors only (tree-filtered).
+    in-out property <bool> filter-tree: true;
+    in property <bool> tree-filtered;
+    callback filter-tree-toggled();
     callback refresh();
     // The active connection is not encrypted: try StartTLS, then LDAPS.
     callback upgrade-tls();

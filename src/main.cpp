@@ -53,7 +53,7 @@ struct options
 				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
 				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|edit|new-entry|delete] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|new-entry|delete] "
 				 "[--select dn] [--search text] [--tabs N] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
@@ -186,7 +186,8 @@ auto parse_args(int argc, char **argv) -> options
 // welcome: the start page; connect: a filled-in form; browse: the given
 // connection and a second, anonymous one, with --select shown in the first;
 // search: --select shown in the tree (narrowing the search to its parent),
-// then a search for --search; edit, new-entry, delete: --select in edit
+// then a search for --search; search-tree: the same, on the Directory tab
+// (the tree filtered to the results); edit, new-entry, delete: --select in edit
 // mode with pending changes, the new-entry dialog under it, its delete
 // confirmation.
 auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::function<void()>>
@@ -243,13 +244,16 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 			a.reveal(o.select);
 		}
 	});
-	if (o.scene == "search") {
+	if (o.scene == "search" || o.scene == "search-tree") {
 		steps.emplace_back([&a, &o] {
 			a.set_search_text(o.search);
 			a.search();
 		});
 	}
 	const auto browser = [&a]() -> const Browser & { return a.window()->global<Browser>(); };
+	if (o.scene == "search-tree") {
+		steps.emplace_back([browser] { browser().set_left_tab(0); });
+	}
 	if (o.scene == "lost") {
 		// Connected; the server stops (outside, within 8 s), an entry is opened:
 		// the connection is found lost; the server comes back (within 25 s).

@@ -8,6 +8,7 @@
 #include <format>
 #include <initializer_list>
 #include <ranges>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -824,6 +825,43 @@ void dit_tree::flatten(const node &n, int depth, std::vector<tree_row> &out)
 			});
 		}
 	}
+}
+
+auto dit_tree::known(const std::vector<std::string> &dns) const -> std::vector<std::optional<tree_child>>
+{
+	std::vector<std::optional<tree_child>> out(dns.size());
+	if (dns.empty()) {
+		return out;
+	}
+	std::unordered_map<std::string, std::size_t> wanted;
+	wanted.reserve(dns.size());
+	for (std::size_t i = 0; i < dns.size(); ++i) {
+		wanted.try_emplace(ascii_lower(dns[i]), i);
+	}
+	std::size_t left = wanted.size();
+	std::vector<const node *> pending;
+	for (const auto &r : roots_) {
+		pending.push_back(r.get());
+	}
+	while (!pending.empty() && left > 0) {
+		const node *n = pending.back();
+		pending.pop_back();
+		if (const auto it = wanted.find(ascii_lower(n->dn)); it != wanted.end() && !out[it->second]) {
+			out[it->second] = tree_child{ .dn = n->dn, .has_children = n->has_children, .kind = n->kind };
+			--left;
+		}
+		for (const auto &c : n->children) {
+			pending.push_back(c.get());
+		}
+	}
+	for (std::size_t i = 0; i < dns.size(); ++i) {
+		if (!out[i]) {
+			if (const auto it = wanted.find(ascii_lower(dns[i])); it != wanted.end()) {
+				out[i] = out[it->second];
+			}
+		}
+	}
+	return out;
 }
 
 auto dit_tree::rows() const -> std::vector<tree_row>

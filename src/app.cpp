@@ -178,6 +178,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		search(true);
 	}));
 	b.on_tree_key(with_active([this](const auto &t, const slint::SharedString &key) { tree_key(t, to_string(key)); }));
+	b.on_filter_tree_toggled(with_active([this](const auto &t) { filter_toggled(t); }));
 	b.on_refresh(with_active([this](const auto &t) { refresh(t); }));
 	b.on_upgrade_tls(with_active([this](const auto &t) { upgrade_tls(t); }));
 	b.on_reveal([this](const slint::SharedString &dn) { reveal(to_string(dn)); });
@@ -266,6 +267,7 @@ void app::show(const tab &t)
 	b.set_attribute_filter(slint::SharedString(t.attribute_filter));
 	b.set_entry_view(t.entry_view);
 	b.set_group_rows(t.group_model);
+	push_filter(t);
 	set_page(page_browse);
 	push_scope(t);
 	push_entry(t);
@@ -290,6 +292,7 @@ void app::stash(tab &t)
 	t.left_tab = b.get_left_tab();
 	t.attribute_filter = to_string(b.get_attribute_filter());
 	t.entry_view = std::clamp(b.get_entry_view(), 0, 1);
+	t.filter_on = b.get_filter_tree();
 	stash_live(t);
 	stash_compare(t);
 }
@@ -331,7 +334,7 @@ void app::push_entry(const tab &t)
 void app::push_tree(tab &t)
 {
 	std::vector<TreeRow> rows;
-	for (auto &r : t.tree.rows()) {
+	for (auto &r : tree_rows(t)) {
 		rows.push_back({
 		  .depth = r.depth,
 		  .dn = slint::SharedString(r.dn),
@@ -341,6 +344,7 @@ void app::push_tree(tab &t)
 		  .kind = static_cast<int>(r.kind),
 		  .label = slint::SharedString(r.label),
 		  .loading = r.loading,
+		  .match = r.match,
 		  .more = r.more,
 		});
 	}
@@ -458,6 +462,11 @@ void app::activate(std::size_t index)
 
 void app::toggle(const std::shared_ptr<tab> &t, const std::string &dn)
 {
+	if (t->filtered) {
+		(void)t->filter.toggle(dn);
+		push_tree(*t);
+		return;
+	}
 	if (t->tree.toggle(dn) == toggle_result::needs_load) {
 		load_children(t, dn);
 		return;
@@ -653,6 +662,9 @@ void app::load_groups(const std::shared_ptr<tab> &t)
 
 void app::continue_reveal(const std::shared_ptr<tab> &t)
 {
+	if (t->filtered && reveal_filtered(t)) {
+		return;
+	}
 	const auto step = t->tree.reveal(t->reveal_target);
 	push_tree(*t);
 	if (step.visible) {
@@ -692,7 +704,7 @@ void app::reveal(std::string dn)
 
 void app::tree_key(const std::shared_ptr<tab> &t, std::string_view key)
 {
-	auto rows = t->tree.rows();
+	auto rows = tree_rows(*t);
 	if (key == "down") {
 		const auto here =
 		  std::ranges::find_if(rows, [&t](const tree_row &r) { return !r.more && r.dn == t->selected; });
@@ -790,6 +802,7 @@ void app::search(bool typed)
 			t->result_cursor = -1;
 			assign(*t->result_model, {});
 			push_status(*t);
+			leave_filter(t, true);
 		}
 		return;
 	}
@@ -818,6 +831,7 @@ void app::search(bool typed)
 			  t->note.clear();
 			  t->results.next.reset();
 			  push_status(*t);
+			  leave_filter(t, true);
 			  fail(*t, hits.error());
 			  return;
 		  }
@@ -826,6 +840,7 @@ void app::search(bool typed)
 		  set_status(*t,
 			hits->entries.empty() ? std::string("No results") : std::format("{} entries found", hits->entries.size()));
 		  push_results(*t, hits->entries, false);
+		  filter_results(t, hits->entries, false);
 	  });
 }
 
@@ -858,6 +873,7 @@ void app::more_results(const std::shared_ptr<tab> &t)
 		  t->note = hits->note;
 		  t->results.next = hits->next;
 		  push_results(*t, hits->entries, true);
+		  filter_results(t, hits->entries, true);
 		  set_status(*t, std::format("{} entries found", t->result_model->row_count()));
 	  });
 }
@@ -897,6 +913,9 @@ void app::push_results(tab &t, const std::vector<search_hit> &hits, bool append)
 // The tree node, or the parent of a leaf, becomes the search base.
 void app::narrow_search(tab &t, const std::string &dn)
 {
+	if (t.filtered) {
+		return;// a result picked in the tree keeps the search where it is
+	}
 	const auto rows = t.tree.rows();
 	const auto it = std::ranges::find(rows, dn, &tree_row::dn);
 	if (it == rows.end()) {
