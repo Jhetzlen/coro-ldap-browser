@@ -11,8 +11,9 @@
                     source as a static library (needs cargo / rustup, stable MSVC toolchain).
 
     ICU and OpenSSL come from vcpkg in manifest mode (packaging/windows/vcpkg.json),
-    installed under build/vcpkg_installed/<triplet>. coro-ldap and Slint are fetched at the
-    versions CMakeLists.txt pins, unless -CoroLdapSourceDir names a checkout.
+    installed under build/vcpkg_installed/<triplet>. coro-ldap (v0.3.0) and Slint are fetched
+    at the versions CMakeLists.txt pins, never an installed copy; -CoroLdapSourceDir builds
+    a local coro-ldap checkout instead (FETCHCONTENT_SOURCE_DIR_CORO_LDAP).
 
     Output: build/dist/coro-ldap-browser-<version>-win64-<flavor>/ and a .zip of it.
     After packaging, every DLL the executables import is checked with dumpbin
@@ -32,8 +33,10 @@ param(
     [string]$BuildDir = '',
     # Where packages go (default build/dist).
     [string]$OutDir = '',
-    # A local coro-ldap checkout instead of the pinned commit.
+    # A local coro-ldap checkout instead of the pinned release.
     [string]$CoroLdapSourceDir = '',
+    # Also build the tests and run them with ctest before packaging.
+    [switch]$Test,
     # Delete the build tree first.
     [switch]$Clean,
     # Skip starting the packaged executable.
@@ -56,6 +59,7 @@ function Write-Step([string]$m) { Write-Host "==> $m" -ForegroundColor Cyan }
 if (-not $VsInstallDir) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     if (Test-Path $vswhere) {
+        # The latest one with the C++ tools; with several installed, pass -VsInstallDir.
         $VsInstallDir = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     }
 }
@@ -86,11 +90,12 @@ $cmakeArgs = @(
     '-DVCPKG_MANIFEST_MODE=ON',
     "-DVCPKG_MANIFEST_DIR=$(Join-Path $repo 'packaging/windows')",
     "-DVCPKG_INSTALLED_DIR=$vcpkgInstalled",
-    '-DBROWSER_BUILD_TESTS=OFF',
+    "-DBROWSER_BUILD_TESTS=$(if ($Test) { 'ON' } else { 'OFF' })",
     '-DBROWSER_BUILD_GUI=ON',
-    # Empty: fetch the pinned coro-ldap, never a sibling ../coro-ldap on another branch.
-    "-DCORO_LDAP_SOURCE_DIR=$CoroLdapSourceDir"
+    # The pinned coro-ldap release, not whatever jhetz_ldap package this machine has.
+    '-DCMAKE_DISABLE_FIND_PACKAGE_jhetz_ldap=ON'
 )
+if ($CoroLdapSourceDir) { $cmakeArgs += "-DFETCHCONTENT_SOURCE_DIR_CORO_LDAP=$((Resolve-Path $CoroLdapSourceDir).Path)" }
 if ($Flavor -eq 'static') {
     $cmakeArgs += '-DBUILD_SHARED_LIBS=OFF', '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded', '-DCMAKE_POLICY_DEFAULT_CMP0091=NEW'
 } else {
@@ -100,8 +105,13 @@ Write-Step "Configure ($Flavor, $triplet) in $BuildDir"
 & cmake @cmakeArgs
 if ($LASTEXITCODE -ne 0) { throw 'cmake configure failed' }
 Write-Step 'Build'
-& cmake --build $BuildDir --config Release --target coro-ldap-browser
+if ($Test) { & cmake --build $BuildDir --config Release } else { & cmake --build $BuildDir --config Release --target coro-ldap-browser }
 if ($LASTEXITCODE -ne 0) { throw 'cmake build failed' }
+if ($Test) {
+    Write-Step 'Tests'
+    & ctest --test-dir $BuildDir --output-on-failure
+    if ($LASTEXITCODE -ne 0) { throw 'tests failed' }
+}
 
 $cache = Get-Content (Join-Path $BuildDir 'CMakeCache.txt')
 $buildType = ($cache | Select-String '^CMAKE_BUILD_TYPE:STRING=(.*)$').Matches[0].Groups[1].Value

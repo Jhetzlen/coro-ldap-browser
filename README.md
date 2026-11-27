@@ -199,8 +199,10 @@ and its `.zip`.
   `dumpbin /dependents` output is saved next to the package.
 
 The script checks every import with `dumpbin`, refuses Debug builds and Debug runtimes,
-and starts the packaged exe once headless (`--screenshot`); `-SkipSmokeTest`,
-`-Clean`, `-VsInstallDir`, `-CoroLdapSourceDir` and `-BuildDir` adjust it. The
+and starts the packaged exe once headless (`--screenshot`). `-Test` also builds the
+tests and runs ctest first; `-CoroLdapSourceDir <path>` builds a local coro-ldap
+(`FETCHCONTENT_SOURCE_DIR_CORO_LDAP`) instead of fetching v0.3.0; `-SkipSmokeTest`,
+`-Clean`, `-VsInstallDir` and `-BuildDir` adjust the rest. The
 executables are not signed: endpoint protection may block them outside an allowed folder.
 
 ## Run
