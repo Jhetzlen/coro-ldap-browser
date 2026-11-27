@@ -169,6 +169,34 @@ coro-ldap comes from `../coro-ldap` if that checkout exists
 (`-DCORO_LDAP_SOURCE_DIR=...` to change it), else from GitHub (commit 7ba25ef: 0.2.0, its Windows DLL fix and in-memory client certificates, Jhetzlen/coro-ldap#1); a local checkout must have those.
 `-DBROWSER_BUILD_GUI=OFF` builds only the model layer and its tests, without Slint.
 
+### Packaging on Windows
+
+Needs Visual Studio 2022 with the C++ tools (its bundled vcpkg, CMake and Ninja) and
+Rust (rustup, `stable-x86_64-pc-windows-msvc`). From any PowerShell:
+
+```powershell
+pwsh -File scripts/package-windows.ps1 -Flavor dlls     # exe + DLLs + VC++ runtime DLLs
+pwsh -File scripts/package-windows.ps1 -Flavor static   # one self-contained exe
+```
+
+Each run makes a Release build in `build/pkg-<flavor>` (ICU and OpenSSL from vcpkg,
+`packaging/windows/vcpkg.json`, installed in `build/vcpkg_installed/<triplet>`; coro-ldap and
+Slint at the versions pinned above) and writes `build/dist/coro-ldap-browser-<version>-win64-<flavor>/`
+and its `.zip`.
+
+- `dlls`: the executable, every DLL it imports (Slint, coro-ldap, Capy, Corosio, ICU,
+  OpenSSL and its legacy provider) and the VC++ runtime DLLs they need, copied from
+  Visual Studio's redist folder: runs without the VC++ Redistributable installed.
+- `static`: `/MT` throughout (`CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`, Rust with
+  `+crt-static`), vcpkg's `x64-windows-static` ICU (its data inside the exe) and
+  OpenSSL, Slint as a static library. It imports only Windows system DLLs; the
+  `dumpbin /dependents` output is saved next to the package.
+
+The script checks every import with `dumpbin`, refuses Debug builds and Debug runtimes,
+and starts the packaged exe once headless (`--screenshot`); `-SkipSmokeTest`,
+`-Clean`, `-VsInstallDir`, `-CoroLdapSourceDir` and `-BuildDir` adjust it. The
+executables are not signed: endpoint protection may block them outside an allowed folder.
+
 ## Run
 
 ```sh

@@ -90,6 +90,11 @@ if(BROWSER_BUILD_GUI)
         FIND_PACKAGE_ARGS 1.19
     )
     FetchContent_MakeAvailable(Slint)
+    # A static CRT (CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded, scripts/package-windows.ps1
+    # -Flavor static): Slint's Rust code and the C it compiles must link it too.
+    if(MSVC AND TARGET slint_cpp AND NOT BUILD_SHARED_LIBS AND CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "^MultiThreaded(Debug)?$")
+        corrosion_add_target_rustflags(slint_cpp -Ctarget-feature=+crt-static)
+    endif()
     add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/screenshot.cpp src/win_shell.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
     target_compile_options(coro-ldap-browser PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor,-Wall;-Wextra>")
