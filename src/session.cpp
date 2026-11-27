@@ -474,6 +474,7 @@ auto session::open(connect_params p, std::function<void(std::string)> notice) ->
 			.paged = lists(ldap::paged_results_oid),
 			.sort = lists(ldap::sort_request_oid),
 			.vlv = lists(ldap::vlv_request_oid),
+			.effective_rights = lists(effective_rights_oid),
 		};
 	}
 	co_await s.load_schema(*conn, root);

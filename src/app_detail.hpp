@@ -277,6 +277,8 @@ struct app::tab
 	};
 	std::optional<account_view> account{};
 	bool account_busy = false;
+	// What the bound identity may do on the entry shown (app_rights.cpp)
+	std::shared_ptr<const entry_rights> rights{};
 
 	live_view live{};
 	std::set<std::string> flashing{};// tree rows highlighted for a moment

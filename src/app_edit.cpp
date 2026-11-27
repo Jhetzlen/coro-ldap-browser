@@ -91,6 +91,7 @@ void app::push_attributes(tab &t)
 				r.first = i == 0;
 				r.index = static_cast<int>(i);
 				r.editable = e.editable(a.name);
+				r.locked = e.locked(a.name);
 				r.required = e.required(a.name);
 				r.single = e.single_value(a.name);
 				r.hint = slint::SharedString(e.syntax_hint(a.name));
@@ -312,6 +313,7 @@ void app::toggle_editing(const std::shared_ptr<tab> &t)
 	t->edit.reset();
 	if (t->editing && t->has_current) {
 		t->edit.emplace(t->current.user, t->schema);
+		attach_rights(*t);
 	}
 	t->edit_error.clear();
 	t->conflict = false;
@@ -443,6 +445,9 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 	b.set_target_dn(slint::SharedString(dn));
 	b.set_target_label(slint::SharedString(rdn_label(dn)));
 	b.set_picker_filter("");
+	if (kind == "delete" || kind == "rename" || kind == "move") {
+		b.set_dialog_error(slint::SharedString(rights_refusal(*t, dn, kind)));
+	}
 	if (kind == "new-entry") {
 		const auto rows = t->tree.rows();
 		const auto row = std::ranges::find(rows, dn, &tree_row::dn);
@@ -658,13 +663,10 @@ void app::build_new_entry(const tab &t, bool reset)
 		const std::string filter = to_string(b.get_picker_filter());
 		const auto class_list = [&](ldap::object_class_kind k) {
 			std::vector<Choice> out;
-			if (t.schema) {
-				for (const auto &c : t.schema->classes_of(k)) {
-					const bool chosen = std::ranges::find(new_classes_, c) != new_classes_.end();
-					if (chosen || filter.empty() || k != ldap::object_class_kind::structural
-						|| contains_ci(c, filter)) {
-						out.push_back({ .checked = chosen, .detail = {}, .name = slint::SharedString(c) });
-					}
+			for (const auto &c : new_entry_classes(t, dialog_dn_, k)) {
+				const bool chosen = std::ranges::find(new_classes_, c) != new_classes_.end();
+				if (chosen || filter.empty() || k != ldap::object_class_kind::structural || contains_ci(c, filter)) {
+					out.push_back({ .checked = chosen, .detail = {}, .name = slint::SharedString(c) });
 				}
 			}
 			return std::make_shared<slint::VectorModel<Choice>>(std::move(out));
@@ -676,6 +678,7 @@ void app::build_new_entry(const tab &t, bool reset)
 	  std::ranges::find_if(new_fields_, [&rdn](const new_field &f) { return lower(f.name) == lower(rdn); });
 	b.set_new_dn(
 	  slint::SharedString(child_dn(rdn, value == new_fields_.end() ? std::string() : value->value, dialog_dn_)));
+	check_new_entry_rights(t, classes);
 }
 
 void app::create_entry(const std::shared_ptr<tab> &t)
