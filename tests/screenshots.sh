@@ -30,6 +30,7 @@ shoot search --scene search --search "michel" --select "cn=Paul Bernard,ou=peopl
 shoot edit --scene edit --select "$photo"
 shoot new-entry --scene new-entry --select "ou=people,dc=example,dc=org"
 shoot delete-confirm --scene delete --select "ou=groups,dc=example,dc=org"
+shoot add-to-group --scene add-to-group --select "$photo" --search "eng"
 cat >> "$profiles" <<CONF
 
 [profile]

@@ -21,9 +21,11 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace browser {
@@ -105,6 +107,18 @@ class app
 	// Reloads `parent`'s children in the tree, then shows `dn` there.
 	void refresh_and_reveal(const std::shared_ptr<tab> &t, const std::string &parent, const std::string &dn);
 	void narrow_search(tab &t, const std::string &dn);
+
+	// app_membership.cpp: group membership changes, in edit mode.
+	void connect_membership_callbacks();
+	// "Add to group…" (an entry) or "Add members…" (a group): the picker.
+	void open_membership_picker(const std::shared_ptr<tab> &t);
+	// A direct row's × in the groups view: that membership, confirmed first.
+	void open_membership_removal(const std::shared_ptr<tab> &t, std::string dn, std::string title);
+	void search_membership(const std::shared_ptr<tab> &t, bool typed);
+	void push_membership_choices();
+	// Reads the groups and members, then shows the plan to confirm.
+	void review_membership(const std::shared_ptr<tab> &t);
+	void run_membership(const std::shared_ptr<tab> &t);
 
 	// app_io.cpp: LDIF and CSV export, LDIF import.
 	void connect_io_callbacks();
@@ -255,6 +269,21 @@ class app
 	std::vector<std::string> delete_list_{};
 	// The restore dialog: the memberships to re-add, and whether each is chosen.
 	std::vector<std::pair<lost_membership, bool>> restore_groups_{};
+	// The membership dialog: what is added or removed, and the plan confirmed.
+	struct membership_dialog
+	{
+		membership_op op = membership_op::add;
+		membership_side side = membership_side::entry;
+		std::string entry{};// the selected entry: the member, or the group
+		std::string entry_title{};
+		std::vector<search_hit> results{};
+		std::vector<std::pair<std::string, std::string>> chosen{};// DN (empty: a memberUid alone), title
+		std::vector<std::string> present{};// dn_key of the groups it is in, or of the members
+		std::optional<membership_plan> plan{};
+		int generation = 0;// one per dialog opened: older answers are dropped
+		int query = 0;
+		std::stop_source stop{};
+	} membership_;
 	// The "unsaved" dialog: whose edits, and what to do once they are settled.
 	std::weak_ptr<tab> guarded_{};
 	std::function<void(const std::shared_ptr<tab> &)> after_guard_{};
