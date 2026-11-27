@@ -82,6 +82,18 @@ connection has its own tree, search and entry view. C++23 with the
   a rename, move, delete or new entry, closing the tab, quitting) asks first:
   Apply, Discard or Cancel.
   Binary values (jpegPhoto, certificates) from a file, with a preview.
+- **Your rights** on the entry, in its header ("Read only", "Can edit 12 attributes ·
+  create children · delete"; a click lists the writable attributes, the child classes
+  you can create and whether delete, rename / move, permissions and ownership are allowed).
+  On Active Directory from allowedAttributesEffective, allowedChildClassesEffective and
+  sDRightsEffective (asked for by name); elsewhere with the Get Effective Rights control
+  (1.3.6.1.4.1.42.2.27.9.5.2, authzId `dn:` + the bind DN or the Who am I? answer, not
+  critical) when the root DSE lists it: entryLevelRights and attributeLevelRights for the
+  entry's attributes and those its classes allow (389-DS). Edit mode then locks what you
+  can't write ("You can't change this attribute"), "Add attribute" offers only writable
+  ones (on AD, without a schema read, the writable ones themselves), New entry offers only
+  the allowed child classes, and Delete, Rename and Move are disabled with the reason when
+  refused. Without either source: "Rights unknown", and editing works as before.
 - **Group membership**, in edit mode, from the Members / Member of view: "Add to group…" on
   any entry and "Add members…" on a group open a picker that searches as you type (groups
   only, or any entry), several at once; × on a direct row removes that membership ("via"
@@ -165,6 +177,7 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/directory_schema.*`, `src/edit.*`: schema rules, pending edits and the modify they make, templates
 - `src/ldif.*`: LDIF read and written (content and change records), CSV export
 - `src/values.*`: what a value means: DN links, times, certificates, AD decoders
+- `src/rights.*`: effective rights parsed (AD's constructed attributes, Get Effective Rights) and checked against the schema's MUST/MAY; `src/session_rights.cpp`: their read; `src/app_rights.cpp`, `ui/rights.slint`: the indicator, its popover, edit mode's locks
 - `src/ad_account.*`: AD account state from its attributes, the modifications of the account actions and passwords (unicodePwd), AD's errors in words; `src/session_account.cpp`: their reads
 - `src/groups.*`: nested members and memberships, cycle-safe; `src/session_groups.cpp`: their lookups
 - `src/membership.*`: membership changes: the attribute and value per group class, the modify per group, notes and result; `src/session_membership.cpp`: the pickers' search, the reads and modifies
@@ -258,8 +271,9 @@ Options: `URL`, `-D binddn`, `-w password`, `-Y EXTERNAL|SCRAM-SHA-256|GSSAPI`,
 `-U user`, `-b base`, `-Z` (StartTLS), `--allow-cleartext`, `--insecure`,
 `--ca file`, `--cert file`, `--key file`, `--name tab`, `--profiles file`,
 `--connect`, `--dump`, `--dark`, and `--screenshot file.ppm [--scene
-welcome|connect|browse|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password] [--select dn] [--search text]` (renders offscreen;
-`ad-account` and `ad-password` show a made-up Active Directory user, without a server;
+welcome|connect|browse|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|ad-rights] [--select dn] [--search text]` (renders offscreen;
+`ad-account`, `ad-password` and `ad-rights` show a made-up Active Directory user, without a server,
+`ad-rights` with a helpdesk's rights on it: attributes locked in edit mode, the rights popover open;
 `tests/run_test_server.sh tests/screenshots.sh` makes `docs/screenshots/`).
 
 ## Tests

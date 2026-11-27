@@ -57,6 +57,9 @@ class app
 	void show_welcome();
 	// An Active Directory user in a tab of its own, without a server (--screenshot).
 	void show_account_demo();
+	// The active tab's entry given made-up Active Directory rights (--screenshot):
+	// some attributes locked, `tip`'s tooltip shown.
+	void show_rights_demo(std::string_view tip);
 	// The window's close button: asks first about pending edits.
 	[[nodiscard]] auto close_requested() -> slint::CloseRequestResponse;
 
@@ -134,6 +137,21 @@ class app
 	void submit_account_password(const std::shared_ptr<tab> &t);
 	// The saved connection's remembered password replaced with the changed one.
 	void update_saved_password(const std::shared_ptr<tab> &t);
+
+	// app_rights.cpp: what the bound identity may do on the entry shown.
+	// Read after the entry; unknown (and today's behaviour) without AD or the control.
+	void load_rights(const std::shared_ptr<tab> &t);
+	void push_rights(const tab &t);
+	// The tab's edit locks what its rights refuse.
+	static void attach_rights(tab &t);
+	// The new-entry dialog's classes of `kind` below `parent`: the schema's,
+	// only those the rights allow as children when known.
+	[[nodiscard]] static auto new_entry_classes(const tab &t, const std::string &parent, ldap::object_class_kind kind)
+	  -> std::vector<std::string>;
+	// Why `action` ("delete", "rename", "move", "create") on `dn` is refused; empty when not known to be.
+	[[nodiscard]] static auto rights_refusal(const tab &t, const std::string &dn, std::string_view action) -> std::string;
+	// The new-entry dialog's note when its classes may not be created below its parent.
+	void check_new_entry_rights(const tab &t, const std::vector<std::string> &classes);
 
 	// app_io.cpp: LDIF and CSV export, LDIF import.
 	void connect_io_callbacks();

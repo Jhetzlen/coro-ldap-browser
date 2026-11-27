@@ -277,6 +277,7 @@ void app::show(const tab &t)
 	push_groups(t);
 	push_deleted(t);
 	push_account(t);
+	push_rights(t);
 	push_view(t);
 	push_live(t, true);
 	push_status(t);
@@ -562,6 +563,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 			  push_attributes(*t);
 			  push_entry(*t);
 			  load_account(t);
+			  load_rights(t);
 			  fail(*t, e.error());
 			  return;
 		  }
@@ -569,6 +571,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  t->has_current = true;
 		  if (t->editing) {
 			  t->edit.emplace(e->user, t->schema);
+			  attach_rights(*t);
 			  t->edit_error.clear();
 			  t->conflict = false;
 		  }
@@ -598,6 +601,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  push_edit(*t);
 		  load_groups(t);
 		  load_account(t);
+		  load_rights(t);
 		  set_status(*t, std::format("{} attributes", std::ranges::count_if(t->rows, &attribute_row::first)));
 	  });
 }

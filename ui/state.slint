@@ -56,6 +56,7 @@ export struct AttrRow {
     header: bool,
     hint: string,
     index: int,// the value's position within its attribute
+    locked: bool,// edit mode: the bound identity's rights refuse writing it
     name: string,
     required: bool,
     single: bool,

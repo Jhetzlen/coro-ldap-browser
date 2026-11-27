@@ -53,7 +53,7 @@ struct options
 				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
 				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|ad-rights] "
 				 "[--select dn] [--search text] [--tabs N] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
@@ -212,14 +212,21 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 			  "Staging");
 		} };
 	}
-	if (o.scene == "ad-account" || o.scene == "ad-password") {
+	if (o.scene == "ad-account" || o.scene == "ad-password" || o.scene == "ad-rights") {
 		// An Active Directory user, made up (no server): its account state,
 		// in edit mode its actions; "ad-password" opens Set password with a
-		// generated one.
+		// generated one; "ad-rights" gives the identity a helpdesk's rights
+		// on it (attributes locked, the rights popover open).
 		std::vector<step> steps{
 			[&a] { a.show_account_demo(); },
 			[&a] { a.window()->global<Browser>().invoke_edit_toggled(); },
 		};
+		if (o.scene == "ad-rights") {
+			steps.emplace_back([&a] { a.show_rights_demo("sn"); });
+			// Rendered once first: the badge is made when first drawn, its popover after.
+			steps.emplace_back([&o] { (void)browser::headless::save_ppm(o.screenshot); });
+			steps.emplace_back([&a] { a.window()->global<Rights>().set_open_popover(true); });
+		}
 		if (o.scene == "ad-password") {
 			steps.emplace_back([&a] {
 				a.window()->global<Browser>().invoke_open_dialog("password", "");

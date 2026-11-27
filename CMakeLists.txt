@@ -50,6 +50,7 @@ add_library(browser_core STATIC
     src/live_feed.cpp
     src/model.cpp
     src/profiles.cpp
+    src/rights.cpp
     src/search.cpp
     src/secret_id.cpp
     src/session.cpp
@@ -60,6 +61,7 @@ add_library(browser_core STATIC
     src/session_groups.cpp
     src/session_info.cpp
     src/session_membership.cpp
+    src/session_rights.cpp
     src/time_format.cpp
     src/tree_filter.cpp
     src/values.cpp
@@ -108,7 +110,7 @@ if(BROWSER_BUILD_GUI)
     if(WIN32 AND TARGET slint_cpp AND NOT BUILD_SHARED_LIBS)
         target_link_libraries(slint_cpp INTERFACE imm32)
     endif()
-    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/app_filter.cpp src/app_membership.cpp src/app_account.cpp src/screenshot.cpp src/win_shell.cpp)
+    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/app_filter.cpp src/app_membership.cpp src/app_account.cpp src/app_rights.cpp src/screenshot.cpp src/win_shell.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
     target_compile_options(coro-ldap-browser PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
     # Icons and fonts inside the executable: Slint's default loads them at run time from
@@ -161,7 +163,7 @@ if(BROWSER_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(Catch2)
     enable_testing()
-    add_executable(browser_tests tests/runtime_tests.cpp tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp tests/compare_tests.cpp tests/cert_tests.cpp tests/membership_tests.cpp tests/dirsync_server_tests.cpp tests/tree_filter_tests.cpp tests/account_tests.cpp)
+    add_executable(browser_tests tests/runtime_tests.cpp tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp tests/compare_tests.cpp tests/cert_tests.cpp tests/membership_tests.cpp tests/dirsync_server_tests.cpp tests/tree_filter_tests.cpp tests/account_tests.cpp tests/rights_tests.cpp)
     target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain OpenSSL::Crypto)
     target_compile_options(browser_tests PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
     add_test(NAME browser_tests COMMAND browser_tests)

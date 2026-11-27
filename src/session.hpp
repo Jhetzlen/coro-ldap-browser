@@ -12,6 +12,7 @@
 #include "groups.hpp"
 #include "ldif.hpp"
 #include "membership.hpp"
+#include "rights.hpp"
 #include "model.hpp"
 #include "schema_catalog.hpp"
 #include "search.hpp"
@@ -81,6 +82,7 @@ struct server_support
 	bool paged = false;// RFC 2696
 	bool sort = false;// RFC 2891
 	bool vlv = false;// draft-ietf-ldapext-ldapv3-vlv-09
+	bool effective_rights = false;// Get Effective Rights (rights.hpp)
 };
 
 // supportedCapabilities of Active Directory (LDAP_CAP_ACTIVE_DIRECTORY_OID).
@@ -253,6 +255,12 @@ class session
 	// The bound identity's new password, for the binds of later connections.
 	void use_password(std::string password);
 
+	// What the bound identity may do on `dn` (session_rights.cpp): on Active
+	// Directory its constructed attributes, else the Get Effective Rights
+	// control on `attributes` when the root DSE lists it; unknown otherwise.
+	[[nodiscard]] auto read_rights(std::string_view dn, std::vector<std::string> attributes)
+	  -> task<ldap::result<entry_rights>>;
+
 	void close();
 
   private:
@@ -291,6 +299,7 @@ class session
 	// What the pool binds with, password included (use_password()).
 	std::shared_ptr<connect_params> credentials_{};
 	std::map<std::string, ad_policy, std::less<>> policies_{};// by domain DN
+	std::optional<std::string> authz_id_{};// the identity Get Effective Rights asks about, once known
 };
 
 template<class F>

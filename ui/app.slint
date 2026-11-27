@@ -14,9 +14,11 @@ import { ComparePage } from "compare.slint";
 import { MemberRemove, MembershipBar } from "membership.slint";
 export { Membership, MemberChoice, PlanLine } from "membership.slint";
 import { Account, AccountChip, AccountChips, AccountActions } from "account.slint";
+import { Rights, RightsAction, RightsBadge, RightsRefusal } from "rights.slint";
 
 export { Theme, Browser, Clipboard, ConnectionInfo, DropChoice, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection, CompareRow, AttributeDiff }
 export { Account, AccountChip }
+export { Rights, RightsAction }
 
 // ---------------------------------------------------------------- sidebar
 
@@ -1713,6 +1715,7 @@ component EntryCard inherits Card {
                         tint: i == 0 ? Theme.accent : Theme.text-secondary;
                         fill: i == 0 ? Theme.accent-soft : Theme.hover;
                     }
+                    if Rights.shown && !Browser.entry-deleted: RightsBadge { }
                 }
                 if Account.applies && !Browser.entry-deleted: AccountChips { }
             }
@@ -1761,6 +1764,7 @@ component EntryCard inherits Card {
             }
         }
         if Browser.editing && Browser.can-edit: EditActions { }
+        if Browser.editing && Browser.can-edit && (Rights.delete-refused != "" || Rights.rename-refused != ""): RightsRefusal { }
         if Browser.editing && Browser.can-edit && Account.applies && !Browser.entry-deleted: AccountActions { }
         Rectangle {
             height: 1px;
