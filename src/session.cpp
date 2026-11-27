@@ -630,13 +630,14 @@ auto session::quick_search(std::string_view base,
   match_mode mode,
   std::stop_token stop,
   int size_limit,
-  const page_token *from) -> task<ldap::result<search_hits>>
+  const page_token *from,
+  std::vector<std::string> columns) -> task<ldap::result<search_hits>>
 {
 	const std::string filter = build_quick_filter(text, search_attributes_, mode, active_directory_);
 	const auto start = text.find_first_not_of(" \t");
 	const bool raw = start != std::string_view::npos && text[start] == '(';
 	const auto words = raw ? std::vector<std::string>{} : split_words(text);
-	co_return co_await run_search(base, scope, filter, words, mode, std::move(stop), size_limit, from);
+	co_return co_await run_search(base, scope, filter, words, mode, std::move(stop), size_limit, from, columns);
 }
 
 auto session::run_search(std::string_view base,
@@ -646,7 +647,8 @@ auto session::run_search(std::string_view base,
   match_mode mode,
   std::stop_token stop,
   int size_limit,
-  const page_token *from) -> task<ldap::result<search_hits>>
+  const page_token *from,
+  const std::vector<std::string> &columns) -> task<ldap::result<search_hits>>
 {
 	auto b = parse_dn(base);
 	if (!b) {
@@ -661,6 +663,9 @@ auto session::run_search(std::string_view base,
 		for (const auto &a : search_attributes_) {
 			attributes.emplace_back(a);
 		}
+	}
+	for (const auto &c : columns) {
+		attributes.emplace_back(c);
 	}
 	const ldap::search_params params{
 		.base = std::move(*b),
@@ -679,6 +684,14 @@ auto session::run_search(std::string_view base,
 	search_hits hits;
 	for (const auto &e : found.entries) {
 		hits.entries.push_back(describe_hit(e, words, search_attributes_, mode));
+		for (const auto &c : columns) {
+			auto &cell = hits.entries.back().cells.emplace_back();
+			if (const auto *values = e.find(c)) {
+				for (const auto &v : *values) {
+					cell.emplace_back(std::string_view(v));
+				}
+			}
+		}
 	}
 	const std::size_t before = from != nullptr ? from->loaded : 0;
 	if (!page->cookie.empty() && !hits.entries.empty()) {

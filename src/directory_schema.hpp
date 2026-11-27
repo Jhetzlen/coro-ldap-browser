@@ -32,6 +32,8 @@ class directory_schema
 	[[nodiscard]] auto object_class(std::string_view name) const -> const ldap::object_class_description *;
 	// The attribute's first NAME, or `name` itself when unknown.
 	[[nodiscard]] auto canonical(std::string_view name) const -> std::string;
+	// Every attribute type's first NAME, as defined (obsolete ones left out).
+	[[nodiscard]] auto attribute_names() const -> std::vector<std::string>;
 
 	// Through SUP chains; `object_classes` as an entry lists them (auxiliary
 	// ones included). objectClass itself is left out.

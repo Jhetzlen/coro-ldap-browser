@@ -3,6 +3,7 @@
 #pragma once
 
 #include "connect_params.hpp"
+#include "saved_search.hpp"
 
 #include <expected>
 #include <filesystem>
@@ -16,6 +17,7 @@ struct profile
 	std::string name{};
 	connect_params params{};// password ignored
 	bool remember_password = false;
+	search_settings search{};// saved searches, the results table's columns
 };
 
 // $XDG_CONFIG_HOME/coro-ldap-browser/profiles.conf, or under ~/.config.

@@ -116,6 +116,8 @@ struct search_hit
 	std::string before{};// the first match's value, cut around the match
 	std::string match{};
 	std::string after{};
+	// The values of the columns the search asked for (the results table), in order.
+	std::vector<std::vector<std::string>> cells{};
 };
 
 // Characters of context kept before a match.

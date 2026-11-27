@@ -107,6 +107,17 @@ auto directory_schema::canonical(std::string_view name) const -> std::string
 	return a != nullptr && !a->names.empty() ? a->names.front() : std::string(name);
 }
 
+auto directory_schema::attribute_names() const -> std::vector<std::string>
+{
+	std::vector<std::string> out;
+	for (const auto &a : attributes_) {
+		if (!a.obsolete && !a.names.empty()) {
+			out.push_back(a.names.front());
+		}
+	}
+	return out;
+}
+
 auto directory_schema::allowed(std::span<const std::string> object_classes) const -> allowed_attributes
 {
 	allowed_attributes out;

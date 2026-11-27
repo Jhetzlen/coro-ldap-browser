@@ -15,6 +15,7 @@ namespace {
 	constexpr int view_schema = 1;
 	constexpr int view_server = 2;
 	constexpr int view_compare = 3;
+	constexpr int view_reports = 4;
 
 	auto item(const schema_ref &r) -> SchemaItem
 	{
@@ -79,7 +80,7 @@ void app::connect_info_callbacks()
 		};
 	};
 	b.on_view_changed(with_active([this](const auto &t) {
-		t->view = std::clamp(ui_->global<Browser>().get_view(), view_browse, view_compare);
+		t->view = std::clamp(ui_->global<Browser>().get_view(), view_browse, view_reports);
 		load_view(t);
 	}));
 	b.on_schema_kind_changed(with_active([this](const auto &t) {

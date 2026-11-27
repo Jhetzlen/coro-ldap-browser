@@ -1,0 +1,366 @@
+// The Results tab as a table: a Name column, then the attribute columns the
+// user picked (or a report's), sortable by a click on a header; the column
+// picker. C++ side: src/app_table.cpp.
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons, Kinds } from "theme.slint";
+import { Button, Chip, Icon, IconButton, Segmented, TextField } from "widgets.slint";
+import { Browser, Choice } from "state.slint";
+
+// A column after Name: sort 0 none, 1 ascending, 2 descending.
+export struct TableColumn {
+    name: string,
+    sort: int,
+}
+
+export struct TableRow {
+    cells: [string],
+    dn: string,
+    kind: int,
+    title: string,
+}
+
+export global ResultsTable {
+    // The Results tab shown as 0 a list, 1 a table.
+    in-out property <int> view;
+    in property <[TableColumn]> columns;
+    in property <int> name-sort;// the Name column's sort, as TableColumn's
+    in property <[TableRow]> rows;
+    // The report shown ("" for a search), and its filter.
+    in property <string> report;
+    in property <string> report-filter;
+    callback view-toggled();
+    callback sort-clicked(int);// -1 the Name column, else a column's index
+    callback column-removed(int);
+    callback report-closed();
+    // The column picker
+    in-out property <bool> picker-open;
+    in-out property <string> picker-filter;
+    in property <[Choice]> picker-choices;
+    callback picker-opened();
+    callback picker-filter-changed();
+    callback column-toggled(string);
+}
+
+component SortMark inherits Rectangle {
+    in property <int> sort;
+    width: 12px;
+    if root.sort != 0: Icon {
+        width: 12px;
+        height: 12px;
+        source: root.sort == 1 ? @image-url("icons/arrow-up.svg") : @image-url("icons/arrow-down.svg");
+        tint: Theme.accent;
+    }
+}
+
+component HeaderCell inherits Rectangle {
+    in property <string> text;
+    in property <int> sort;
+    in property <bool> removable: true;
+    callback clicked();
+    callback removed();
+    background: area.has-hover ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 4px;
+        Text {
+            text: root.text;
+            font-size: Theme.text-xs;
+            font-weight: 600;
+            color: root.sort != 0 ? Theme.accent : Theme.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        SortMark {
+            y: (parent.height - 12px) / 2;
+            height: 12px;
+            sort: root.sort;
+        }
+        Rectangle {
+            width: 16px;
+            if root.removable && (area.has-hover || remove.has-hover): Icon {
+                width: 12px;
+                height: 12px;
+                source: Icons.close;
+                tint: remove.has-hover ? Theme.danger : Theme.text-muted;
+            }
+            remove := TouchArea {
+                enabled: root.removable;
+                mouse-cursor: pointer;
+                clicked => { root.removed(); }
+            }
+        }
+    }
+}
+
+// The row above the results: list or table, the columns, the report shown.
+export component ResultsToolbar inherits HorizontalLayout {
+    spacing: 6px;
+    height: 28px;
+    Segmented {
+        item-height: 24px;
+        width: 128px;
+        options: ["List", "Table"];
+        current <=> ResultsTable.view;
+        changed => { ResultsTable.view-toggled(); }
+    }
+    if ResultsTable.view == 1: Button {
+        height: 26px;
+        font-size: Theme.text-sm;
+        kind: ResultsTable.picker-open ? "secondary" : "ghost";
+        has-icon: true;
+        icon: @image-url("icons/columns-3.svg");
+        text: "Columns";
+        clicked => {
+            if ResultsTable.picker-open {
+                ResultsTable.picker-open = false;
+            } else {
+                ResultsTable.picker-opened();
+            }
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+    if ResultsTable.report != "": Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 24px;
+        horizontal-stretch: 0;
+        max-width: 260px;
+        border-radius: 12px;
+        background: Theme.accent-soft;
+        HorizontalLayout {
+            padding-left: 9px;
+            padding-right: 4px;
+            spacing: 4px;
+            Icon {
+                y: (parent.height - 13px) / 2;
+                width: 13px;
+                height: 13px;
+                source: @image-url("icons/clipboard-list.svg");
+                tint: Theme.accent;
+            }
+            Text {
+                text: ResultsTable.report;
+                font-size: Theme.text-xs;
+                font-weight: 600;
+                color: Theme.accent;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                icon: Icons.close;
+                tint: Theme.accent;
+                clicked => { ResultsTable.report-closed(); }
+            }
+        }
+    }
+}
+
+component PickerItem inherits Rectangle {
+    in property <Choice> item;
+    height: 34px;
+    border-radius: Theme.radius-sm;
+    background: area.has-hover ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { ResultsTable.column-toggled(root.item.name); }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        Rectangle {
+            y: (parent.height - 16px) / 2;
+            width: 16px;
+            height: 16px;
+            border-radius: 4px;
+            border-width: root.item.checked ? 0px : 1px;
+            border-color: Theme.border-strong;
+            background: root.item.checked ? Theme.accent : transparent;
+            if root.item.checked: Icon {
+                width: 12px;
+                height: 12px;
+                source: Icons.check;
+                tint: Theme.on-accent;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.item.name;
+                font-size: Theme.text-sm;
+                font-family: Theme.mono;
+                color: Theme.text;
+                overflow: elide;
+            }
+            if root.item.detail != "": Text {
+                text: root.item.detail;
+                font-size: Theme.text-xs;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component ColumnPicker inherits Rectangle {
+    border-radius: Theme.radius-md;
+    background: Theme.elevated;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: #00000030;
+    TouchArea { }// clicks stay in the picker
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Columns";
+                font-size: Theme.text-md;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                size: 24px;
+                icon: Icons.close;
+                clicked => { ResultsTable.picker-open = false; }
+            }
+        }
+        TextField {
+            height: 32px;
+            has-icon: true;
+            icon: Icons.search;
+            mono: true;
+            placeholder: "Attribute name";
+            text <=> ResultsTable.picker-filter;
+            edited => { ResultsTable.picker-filter-changed(); }
+            accepted => {
+                if ResultsTable.picker-choices.length > 0 {
+                    ResultsTable.column-toggled(ResultsTable.picker-choices[0].name);
+                }
+            }
+        }
+        ListView {
+            vertical-stretch: 1;
+            for c in ResultsTable.picker-choices: PickerItem {
+                item: c;
+            }
+        }
+        Text {
+            text: "Ticked attributes are columns, in that order; a new one reads the results again.";
+            font-size: Theme.text-xs;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component ResultsTableView inherits Rectangle {
+    property <length> name-width: Math.min(220px, root.width * 0.4);
+    property <length> column-width: ResultsTable.columns.length == 0 ? 0px
+        : Math.max(96px, (root.width - root.name-width - 12px) / ResultsTable.columns.length);
+    clip: true;
+    VerticalLayout {
+        // Header
+        Rectangle {
+            height: 30px;
+            background: Theme.sunken;
+            border-radius: Theme.radius-sm;
+            // Placed by x, not by a layout: the widths come from the table's own.
+            HeaderCell {
+                x: 0px;
+                width: root.name-width;
+                text: "Name";
+                sort: ResultsTable.name-sort;
+                removable: false;
+                clicked => { ResultsTable.sort-clicked(-1); }
+            }
+            for c[i] in ResultsTable.columns: HeaderCell {
+                x: root.name-width + i * root.column-width;
+                width: root.column-width;
+                text: c.name;
+                sort: c.sort;
+                clicked => { ResultsTable.sort-clicked(i); }
+                removed => { ResultsTable.column-removed(i); }
+            }
+        }
+        ListView {
+            vertical-stretch: 1;
+            for row in ResultsTable.rows: Rectangle {
+                property <bool> selected: row.dn == Browser.selected-dn;
+                property <bool> cursor: Browser.result-cursor >= 0 && Browser.result-cursor < Browser.results.length
+                    && Browser.results[Browser.result-cursor].dn == row.dn;
+                height: 30px;
+                border-radius: Theme.radius-sm;
+                background: self.selected ? Theme.accent-soft : self.cursor || area.has-hover ? Theme.hover : transparent;
+                area := TouchArea {
+                    clicked => { Browser.select-result(row.dn); }
+                    double-clicked => { Browser.reveal(row.dn); }
+                }
+                HorizontalLayout {
+                    x: 0px;
+                    width: root.name-width;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 7px;
+                        Icon {
+                            y: (parent.height - self.height) / 2;
+                            width: 14px;
+                            height: 14px;
+                            source: Icons.kinds[row.kind];
+                            tint: Kinds.color(row.kind);
+                        }
+                        Text {
+                            text: row.title;
+                            font-size: Theme.text-sm;
+                            font-weight: 600;
+                            color: row.dn == Browser.selected-dn ? Theme.accent : Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+                for cell[k] in row.cells: Text {
+                    x: root.name-width + k * root.column-width + 8px;
+                    width: root.column-width - 12px;
+                    height: parent.height;
+                    text: cell;
+                    font-size: Theme.text-sm;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+    if ResultsTable.columns.length == 0 && ResultsTable.rows.length > 0: Text {
+        y: 40px;
+        x: root.name-width + 12px;
+        width: root.width - root.name-width - 24px;
+        text: "No columns yet: \"Columns\" adds attributes.";
+        font-size: Theme.text-sm;
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+    if ResultsTable.picker-open: ColumnPicker {
+        x: root.width - self.width - 4px;
+        y: 4px;
+        width: Math.min(300px, root.width - 8px);
+        height: Math.min(420px, root.height - 8px);
+    }
+}

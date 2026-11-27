@@ -171,6 +171,9 @@ void app::run_export(const std::shared_ptr<tab> &t)
 		set_status(*t, std::format("Exported the deleted entry's copy to {}", path));
 		return;
 	}
+	if (scope == 2 && export_table(*t, path, csv)) {
+		return;// the table's columns, in its order
+	}
 	std::vector<std::string> dns;
 	if (scope == 2) {
 		for (std::size_t i = 0; i < t->result_model->row_count(); ++i) {

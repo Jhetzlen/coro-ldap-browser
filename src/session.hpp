@@ -13,6 +13,7 @@
 #include "ldif.hpp"
 #include "membership.hpp"
 #include "model.hpp"
+#include "reports.hpp"
 #include "schema_catalog.hpp"
 #include "search.hpp"
 #include "server_info.hpp"
@@ -156,14 +157,19 @@ class session
 	[[nodiscard]] auto search(std::string_view base, ldap::search_scope scope, std::string_view filter)
 	  -> task<ldap::result<search_hits>>;
 	// What the search box typed means (build_quick_filter over
-	// search_attributes()), abandoned when `stop` is requested.
+	// search_attributes()), abandoned when `stop` is requested; each hit's
+	// cells hold the values of `columns` (the results table).
 	[[nodiscard]] auto quick_search(std::string_view base,
 	  ldap::search_scope scope,
 	  std::string_view text,
 	  match_mode mode,
 	  std::stop_token stop = {},
 	  int size_limit = search_size_limit,
-	  const page_token *from = nullptr) -> task<ldap::result<search_hits>>;
+	  const page_token *from = nullptr,
+	  std::vector<std::string> columns = {}) -> task<ldap::result<search_hits>>;
+	// The OpenLDAP password policies (pwdPolicy entries with a pwdMaxAge)
+	// below the roots that the identity can read (session_reports.cpp).
+	[[nodiscard]] auto password_policies() -> task<ldap::result<std::vector<password_policy>>>;
 
 	[[nodiscard]] auto support() const noexcept -> const server_support & { return support_; }
 
@@ -277,7 +283,8 @@ class session
 	  match_mode mode,
 	  std::stop_token stop,
 	  int size_limit,
-	  const page_token *from) -> task<ldap::result<search_hits>>;
+	  const page_token *from,
+	  const std::vector<std::string> &columns = {}) -> task<ldap::result<search_hits>>;
 
 	session();
 	class notices;

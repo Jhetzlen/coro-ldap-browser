@@ -2,6 +2,7 @@
 #pragma once
 
 #include "app.hpp"
+#include "app_table.hpp"
 #include "edit.hpp"
 #include "live_feed.hpp"
 #include "tree_filter.hpp"
@@ -286,6 +287,9 @@ struct app::tab
 	bool filter_on = true;// the "Filter tree" toggle
 	bool filtered = false;// the filtered tree is shown
 	std::string unfiltered_selection{};// selected when the filter came on
+
+	// The Results table, saved searches, reports (app_table.cpp, app_reports.cpp)
+	table_view table{};
 };
 
 inline auto app::unsaved(const tab &t) -> bool { return t.editing && t.edit && !t.applying && t.edit->dirty(); }

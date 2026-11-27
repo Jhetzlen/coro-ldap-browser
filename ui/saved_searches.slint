@@ -1,0 +1,172 @@
+// The saved searches of a saved connection, under the search box: a click
+// runs one, right-click renames or deletes it; "Save search" names the one
+// shown. C++ side: src/app_table.cpp.
+import { Theme, Icons } from "theme.slint";
+import { Button, Icon, IconButton, TextField } from "widgets.slint";
+
+export struct SavedSearchItem {
+    detail: string,// the text, scope and base, for the tooltip line
+    name: string,
+}
+
+export global SavedSearches {
+    in property <[SavedSearchItem]> items;
+    in property <bool> available;// the connection is a saved one
+    in property <bool> can-save;// and a search is shown
+    in property <string> hint;// the item hovered: what it searches
+    // -2 nothing, -1 naming the search shown, else renaming that item
+    in-out property <int> editing: -2;
+    in-out property <string> draft;
+    in property <string> error;
+    callback save-clicked();
+    callback confirmed();
+    callback cancelled();
+    callback run(int);
+    callback rename(int);
+    callback remove(int);
+}
+
+component SavedChip inherits Rectangle {
+    in property <SavedSearchItem> item;
+    in property <int> index;
+    out property <bool> hovered: area.has-hover;
+    height: 24px;
+    width: label.preferred-width + 30px;
+    border-radius: 12px;
+    background: area.has-hover ? Theme.accent-soft : Theme.hover;
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Run";
+                activated => { SavedSearches.run(root.index); }
+            }
+            MenuItem {
+                title: "Rename…";
+                activated => { SavedSearches.rename(root.index); }
+            }
+            MenuItem {
+                title: "Delete";
+                activated => { SavedSearches.remove(root.index); }
+            }
+        }
+    }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { SavedSearches.run(root.index); }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 5px;
+        Icon {
+            y: (parent.height - 12px) / 2;
+            width: 12px;
+            height: 12px;
+            source: @image-url("icons/star.svg");
+            tint: area.has-hover ? Theme.accent : Theme.warning;
+        }
+        label := Text {
+            text: root.item.name;
+            font-size: Theme.text-xs;
+            font-weight: 500;
+            color: area.has-hover ? Theme.accent : Theme.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component SavedSearchBar inherits HorizontalLayout {
+    spacing: 6px;
+    height: 26px;
+    if SavedSearches.editing == -2: HorizontalLayout {
+        spacing: 6px;
+        horizontal-stretch: 1;
+        Text {
+            text: "Saved";
+            font-size: Theme.text-xs;
+            font-weight: 600;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                for s[i] in SavedSearches.items: SavedChip {
+                    y: 1px;
+                    item: s;
+                    index: i;
+                }
+                if SavedSearches.items.length == 0: Text {
+                    text: "No saved searches yet";
+                    font-size: Theme.text-xs;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if SavedSearches.can-save: Button {
+            height: 24px;
+            font-size: Theme.text-xs;
+            kind: "ghost";
+            has-icon: true;
+            icon: @image-url("icons/star.svg");
+            text: "Save search";
+            clicked => { SavedSearches.save-clicked(); }
+        }
+    }
+    if SavedSearches.editing != -2: HorizontalLayout {
+        spacing: 6px;
+        horizontal-stretch: 1;
+        Text {
+            text: SavedSearches.editing == -1 ? "Save as" : "Rename to";
+            font-size: Theme.text-xs;
+            font-weight: 600;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+        }
+        TextField {
+            height: 26px;
+            width: 260px;
+            font-size: Theme.text-sm;
+            placeholder: "Name of the search";
+            invalid: SavedSearches.error != "";
+            text <=> SavedSearches.draft;
+            accepted => { SavedSearches.confirmed(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    SavedSearches.cancelled();
+                    return accept;
+                }
+                reject
+            }
+            init => { self.focus-input(); }
+        }
+        Button {
+            height: 26px;
+            font-size: Theme.text-xs;
+            kind: "primary";
+            text: SavedSearches.editing == -1 ? "Save" : "Rename";
+            clicked => { SavedSearches.confirmed(); }
+        }
+        Button {
+            height: 26px;
+            font-size: Theme.text-xs;
+            kind: "ghost";
+            text: "Cancel";
+            clicked => { SavedSearches.cancelled(); }
+        }
+        if SavedSearches.error != "": Text {
+            text: SavedSearches.error;
+            font-size: Theme.text-xs;
+            color: Theme.danger;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+}
