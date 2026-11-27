@@ -55,6 +55,8 @@ class app
 	void set_search_text(std::string_view text);
 	// The welcome page, as with no connection open.
 	void show_welcome();
+	// An Active Directory user in a tab of its own, without a server (--screenshot).
+	void show_account_demo();
 	// The window's close button: asks first about pending edits.
 	[[nodiscard]] auto close_requested() -> slint::CloseRequestResponse;
 
@@ -119,6 +121,19 @@ class app
 	// Reads the groups and members, then shows the plan to confirm.
 	void review_membership(const std::shared_ptr<tab> &t);
 	void run_membership(const std::shared_ptr<tab> &t);
+	// app_account.cpp: Active Directory account state, actions and passwords.
+	void connect_account_callbacks();
+	// The selected entry's account state, read when it is an AD account.
+	void load_account(const std::shared_ptr<tab> &t);
+	void push_account(const tab &t);
+	void run_account_change(const std::shared_ptr<tab> &t, account_action action, account_change change);
+	// The entry read again after an account change (only its state while edits are pending).
+	void refresh_account_entry(const std::shared_ptr<tab> &t);
+	void open_account_password(const tab &t);
+	void clear_account_dialog();
+	void submit_account_password(const std::shared_ptr<tab> &t);
+	// The saved connection's remembered password replaced with the changed one.
+	void update_saved_password(const std::shared_ptr<tab> &t);
 
 	// app_io.cpp: LDIF and CSV export, LDIF import.
 	void connect_io_callbacks();
@@ -308,6 +323,9 @@ class app
 	std::vector<ldif_record> import_records_{};
 	std::shared_ptr<slint::VectorModel<ImportRow>> import_model_ = std::make_shared<slint::VectorModel<ImportRow>>();
 	int import_generation_ = 0;
+	// The password dialog: the identity's changed password, until the user
+	// says whether the saved connection keeps it.
+	std::string saved_password_{};
 	// Touched only on secrets_worker_.
 	std::unique_ptr<secret_store> secrets_;
 	int secret_jobs_ = 0;

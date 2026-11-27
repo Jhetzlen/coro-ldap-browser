@@ -1,0 +1,317 @@
+#include "ad_account.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <limits>
+#include <random>
+#include <string>
+
+using namespace browser;
+namespace chrono = std::chrono;
+
+namespace {
+
+const chrono::sys_seconds now_s = chrono::sys_days(chrono::year(2026) / 11 / 24) + chrono::hours(10);
+const auto now = chrono::system_clock::time_point(now_s);
+const date_formatter paris("Europe/Paris", "fr_FR.UTF-8");
+
+constexpr std::int64_t ticks_per_second = 10'000'000;
+constexpr std::int64_t day = 86'400 * ticks_per_second;
+
+auto filetime(chrono::sys_seconds t) -> std::string
+{
+	return std::to_string((t.time_since_epoch().count() + 11'644'473'600LL) * ticks_per_second);
+}
+
+auto bytes(std::initializer_list<unsigned> list) -> std::string
+{
+	std::string out;
+	for (const unsigned b : list) {
+		out.push_back(static_cast<char>(b));
+	}
+	return out;
+}
+
+auto entry(std::initializer_list<std::pair<std::string_view, std::string>> attributes) -> ldap::entry
+{
+	ldap::entry e;
+	e.dn = "CN=Jane Doe,OU=Staff,DC=corp,DC=example,DC=com";
+	e.attributes.emplace_back(ldap::attribute_description::unchecked("objectClass"),
+	  std::initializer_list<std::string_view>{ "top", "person", "organizationalPerson", "user" });
+	for (const auto &[name, value] : attributes) {
+		e.attributes.emplace_back(
+		  ldap::attribute_description::unchecked(name), std::initializer_list<std::string_view>{ value });
+	}
+	return e;
+}
+
+auto texts(const std::vector<account_chip> &chips) -> std::vector<std::string>
+{
+	std::vector<std::string> out;
+	for (const auto &c : chips) {
+		out.push_back(c.text);
+	}
+	return out;
+}
+
+auto values_of(const ldap::modify_change &c) -> std::vector<std::string>
+{
+	return { c.modification.values.begin(), c.modification.values.end() };
+}
+
+auto ad_error(std::error_code code, std::string_view diagnostic) -> ldap::error
+{
+	ldap::error e;
+	e.code = code;
+	e.diagnostic_message = diagnostic;
+	return e;
+}
+
+const ad_policy policy{ .max_password_age = -42 * day, .lockout_duration = -30LL * 60 * ticks_per_second };
+
+}// namespace
+
+TEST_CASE("account state: a plain entry, and an enabled user whose password expires")
+{
+	ldap::entry person;
+	person.attributes.emplace_back(
+	  ldap::attribute_description::unchecked("objectClass"), std::initializer_list<std::string_view>{ "inetOrgPerson" });
+	CHECK_FALSE(account_state_of(person, {}, policy, now).applies);
+
+	const auto e = entry({ { "userAccountControl", "512" }, { "pwdLastSet", filetime(now_s - chrono::days(40)) } });
+	const auto s = account_state_of(e, {}, policy, now);
+	REQUIRE(s.applies);
+	CHECK_FALSE(s.computer);
+	CHECK_FALSE(s.disabled);
+	CHECK_FALSE(s.locked);
+	CHECK_FALSE(s.must_change);
+	CHECK_FALSE(s.expired);
+	REQUIRE(s.expires);
+	CHECK(*s.expires == now_s + chrono::days(2));
+	CHECK(texts(account_chips(s, now, paris))
+		  == std::vector<std::string>{ "Enabled", "Password expires in 2 days · 26/11/2026" });
+	CHECK(account_chips(s, now, paris)[1].tone == chip_tone::warning);
+}
+
+TEST_CASE("account state: disabled, locked out within the lockout duration, then not")
+{
+	const auto locked = entry({ { "userAccountControl", "514" },
+	  { "lockoutTime", filetime(now_s - chrono::minutes(10)) },
+	  { "pwdLastSet", "0" } });
+	const auto s = account_state_of(locked, {}, policy, now);
+	CHECK(s.disabled);
+	CHECK(s.locked);
+	REQUIRE(s.locked_until);
+	CHECK(*s.locked_until == now_s + chrono::minutes(20));
+	CHECK(s.must_change);
+	CHECK_FALSE(s.expires);
+	CHECK(texts(account_chips(s, now, paris))
+		  == std::vector<std::string>{ "Disabled", "Locked out until 11:20:00", "Must change password at next logon" });
+
+	// The lockout has run out.
+	const auto old = entry({ { "userAccountControl", "512" }, { "lockoutTime", filetime(now_s - chrono::hours(2)) } });
+	CHECK_FALSE(account_state_of(old, {}, policy, now).locked);
+	// No duration: locked until an administrator unlocks.
+	const ad_policy forever{ .max_password_age = 0, .lockout_duration = std::numeric_limits<std::int64_t>::min() };
+	const auto f = account_state_of(old, {}, forever, now);
+	CHECK(f.locked);
+	CHECK_FALSE(f.locked_until);
+	CHECK(f.never_expires);// no maximum age either
+	// lockoutTime 0: not locked.
+	CHECK_FALSE(account_state_of(entry({ { "userAccountControl", "512" }, { "lockoutTime", "0" } }), {}, forever, now).locked);
+}
+
+TEST_CASE("account state: the constructed attributes win")
+{
+	// msDS-User-Account-Control-Computed says unlocked although lockoutTime is recent.
+	const auto e = entry({ { "userAccountControl", "512" },
+	  { "lockoutTime", filetime(now_s - chrono::minutes(1)) },
+	  { "pwdLastSet", filetime(now_s - chrono::days(1)) } });
+	const auto extra =
+	  entry({ { "msDS-User-Account-Control-Computed", "8388608" },// PASSWORD_EXPIRED
+		{ "msDS-UserPasswordExpiryTimeComputed", filetime(now_s - chrono::days(3)) } });
+	const auto s = account_state_of(e, extra, policy, now);
+	CHECK_FALSE(s.locked);
+	CHECK(s.expired);
+	CHECK(*s.expires == now_s - chrono::days(3));
+	CHECK(texts(account_chips(s, now, paris)) == std::vector<std::string>{ "Enabled", "Password expired" });
+
+	const auto lockout = entry({ { "msDS-User-Account-Control-Computed", "16" } });
+	CHECK(account_state_of(entry({ { "userAccountControl", "512" } }), lockout, policy, now).locked);
+
+	const auto never = entry({ { "msDS-UserPasswordExpiryTimeComputed", "9223372036854775807" } });
+	const auto n = account_state_of(entry({ { "userAccountControl", "512" } }), never, policy, now);
+	CHECK(n.never_expires);
+	CHECK(texts(account_chips(n, now, paris)) == std::vector<std::string>{ "Enabled", "Password never expires" });
+}
+
+TEST_CASE("account state: DONT_EXPIRE_PASSWD, computers, expired accounts")
+{
+	const auto e = entry({ { "userAccountControl", "66048" }, { "pwdLastSet", filetime(now_s - chrono::days(400)) } });
+	const auto s = account_state_of(e, {}, policy, now);
+	CHECK(s.never_expires);
+	CHECK_FALSE(s.expired);
+
+	auto computer = entry({ { "userAccountControl", "4096" }, { "accountExpires", filetime(now_s - chrono::days(1)) } });
+	computer.attributes.front().values.emplace_back("computer");
+	const auto c = account_state_of(computer, {}, policy, now);
+	CHECK(c.computer);
+	CHECK(c.account_expired);
+	CHECK(texts(account_chips(c, now, paris)) == std::vector<std::string>{ "Enabled", "Account expired" });
+	// accountExpires "never"
+	CHECK_FALSE(account_state_of(entry({ { "userAccountControl", "512" }, { "accountExpires", "9223372036854775807" } }),
+	  {},
+	  policy,
+	  now)
+				  .account_expired);
+}
+
+TEST_CASE("userAccountControl: ACCOUNTDISABLE toggled, other bits kept, the value read asserted")
+{
+	CHECK(with_disabled(0x200, true) == 0x202);
+	CHECK(with_disabled(0x202, false) == 0x200);
+	CHECK(with_disabled(0x10202, true) == 0x10202);
+	CHECK(with_disabled(0x8001'0200, false) == 0x8001'0200);
+	CHECK(account_control_text(0x8000'0200) == "-2147483136");// AD's signed 32-bit INTEGER
+
+	const auto s = account_state_of(entry({ { "userAccountControl", "66050" } }), {}, policy, now);
+	const auto enable = set_disabled_change(s, false);
+	REQUIRE(enable.changes.size() == 1);
+	CHECK(enable.changes[0].operation == ldap::modify_operation::replace);
+	CHECK(enable.changes[0].modification.type == "userAccountControl");
+	CHECK(values_of(enable.changes[0]) == std::vector<std::string>{ "66048" });
+	REQUIRE(enable.guard);
+	CHECK(*enable.guard == std::pair<std::string, std::string>("userAccountControl", "66050"));
+}
+
+TEST_CASE("unlock and must change password at next logon")
+{
+	const auto unlock = unlock_change();
+	REQUIRE(unlock.changes.size() == 1);
+	CHECK(unlock.changes[0].operation == ldap::modify_operation::replace);
+	CHECK(unlock.changes[0].modification.type == "lockoutTime");
+	CHECK(values_of(unlock.changes[0]) == std::vector<std::string>{ "0" });
+	CHECK_FALSE(unlock.guard);
+	CHECK(values_of(must_change_change(true).changes[0]) == std::vector<std::string>{ "0" });
+	CHECK(values_of(must_change_change(false).changes[0]) == std::vector<std::string>{ "-1" });
+	CHECK(must_change_change(false).changes[0].modification.type == "pwdLastSet");
+}
+
+TEST_CASE("unicodePwd: the quoted password as UTF-16LE")
+{
+	CHECK(unicode_password("new").value()
+		  == bytes({ 0x22, 0x00, 0x6E, 0x00, 0x65, 0x00, 0x77, 0x00, 0x22, 0x00 }));
+	// é (U+00E9) and 𝄞 (U+1D11E, a surrogate pair)
+	CHECK(unicode_password("\xC3\xA9\xF0\x9D\x84\x9E").value()
+		  == bytes({ 0x22, 0x00, 0xE9, 0x00, 0x34, 0xD8, 0x1E, 0xDD, 0x22, 0x00 }));
+	CHECK_FALSE(unicode_password("\xC3").has_value());
+
+	const auto reset = reset_password_change("Secret1!");
+	REQUIRE(reset);
+	REQUIRE(reset->changes.size() == 1);
+	CHECK(reset->changes[0].operation == ldap::modify_operation::replace);
+	CHECK(reset->changes[0].modification.type == "unicodePwd");
+	CHECK(values_of(reset->changes[0])
+		  == std::vector<std::string>{ bytes({ 0x22, 0, 'S', 0, 'e', 0, 'c', 0, 'r', 0, 'e', 0, 't', 0, '1', 0, '!', 0, 0x22, 0 }) });
+	CHECK_FALSE(reset_password_change("").has_value());
+}
+
+TEST_CASE("a user's own change: delete the old unicodePwd, add the new one, in one request")
+{
+	const auto change = change_password_change("old", "new");
+	REQUIRE(change);
+	REQUIRE(change->changes.size() == 2);
+	CHECK(change->changes[0].operation == ldap::modify_operation::delete_);
+	CHECK(change->changes[0].modification.type == "unicodePwd");
+	CHECK(values_of(change->changes[0])
+		  == std::vector<std::string>{ bytes({ 0x22, 0x00, 0x6F, 0x00, 0x6C, 0x00, 0x64, 0x00, 0x22, 0x00 }) });
+	CHECK(change->changes[1].operation == ldap::modify_operation::add);
+	CHECK(change->changes[1].modification.type == "unicodePwd");
+	CHECK(values_of(change->changes[1])
+		  == std::vector<std::string>{ bytes({ 0x22, 0x00, 0x6E, 0x00, 0x65, 0x00, 0x77, 0x00, 0x22, 0x00 }) });
+	CHECK_FALSE(change->guard);
+	CHECK_FALSE(change_password_change("", "new").has_value());
+	CHECK_FALSE(change_password_change("old", "").has_value());
+}
+
+TEST_CASE("generated passwords have every class and no look-alikes")
+{
+	std::mt19937 random(7);
+	for (int i = 0; i < 200; ++i) {
+		const auto p = generate_password(20, random);
+		REQUIRE(p.size() == 20);
+		CHECK(std::ranges::any_of(p, [](char c) { return c >= 'A' && c <= 'Z'; }));
+		CHECK(std::ranges::any_of(p, [](char c) { return c >= 'a' && c <= 'z'; }));
+		CHECK(std::ranges::any_of(p, [](char c) { return c >= '0' && c <= '9'; }));
+		CHECK(std::ranges::any_of(p, [](char c) { return std::string_view("!#$%&()*+-.:;<=>?@[]^_{}~").contains(c); }));
+		CHECK(std::ranges::none_of(p, [](char c) { return std::string_view("0O1lI\"' ").contains(c); }));
+	}
+	CHECK(generate_password(2, random).size() == 4);
+	CHECK(generate_password() != generate_password());
+}
+
+TEST_CASE("the domain of a DN, and whether the bind identity is the entry")
+{
+	CHECK(domain_of("CN=Jane Doe,OU=Staff,DC=corp,DC=example,DC=com") == "DC=corp,DC=example,DC=com");
+	CHECK(domain_of("cn=x,dc=example") == "dc=example");
+	CHECK(domain_of("cn=x,o=example") == "");
+	CHECK(domain_of("not a dn").empty());
+
+	auto user = entry({ { "sAMAccountName", "jdoe" }, { "userPrincipalName", "jane.doe@corp.example.com" } });
+	const std::string dn = "CN=Jane Doe,OU=Staff,DC=corp,DC=example,DC=com";
+	connect_params p{ .auth = auth_method::simple, .bind_dn = "cn=jane doe,ou=staff,dc=corp,dc=example,dc=com" };
+	CHECK(bound_to(p, dn, user));
+	p.bind_dn = "CN=Administrator,CN=Users,DC=corp,DC=example,DC=com";
+	CHECK_FALSE(bound_to(p, dn, user));
+	p.bind_dn = "Jane.Doe@corp.example.com";
+	CHECK(bound_to(p, dn, user));
+	p.bind_dn = "CORP\\jdoe";
+	CHECK(bound_to(p, dn, user));
+	p = { .auth = auth_method::ntlm, .username = "jdoe" };
+	CHECK(bound_to(p, dn, user));
+	p.username = "jdoe2";
+	CHECK_FALSE(bound_to(p, dn, user));
+	p = { .auth = auth_method::gssapi, .username = "" };// the logged-on user: not known here
+	CHECK_FALSE(bound_to(p, dn, user));
+	p = { .auth = auth_method::anonymous };
+	CHECK_FALSE(bound_to(p, dn, user));
+}
+
+TEST_CASE("AD's errors in words")
+{
+	CHECK(ad_error_code("0000052D: Constraint violation - check_password_restrictions") == 0x52D);
+	CHECK(ad_error_code("00000056: AtrErr: DSID-03190F80") == 0x56);
+	CHECK_FALSE(ad_error_code("no code"));
+	CHECK_FALSE(ad_error_code("0000ZZZZ: x"));
+
+	const auto policy_error = ad_error(ldap::errc::constraint_violation,
+	  "0000052D: Constraint violation - check_password_restrictions: the password does not meet the complexity "
+	  "criteria.");
+	CHECK(explain_account_error(policy_error, account_action::reset_password).starts_with("The new password does not meet"));
+	CHECK(explain_account_error(ad_error(ldap::errc::unwilling_to_perform, "0000052D: SvcErr: DSID-031A1254, problem 5003"),
+	  account_action::reset_password)
+			.starts_with("The new password does not meet"));
+	CHECK(explain_account_error(ad_error(ldap::errc::unwilling_to_perform, "0000052D: SvcErr"), account_action::enable)
+			.starts_with("The account cannot be enabled"));
+	CHECK(explain_account_error(ad_error(ldap::errc::constraint_violation, "00000056: AtrErr: DSID-03191083"),
+	  account_action::change_password)
+		  == "The current password is wrong");
+	CHECK(explain_account_error(ad_error(ldap::errc::constraint_violation, "0000056B: something"),
+	  account_action::change_password)
+			.starts_with("Not accepted: the current password is wrong"));
+	CHECK(explain_account_error(ad_error(ldap::errc::unwilling_to_perform,
+								  "0000001F: SvcErr: DSID-031A12D2, problem 5003 (WILL_NOT_PERFORM), data 0"),
+	  account_action::reset_password)
+			.contains("must be encrypted"));
+	CHECK(explain_account_error(ad_error(ldap::errc::insufficient_access_rights, "00000005: SecErr: DSID-031A11E2"),
+	  account_action::reset_password)
+			.contains("Reset password"));
+	CHECK(explain_account_error(ad_error(ldap::errc::insufficient_access_rights, "00002098: SecErr"), account_action::unlock)
+			.contains("lockoutTime"));
+	CHECK(explain_account_error(ad_error(ldap::errc::assertion_failed, ""), account_action::disable)
+			.starts_with("Someone else changed"));
+	CHECK(explain_account_error(ad_error(ldap::client_errc::tls_required, ""), account_action::change_password)
+			.contains("encrypted"));
+}

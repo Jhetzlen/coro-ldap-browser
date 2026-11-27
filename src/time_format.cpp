@@ -95,6 +95,15 @@ auto date_formatter::date_time(std::chrono::sys_seconds t) const -> std::string
 	return out;
 }
 
+auto date_formatter::date(std::chrono::sys_seconds t) const -> std::string
+{
+	const std::scoped_lock hold(impl_->lock);
+	if (!impl_->date) {
+		return std::format("{:%Y-%m-%d}", t);
+	}
+	return impl_->run(impl_->date.get(), t);
+}
+
 auto date_formatter::time_of_day(std::chrono::sys_seconds t) const -> std::string
 {
 	const std::scoped_lock hold(impl_->lock);

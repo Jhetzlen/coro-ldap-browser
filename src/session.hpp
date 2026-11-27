@@ -5,6 +5,7 @@
 // destroy it there.
 #pragma once
 
+#include "ad_account.hpp"
 #include "connect_params.hpp"
 #include "directory_schema.hpp"
 #include "edit.hpp"
@@ -24,6 +25,7 @@
 
 #include <chrono>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -99,6 +101,14 @@ struct dry_run
 {
 	std::set<std::string> added{};
 	std::set<std::string> removed{};
+};
+
+// An Active Directory account as session::read_account() reads it.
+struct account_read
+{
+	ldap::entry attributes{};// userAccountControl, the constructed flags and expiry, lockoutTime...
+	ad_policy policy{};// its domain's
+	bool encrypted = false;// TLS or a SASL confidentiality layer: unicodePwd can be written
 };
 
 // Connected and bound as `p` says; `connect_timeout` caps the connect.
@@ -235,6 +245,14 @@ class session
 	// The subschema subentry's definitions, for browsing.
 	[[nodiscard]] auto read_schema() -> task<ldap::result<schema_catalog>>;
 
+	// Active Directory accounts (session_account.cpp): the entry's account
+	// attributes, the constructed ones included, its domain's policy (read
+	// once per domain) and whether the connection is encrypted.
+	[[nodiscard]] auto read_account(std::string_view dn) -> task<ldap::result<account_read>>;
+	[[nodiscard]] auto account_modify(std::string_view dn, account_change change) -> task<ldap::result<void>>;
+	// The bound identity's new password, for the binds of later connections.
+	void use_password(std::string password);
+
 	void close();
 
   private:
@@ -270,6 +288,9 @@ class session
 	std::vector<std::string> search_attributes_{};
 	bool active_directory_ = false;
 	std::shared_ptr<const directory_schema> schema_{};
+	// What the pool binds with, password included (use_password()).
+	std::shared_ptr<connect_params> credentials_{};
+	std::map<std::string, ad_policy, std::less<>> policies_{};// by domain DN
 };
 
 template<class F>

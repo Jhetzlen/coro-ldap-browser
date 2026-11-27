@@ -13,8 +13,10 @@ import { SchemaPage, ServerPage } from "server.slint";
 import { ComparePage } from "compare.slint";
 import { MemberRemove, MembershipBar } from "membership.slint";
 export { Membership, MemberChoice, PlanLine } from "membership.slint";
+import { Account, AccountChip, AccountChips, AccountActions } from "account.slint";
 
 export { Theme, Browser, Clipboard, ConnectionInfo, DropChoice, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection, CompareRow, AttributeDiff }
+export { Account, AccountChip }
 
 // ---------------------------------------------------------------- sidebar
 
@@ -1712,6 +1714,7 @@ component EntryCard inherits Card {
                         fill: i == 0 ? Theme.accent-soft : Theme.hover;
                     }
                 }
+                if Account.applies && !Browser.entry-deleted: AccountChips { }
             }
             if !Browser.editing && !Browser.entry-deleted: Button {
                 y: 0px;
@@ -1758,6 +1761,7 @@ component EntryCard inherits Card {
             }
         }
         if Browser.editing && Browser.can-edit: EditActions { }
+        if Browser.editing && Browser.can-edit && Account.applies && !Browser.entry-deleted: AccountActions { }
         Rectangle {
             height: 1px;
             background: Theme.border;

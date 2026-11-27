@@ -18,6 +18,8 @@ class date_formatter
 
 	// The locale's short date, medium time and the zone's abbreviation.
 	[[nodiscard]] auto date_time(std::chrono::sys_seconds t) const -> std::string;
+	// The locale's short date alone.
+	[[nodiscard]] auto date(std::chrono::sys_seconds t) const -> std::string;
 	// The locale's medium time alone.
 	[[nodiscard]] auto time_of_day(std::chrono::sys_seconds t) const -> std::string;
 

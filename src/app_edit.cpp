@@ -162,7 +162,7 @@ void app::push_edit(const tab &t)
 		password = std::ranges::any_of(allowed.may, [](const auto &n) { return lower(n) == "userpassword"; })
 				   || std::ranges::any_of(allowed.must, [](const auto &n) { return lower(n) == "userpassword"; });
 	}
-	b.set_has_password(password);
+	b.set_has_password(password || t.account.has_value());
 }
 
 void app::connect_edit_callbacks()
@@ -424,6 +424,9 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 		return;
 	}
 	const auto &b = ui_->global<Browser>();
+	if (kind == "password" && t->account) {
+		kind = "ad-password";// Active Directory has no Password Modify: unicodePwd
+	}
 	if (kind == "file") {
 		const auto nl = dn.find('\n');
 		file_attribute_ = dn.substr(0, nl);
@@ -497,6 +500,8 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 		b.set_confirm_password("");
 		b.set_generate_password(false);
 		b.set_generated_password("");
+	} else if (kind == "ad-password") {
+		open_account_password(*t);
 	} else if (kind == "file") {
 		b.set_file_attribute(slint::SharedString(file_attribute_));
 		b.set_file_path("");
@@ -540,6 +545,7 @@ void app::close_dialog()
 	b.set_new_password("");
 	b.set_confirm_password("");
 	b.set_dialog_busy(false);
+	clear_account_dialog();
 }
 
 void app::dialog_failed(const ldap::error &e)

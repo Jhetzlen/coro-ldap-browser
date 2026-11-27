@@ -1,0 +1,299 @@
+// Active Directory accounts: the state chips of the entry header, the
+// account actions of edit mode and the password dialog (reset or change).
+import { Theme, Icons } from "theme.slint";
+import { Browser, Clipboard } from "state.slint";
+import { Button, Checkbox, Chip, Field, Hint, Icon, IconButton, LoadingDot, Segmented, TextField } from "widgets.slint";
+
+export struct AccountChip {
+    text: string,
+    tone: int,// 0 neutral, 1 good, 2 warning, 3 bad
+    icon: int,// 0 none, 1 account, 2 lock, 3 key
+}
+
+export global Account {
+    // The entry is an AD user or computer, its state read
+    in property <bool> applies;
+    in property <[AccountChip]> chips;
+    in property <bool> computer;
+    in property <bool> disabled;
+    in property <bool> locked;
+    in-out property <bool> must-change;
+    in property <bool> busy;// an action is running
+    // unicodePwd can be written: TLS or a SASL confidentiality layer
+    in property <bool> encrypted;
+    callback unlock();
+    callback set-disabled(bool);
+    callback set-must-change(bool);
+
+    // The password dialog ("ad-password")
+    in-out property <int> mode;// 0 reset (an administrator's), 1 change (the bound identity's own)
+    in property <bool> is-self;// the entry is the connection's identity
+    in-out property <string> current-password;
+    in-out property <string> new-password;
+    in-out property <string> confirm-password;
+    in-out property <bool> generate;
+    in property <string> generated;// shown until the dialog closes
+    in-out property <bool> must-change-next;
+    in property <bool> offer-save;// changed: the saved connection's remembered password is now stale
+    callback regenerate();
+    callback submit-password();
+    callback update-saved();
+}
+
+component AccountChipView inherits Chip {
+    in property <AccountChip> chip;
+    text: chip.text;
+    tint: chip.tone == 1 ? Theme.success : chip.tone == 2 ? Theme.warning : chip.tone == 3 ? Theme.danger : Theme.text-secondary;
+    fill: chip.tone == 1 ? Theme.success-soft : chip.tone == 2 ? Theme.warning-soft : chip.tone == 3 ? Theme.danger-soft : Theme.hover;
+    has-icon: chip.icon != 0;
+    icon: chip.icon == 2 ? Icons.lock : chip.icon == 3 ? Icons.key : Icons.person;
+}
+
+// The account's state, under the entry's object classes.
+export component AccountChips inherits HorizontalLayout {
+    spacing: 6px;
+    alignment: start;
+    for c in Account.chips: AccountChipView {
+        chip: c;
+    }
+}
+
+// Edit mode's account actions; the password goes through "Set password…".
+export component AccountActions inherits HorizontalLayout {
+    spacing: 4px;
+    alignment: start;
+    Text {
+        text: "Account";
+        font-size: Theme.text-sm;
+        font-weight: 600;
+        color: Theme.text-secondary;
+        vertical-alignment: center;
+    }
+    if Account.locked: Button {
+        height: 30px;
+        kind: "ghost";
+        font-size: Theme.text-sm;
+        text: "Unlock";
+        has-icon: true;
+        icon: Icons.unlock;
+        enabled: !Account.busy;
+        clicked => { Account.unlock(); }
+    }
+    Button {
+        height: 30px;
+        kind: Account.disabled ? "ghost" : "danger";
+        font-size: Theme.text-sm;
+        text: Account.disabled ? "Enable" : "Disable";
+        has-icon: true;
+        icon: Account.disabled ? Icons.check : Icons.close;
+        enabled: !Account.busy;
+        clicked => { Account.set-disabled(!Account.disabled); }
+    }
+    if !Account.computer: Checkbox {
+        y: (parent.height - self.height) / 2;
+        text: "User must change password at next logon";
+        checked <=> Account.must-change;
+        enabled: !Account.busy;
+        toggled => { Account.set-must-change(self.checked); }
+    }
+    if Account.busy: LoadingDot {
+        y: (parent.height - self.height) / 2;
+    }
+}
+
+component PasswordField inherits Field {
+    in-out property <string> text;
+    callback accepted();
+    TextField {
+        password: true;
+        text <=> root.text;
+        accepted => { root.accepted(); }
+    }
+}
+
+// Set password on Active Directory: unicodePwd replaced (reset) or the
+// old value deleted and the new one added (change).
+export component AccountPasswordDialog inherits VerticalLayout {
+    property <bool> typed-ok: Account.new-password != "" && Account.new-password == Account.confirm-password;
+    property <bool> ready: Account.encrypted && (Account.mode == 0
+        ? (Account.generate ? Account.generated != "" : root.typed-ok)
+        : Account.current-password != "" && root.typed-ok);
+    spacing: 14px;
+    HorizontalLayout {
+        spacing: 12px;
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            background: Theme.accent.with-alpha(0.14);
+            Icon {
+                width: 18px;
+                height: 18px;
+                source: Icons.key;
+                tint: Theme.accent;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: "Set password";
+                font-size: Theme.text-lg;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Text {
+                text: Browser.target-dn;
+                font-size: Theme.text-sm;
+                font-family: Theme.mono;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        IconButton {
+            icon: Icons.close;
+            clicked => { Browser.dialog-closed(); }
+        }
+    }
+    if Account.offer-save: VerticalLayout {
+        spacing: 12px;
+        Text {
+            text: "Password changed. The open connection binds with the new one from now on; the saved connection still remembers the old one.";
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: end;
+            Button {
+                text: "Keep the old one";
+                kind: "ghost";
+                clicked => { Browser.dialog-closed(); }
+            }
+            Button {
+                text: "Update the saved password";
+                kind: "primary";
+                clicked => { Account.update-saved(); }
+            }
+        }
+    }
+    if !Account.offer-save: VerticalLayout {
+        spacing: 14px;
+        if !Account.encrypted: Rectangle {
+            border-radius: Theme.radius-md;
+            background: Theme.warning-soft;
+            height: warn.preferred-height;
+            warn := HorizontalLayout {
+                padding: 10px;
+                spacing: 8px;
+                Icon {
+                    source: Icons.lock;
+                    tint: Theme.warning;
+                }
+                Text {
+                    text: "Active Directory sets passwords only over an encrypted connection. Reconnect with LDAPS or StartTLS (\"Not encrypted\" in the header), or Kerberos with sealing.";
+                    font-size: Theme.text-sm;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        Segmented {
+            options: ["Reset", Account.is-self ? "Change my password" : "Change (knowing the current one)"];
+            current <=> Account.mode;
+        }
+        Hint {
+            text: Account.mode == 0
+                ? "An administrator's reset: needs the \"Reset password\" right on the account; the current password is not asked."
+                : "The account's own change: needs only the current password, and the domain's policy applies (history, minimum age).";
+        }
+        if Account.mode == 1: PasswordField {
+            label: "Current password";
+            text <=> Account.current-password;
+        }
+        if Account.mode == 0: Checkbox {
+            text: "Generate a strong password";
+            checked <=> Account.generate;
+            toggled => {
+                if self.checked {
+                    Account.regenerate();
+                }
+            }
+        }
+        if Account.mode == 0 && Account.generate: Rectangle {
+            border-radius: Theme.radius-md;
+            background: Theme.success-soft;
+            height: gen.preferred-height;
+            gen := HorizontalLayout {
+                padding: 10px;
+                spacing: 8px;
+                Text {
+                    text: Account.generated;
+                    font-family: Theme.mono;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                IconButton {
+                    icon: Icons.refresh;
+                    clicked => { Account.regenerate(); }
+                }
+                IconButton {
+                    icon: Icons.copy;
+                    clicked => { Clipboard.copy(Account.generated); }
+                }
+            }
+        }
+        if Account.mode == 0 && Account.generate: Hint {
+            text: "Shown only here: copy it before closing the dialog.";
+        }
+        if Account.mode == 1 || !Account.generate: PasswordField {
+            label: "New password";
+            text <=> Account.new-password;
+        }
+        if Account.mode == 1 || !Account.generate: PasswordField {
+            label: "Confirm";
+            error: Account.confirm-password != "" && Account.confirm-password != Account.new-password ? "The passwords differ" : "";
+            text <=> Account.confirm-password;
+            accepted => {
+                if root.ready {
+                    Account.submit-password();
+                }
+            }
+        }
+        if Account.mode == 0 && !Account.computer: Checkbox {
+            text: "User must change password at next logon";
+            checked <=> Account.must-change-next;
+        }
+        if Browser.dialog-error != "": Text {
+            text: Browser.dialog-error;
+            font-size: Theme.text-sm;
+            color: Theme.danger;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            if Browser.dialog-busy: LoadingDot {
+                y: (parent.height - self.height) / 2;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: "Cancel";
+                kind: "ghost";
+                clicked => { Browser.dialog-closed(); }
+            }
+            Button {
+                text: Account.mode == 0 ? "Reset password" : "Change password";
+                kind: "primary";
+                enabled: root.ready && !Browser.dialog-busy;
+                clicked => { Account.submit-password(); }
+            }
+        }
+    }
+}
