@@ -48,16 +48,16 @@ entry_edit::entry_edit(const ldap::entry &user, std::shared_ptr<const directory_
   : dn_(user.dn), schema_(std::move(schema))
 {
 	for (const auto &a : user.attributes) {
-		if (lower(a.type.name()) == "objectclass") {
+		if (lower(a.type.text()) == "objectclass") {
 			object_classes_.assign(a.values.begin(), a.values.end());
 			continue;
 		}
-		original_.push_back({ .name = std::string(a.type.name()), .values = { a.values.begin(), a.values.end() } });
+		original_.push_back({ .name = std::string(a.type.text()), .values = { a.values.begin(), a.values.end() } });
 	}
 	current_ = original_;
 	if (auto parsed = ldap::dn::parse(dn_); parsed && !parsed->empty()) {
 		for (const auto &ava : parsed->rdns().front().avas) {
-			rdn_.emplace_back(ava.type.name(), ava.value);
+			rdn_.emplace_back(ava.type.text(), ava.value);
 		}
 	}
 	if (schema_) {
@@ -369,7 +369,7 @@ auto restore_attributes(const ldap::entry &copy, const directory_schema *schema)
 	std::vector<std::string> classes;
 	std::vector<edit_attribute> fields;
 	for (const auto &a : copy.attributes) {
-		const auto name = lower(a.type.name());
+		const auto name = lower(a.type.text());
 		if (name == "objectclass") {
 			classes.assign(a.values.begin(), a.values.end());
 			continue;
@@ -377,11 +377,11 @@ auto restore_attributes(const ldap::entry &copy, const directory_schema *schema)
 		if (std::ranges::find(operational, name) != std::end(operational)) {
 			continue;
 		}
-		const auto *type = schema != nullptr ? schema->attribute(a.type.name()) : nullptr;
+		const auto *type = schema != nullptr ? schema->attribute(a.type.text()) : nullptr;
 		if (type != nullptr && (type->no_user_modification || !type->user_application)) {
 			continue;
 		}
-		fields.push_back({ .name = std::string(a.type.name()), .values = { a.values.begin(), a.values.end() } });
+		fields.push_back({ .name = std::string(a.type.text()), .values = { a.values.begin(), a.values.end() } });
 	}
 	return add_attributes(classes, fields);
 }

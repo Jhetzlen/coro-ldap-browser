@@ -83,13 +83,13 @@ TEST_CASE("attribute_rows gives one row per value, grouped by section")
 	ldap::entry e;
 	e.dn = "uid=jdoe,dc=example,dc=org";
 	e.attributes.emplace_back(
-	  ldap::attribute::unchecked("objectClass"), std::initializer_list<std::string_view>{ "inetOrgPerson" });
+	  ldap::attribute_description::unchecked("objectClass"), std::initializer_list<std::string_view>{ "inetOrgPerson" });
 	e.attributes.emplace_back(
-	  ldap::attribute::unchecked("mail"), std::initializer_list<std::string_view>{ "a@x", "b@x" });
-	e.attributes.emplace_back(ldap::attribute::unchecked("cn"), std::initializer_list<std::string_view>{ "John" });
-	e.attributes.emplace_back(ldap::attribute::unchecked("carLicense"), std::initializer_list<std::string_view>{ "X" });
+	  ldap::attribute_description::unchecked("mail"), std::initializer_list<std::string_view>{ "a@x", "b@x" });
+	e.attributes.emplace_back(ldap::attribute_description::unchecked("cn"), std::initializer_list<std::string_view>{ "John" });
+	e.attributes.emplace_back(ldap::attribute_description::unchecked("carLicense"), std::initializer_list<std::string_view>{ "X" });
 	ldap::entry op;
-	op.attributes.emplace_back(ldap::attribute::unchecked("entryUUID"), std::initializer_list<std::string_view>{ "u" });
+	op.attributes.emplace_back(ldap::attribute_description::unchecked("entryUUID"), std::initializer_list<std::string_view>{ "u" });
 	const auto rows = attribute_rows(e, &op);
 	REQUIRE(rows.size() == 5);
 	CHECK(rows[0].name == "cn");

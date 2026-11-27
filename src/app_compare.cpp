@@ -211,10 +211,10 @@ void app::fetch_compare(const std::shared_ptr<tab> &owner,
 	run(
 	  source,
 	  [base, scope, from = std::move(from), stop = c.stop.get_token(), ignored = ignore_list(c.ignore)](
-		std::unique_ptr<session> &s) -> ldap::result<compared_page> {
-		  auto page = s->entries_page(base, scope, from ? &*from : nullptr, compare_page_size, stop);
+		std::unique_ptr<session> &s) -> task<ldap::result<compared_page>> {
+		  auto page = co_await s->entries_page(base, scope, from ? &*from : nullptr, compare_page_size, stop);
 		  if (!page) {
-			  return std::unexpected(std::move(page.error()));
+			  co_return std::unexpected(std::move(page.error()));
 		  }
 		  compared_page out{ .next = std::move(page->next), .limited = page->limited };
 		  out.entries.reserve(page->entries.size());
@@ -224,7 +224,7 @@ void app::fetch_compare(const std::shared_ptr<tab> &owner,
 				  out.entries.push_back(std::move(x));
 			  }
 		  }
-		  return out;
+		  co_return out;
 	  },
 	  [this, weak = std::weak_ptr<tab>(owner), side, generation = c.generation](
 		const std::shared_ptr<tab> &source, ldap::result<compared_page> page) {

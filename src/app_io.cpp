@@ -191,16 +191,17 @@ void app::run_export(const std::shared_ptr<tab> &t)
 	b.set_dialog_error("");
 	run(
 	  t,
-	  [scope, csv, path, dns = std::move(dns)](std::unique_ptr<session> &s) -> std::expected<std::size_t, std::string> {
-		  auto found = scope == 1 ? s->entries(dns.front(), ldap::search_scope::whole_subtree) : s->entries(dns);
+	  [scope, csv, path, dns = std::move(dns)](
+		std::unique_ptr<session> &s) -> task<std::expected<std::size_t, std::string>> {
+		  auto found = co_await (scope == 1 ? s->entries(dns.front(), ldap::search_scope::whole_subtree) : s->entries(dns));
 		  if (!found) {
-			  return std::unexpected(explain(found.error()).summary);
+			  co_return std::unexpected(explain(found.error()).summary);
 		  }
 		  const std::span<const ldap::entry> entries(*found);
 		  if (!write_bytes(path, csv ? to_csv(entries) : to_ldif(entries))) {
-			  return std::unexpected(std::format("Could not write {}", path));
+			  co_return std::unexpected(std::format("Could not write {}", path));
 		  }
-		  return found->size();
+		  co_return found->size();
 	  },
 	  [this, path](const std::shared_ptr<tab> &t, std::expected<std::size_t, std::string> written) {
 		  const auto &b = ui_->global<Browser>();
@@ -290,15 +291,16 @@ void app::run_import(const std::shared_ptr<tab> &t, bool dry)
 	b.set_dialog_error("");
 	run(
 	  t,
-	  [this, generation, dry, stop_on_error, records = import_records_](std::unique_ptr<session> &s) {
+	  [this, generation, dry, stop_on_error, records = import_records_](
+		std::unique_ptr<session> &s) -> task<import_outcome> {
 		  import_outcome out;
 		  dry_run state;
 		  for (std::size_t i = 0; i < records.size(); ++i) {
 			  const auto &r = records[i];
 			  std::string problem;
 			  if (dry) {
-				  problem = s->check(r, state);
-			  } else if (auto done = s->apply(r); !done) {
+				  problem = co_await s->check(r, state);
+			  } else if (auto done = co_await s->apply(r); !done) {
 				  problem = explain(done.error()).summary;
 			  }
 			  ++out.done;
@@ -326,7 +328,7 @@ void app::run_import(const std::shared_ptr<tab> &t, bool dry)
 				  break;
 			  }
 		  }
-		  return out;
+		  co_return out;
 	  },
 	  [this, generation, dry, total = import_records_.size()](const std::shared_ptr<tab> &t, import_outcome out) {
 		  if (generation != import_generation_) {

@@ -962,13 +962,22 @@ void app::close_tab_now(const std::shared_ptr<tab> &closing)
 	refresh_tabs();
 }
 
-// Its worker may be stuck on a slow server: join it on a thread of its own.
+// Cancels the tab's operations; its session ends on the I/O thread once the
+// job running there, if any, has returned. Nothing waits here.
 void app::retire(const std::shared_ptr<tab> &t)
 {
 	++t->generation;
 	stop_live(*t);
 	if (t->io) {
-		closers_.emplace_back([io = std::move(t->io)]() mutable { io.reset(); });
+		t->io->stop.request_stop();
+		backend::post(t->io, [io = t->io.get()]() -> task<void> {
+			if (io->conn) {
+				io->conn->close();
+				io->conn.reset();
+			}
+			co_return;
+		});
+		t->io.reset();
 	}
 }
 
@@ -1139,13 +1148,13 @@ void app::submit()
 	run(
 	  t,
 	  [p, notice = notices_for(t)](std::unique_ptr<session> &s)
-		-> ldap::result<std::pair<std::vector<std::string>, std::shared_ptr<const directory_schema>>> {
-		  auto opened = session::open(p, notice);
+		-> task<ldap::result<std::pair<std::vector<std::string>, std::shared_ptr<const directory_schema>>>> {
+		  auto opened = co_await session::open(p, notice);
 		  if (!opened) {
-			  return std::unexpected(std::move(opened.error()));
+			  co_return std::unexpected(std::move(opened.error()));
 		  }
 		  s = std::make_unique<session>(std::move(*opened));
-		  return std::pair{ s->roots(), s->schema() };
+		  co_return std::pair{ s->roots(), s->schema() };
 	  },
 	  [this, p, name, save, remember, previous](const std::shared_ptr<tab> &t,
 		ldap::result<std::pair<std::vector<std::string>, std::shared_ptr<const directory_schema>>> roots) {
@@ -1614,22 +1623,22 @@ void app::upgrade_tls(const std::shared_ptr<tab> &t)
 	run(
 	  t,
 	  [start_tls, ldaps, notice = notices_for(t)](
-		std::unique_ptr<session> &s) -> std::expected<connect_params, std::string> {
-		  auto opened = session::open(start_tls, notice);
+		std::unique_ptr<session> &s) -> task<std::expected<connect_params, std::string>> {
+		  auto opened = co_await session::open(start_tls, notice);
 		  if (opened) {
 			  s = std::make_unique<session>(std::move(*opened));
-			  return start_tls;
+			  co_return start_tls;
 		  }
 		  std::string why = "StartTLS: " + explain(opened.error()).summary;
 		  if (ldaps) {
-			  auto secure = session::open(*ldaps, notice);
+			  auto secure = co_await session::open(*ldaps, notice);
 			  if (secure) {
 				  s = std::make_unique<session>(std::move(*secure));
-				  return *ldaps;
+				  co_return *ldaps;
 			  }
 			  why += "\nLDAPS (port 636): " + explain(secure.error()).summary;
 		  }
-		  return std::unexpected(why);
+		  co_return std::unexpected(why);
 	  },
 	  [this](const std::shared_ptr<tab> &t, std::expected<connect_params, std::string> used) {
 		  const auto &b = ui_->global<Browser>();
@@ -1684,16 +1693,16 @@ void app::reconnect_tab(const std::shared_ptr<tab> &t)
 	set_status(*t, "Reconnecting…");
 	run(
 	  t,
-	  [params, notice = notices_for(t)](std::unique_ptr<session> &s) -> ldap::result<void> {
+	  [params, notice = notices_for(t)](std::unique_ptr<session> &s) -> task<ldap::result<void>> {
 		  if (s) {
-			  return s->ping();// the pool connects again, binds, backs off
+			  co_return co_await s->ping();// the pool connects again, binds, backs off
 		  }
-		  auto opened = session::open(params, notice);
+		  auto opened = co_await session::open(params, notice);
 		  if (!opened) {
-			  return std::unexpected(std::move(opened.error()));
+			  co_return std::unexpected(std::move(opened.error()));
 		  }
 		  s = std::make_unique<session>(std::move(*opened));
-		  return {};
+		  co_return ldap::result<void>{};
 	  },
 	  [this](const std::shared_ptr<tab> &t, ldap::result<void> r) {
 		  if (!r) {

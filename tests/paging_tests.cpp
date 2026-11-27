@@ -1,5 +1,6 @@
 // Paging through the generated container of tests/run_test_server.sh
 // (BROWSER_TEST_LARGE entries under BROWSER_TEST_LARGE_DN); skipped without it.
+#include "blocking_session.hpp"
 #include "session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -48,7 +49,7 @@ auto large(std::size_t page) -> large_fixture
 
 // Every page from the first, each DN once; the sort order checked when the
 // server sorted.
-auto page_all(session &s, const std::string &dn, std::int32_t size) -> std::set<std::string>
+auto page_all(blocking_session &s, const std::string &dn, std::int32_t size) -> std::set<std::string>
 {
 	std::set<std::string> seen;
 	std::optional<page_token> next;
@@ -79,7 +80,7 @@ auto page_all(session &s, const std::string &dn, std::int32_t size) -> std::set<
 TEST_CASE("children come in pages, sorted by the server when it can")
 {
 	const auto f = large(500);
-	auto s = session::open(f.params);
+	auto s = blocking_session::open(f.params);
 	REQUIRE(s);
 	auto first = s->children_page(f.dn, nullptr, 500);
 	REQUIRE(first);
@@ -100,7 +101,7 @@ TEST_CASE("children come in pages, sorted by the server when it can")
 TEST_CASE("a page after another paged search on the connection is still right")
 {
 	const auto f = large(400);
-	auto s = session::open(f.params);
+	auto s = blocking_session::open(f.params);
 	REQUIRE(s);
 	std::set<std::string> seen;
 	auto page = s->children_page(f.dn, nullptr, 400);
@@ -129,7 +130,7 @@ TEST_CASE("a page after another paged search on the connection is still right")
 TEST_CASE("search results come in pages to the end")
 {
 	const auto f = large(300);
-	auto s = session::open(f.params);
+	auto s = blocking_session::open(f.params);
 	REQUIRE(s);
 	std::set<std::string> seen;
 	std::optional<page_token> next;
@@ -158,7 +159,7 @@ TEST_CASE("search results come in pages to the end")
 TEST_CASE("every child and the whole subtree of a large container")
 {
 	const auto f = large(tree_page_size / 2);
-	auto s = session::open(f.params);
+	auto s = blocking_session::open(f.params);
 	REQUIRE(s);
 	auto all = s->children(f.dn);
 	REQUIRE(all);

@@ -29,19 +29,19 @@ namespace {
 			return true;
 		}
 
-		auto visit(const member_info &group, int depth, const std::string &via) -> ldap::result<void>
+		auto visit(const member_info &group, int depth, std::string via) -> task<ldap::result<void>>
 		{
 			for (const auto &m : group.members) {
 				if (full()) {
-					return {};
+					co_return ldap::result<void>{};
 				}
 				group_row row{ .dn = m, .title = rdn_label(m), .kind = kind_of_dn(m), .depth = depth, .via = via };
 				std::optional<member_info> info;
 				if (lookups < limits.lookups) {
 					++lookups;
-					auto found = lookup(m);
+					auto found = co_await lookup(m);
 					if (!found) {
-						return std::unexpected(std::move(found.error()));
+						co_return std::unexpected(std::move(found.error()));
 					}
 					info = std::move(*found);
 					row.missing = !info;
@@ -70,18 +70,19 @@ namespace {
 					depth_cut = depth_cut || !info->members.empty() || !info->unresolved.empty();
 					continue;
 				}
-				if (auto done = visit(*info, depth + 1, title); !done) {
-					return done;
+				auto done = co_await visit(*info, depth + 1, title);
+				if (!done) {
+					co_return std::move(done);
 				}
 			}
 			for (const auto &uid : group.unresolved) {
 				if (full()) {
-					return {};
+					co_return ldap::result<void>{};
 				}
 				out.rows.push_back(
 				  { .title = uid, .kind = entry_kind::person, .depth = depth, .via = via, .missing = true });
 			}
-			return {};
+			co_return ldap::result<void>{};
 		}
 	};
 
@@ -118,32 +119,31 @@ namespace {
 
 }// namespace
 
-auto expand_members(std::string_view group, const member_lookup &lookup, const group_limits &limits)
-  -> ldap::result<group_listing>
+auto expand_members(std::string group, member_lookup lookup, group_limits limits) -> task<ldap::result<group_listing>>
 {
-	auto root = lookup(std::string(group));
+	auto root = co_await lookup(group);
 	if (!root) {
-		return std::unexpected(std::move(root.error()));
+		co_return std::unexpected(std::move(root.error()));
 	}
 	member_walk walk{ .lookup = lookup, .limits = limits };
 	if (!*root) {
-		return walk.out;
+		co_return std::move(walk.out);
 	}
 	walk.expanded.insert(dn_key(group));
-	if (auto done = walk.visit(**root, 0, {}); !done) {
-		return std::unexpected(std::move(done.error()));
+	auto done = co_await walk.visit(**root, 0, {});
+	if (!done) {
+		co_return std::unexpected(std::move(done.error()));
 	}
 	walk.out.note = note_for(walk.rows_cut, walk.lookups_cut, walk.depth_cut, limits);
 	count(walk.out);
-	return std::move(walk.out);
+	co_return std::move(walk.out);
 }
 
-auto expand_memberships(std::string_view dn, const parent_lookup &parents, const group_limits &limits)
-  -> ldap::result<group_listing>
+auto expand_memberships(std::string dn, parent_lookup parents, group_limits limits) -> task<ldap::result<group_listing>>
 {
 	group_listing out;
 	std::unordered_set<std::string> seen{ dn_key(dn) };
-	std::vector<std::pair<std::string, std::string>> frontier{ { std::string(dn), std::string() } };
+	std::vector<std::pair<std::string, std::string>> frontier{ { dn, std::string() } };
 	std::size_t lookups = 0;
 	bool rows_cut = false;
 	bool lookups_cut = false;
@@ -159,9 +159,9 @@ auto expand_memberships(std::string_view dn, const parent_lookup &parents, const
 				break;
 			}
 			++lookups;
-			auto found = parents(node);
+			auto found = co_await parents(node);
 			if (!found) {
-				return std::unexpected(std::move(found.error()));
+				co_return std::unexpected(std::move(found.error()));
 			}
 			for (auto &g : *found) {
 				if (!seen.insert(dn_key(g.dn)).second) {
@@ -189,7 +189,7 @@ auto expand_memberships(std::string_view dn, const parent_lookup &parents, const
 		out.note = note_for(rows_cut, lookups_cut, false, limits);
 	}
 	count(out);
-	return out;
+	co_return out;
 }
 
 auto strip_unique_id(std::string_view value) -> std::string_view
@@ -225,7 +225,7 @@ auto is_group(const ldap::entry &e) -> bool
 		return true;
 	}
 	return std::ranges::any_of(e.attributes, [](const auto &a) {
-		const auto n = a.type.name();
+		const auto n = a.type.text();
 		return iequals(n, "member") || iequals(n, "uniqueMember") || iequals(n, "memberUid");
 	});
 }

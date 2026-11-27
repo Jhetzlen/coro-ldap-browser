@@ -1,3 +1,4 @@
+#include "blocking_session.hpp"
 #include "groups.hpp"
 #include "session.hpp"
 
@@ -18,19 +19,19 @@ const std::map<std::string, std::vector<std::string>> directory{
 	{ "cn=c", { "cn=a", "uid=x" } },// back to the top: a cycle
 };
 
-auto lookup(const std::string &dn) -> ldap::result<std::optional<member_info>>
+auto lookup(const std::string &dn) -> task<ldap::result<std::optional<member_info>>>
 {
 	if (dn == "uid=gone") {
-		return std::optional<member_info>{};
+		co_return std::optional<member_info>{};
 	}
 	const auto it = directory.find(dn);
 	if (it == directory.end()) {
-		return member_info{ .title = dn.substr(4), .kind = entry_kind::person };
+		co_return member_info{ .title = dn.substr(4), .kind = entry_kind::person };
 	}
-	return member_info{ .title = dn.substr(3), .kind = entry_kind::group, .group = true, .members = it->second };
+	co_return member_info{ .title = dn.substr(3), .kind = entry_kind::group, .group = true, .members = it->second };
 }
 
-auto parents(const std::string &dn) -> ldap::result<std::vector<group_ref>>
+auto parents(const std::string &dn) -> task<ldap::result<std::vector<group_ref>>>
 {
 	std::vector<group_ref> out;
 	for (const auto &[group, members] : directory) {
@@ -38,7 +39,7 @@ auto parents(const std::string &dn) -> ldap::result<std::vector<group_ref>>
 			out.push_back({ .dn = group, .title = group.substr(3) });
 		}
 	}
-	return out;
+	co_return out;
 }
 
 auto env(const char *name) -> std::string
@@ -57,7 +58,7 @@ auto find_row(const group_listing &l, std::string_view dn) -> const group_row *
 
 TEST_CASE("nested members are expanded once, a cycle stops")
 {
-	auto l = expand_members("cn=a", lookup);
+	auto l = block_on([] { return expand_members("cn=a", lookup); });
 	REQUIRE(l);
 	REQUIRE(l->rows.size() == 6);
 	CHECK(l->rows[0].dn == "cn=b");
@@ -73,11 +74,11 @@ TEST_CASE("nested members are expanded once, a cycle stops")
 
 TEST_CASE("member expansion stops at its caps with a note")
 {
-	auto shallow = expand_members("cn=a", lookup, { .depth = 0 });
+	auto shallow = block_on([] { return expand_members("cn=a", lookup, { .depth = 0 }); });
 	REQUIRE(shallow);
 	CHECK(shallow->rows.size() == 2);
 	CHECK_FALSE(shallow->note.empty());
-	auto few = expand_members("cn=a", lookup, { .rows = 3 });
+	auto few = block_on([] { return expand_members("cn=a", lookup, { .rows = 3 }); });
 	REQUIRE(few);
 	CHECK(few->rows.size() == 3);
 	CHECK(few->note.starts_with("Showing the first 3"));
@@ -85,7 +86,7 @@ TEST_CASE("member expansion stops at its caps with a note")
 
 TEST_CASE("memberships come breadth first through nested groups, cycle-safe")
 {
-	auto l = expand_memberships("uid=y", parents);
+	auto l = block_on([] { return expand_memberships("uid=y", parents); });
 	REQUIRE(l);
 	REQUIRE(l->rows.size() == 3);
 	CHECK(l->rows[0].dn == "cn=b");
@@ -118,7 +119,7 @@ TEST_CASE("session resolves the fixture's nested groups")
 	if (p.host.empty()) {
 		SKIP("BROWSER_TEST_HOST not set: run under tests/run_test_server.sh");
 	}
-	auto s = session::open(p);
+	auto s = blocking_session::open(p);
 	REQUIRE(s);
 	const std::string groups = "ou=groups,dc=example,dc=org";
 

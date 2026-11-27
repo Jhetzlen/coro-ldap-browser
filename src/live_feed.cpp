@@ -1,9 +1,13 @@
 #include "live_feed.hpp"
 
+#include "runtime.hpp"
 #include "session.hpp"
 
-#include "jhetz/ldap/ad/sync.hpp"
+#include "jhetz/ldap/ad/controls.hpp"
+#include "jhetz/ldap/ad/dirsync.hpp"
 #include "jhetz/ldap/content_sync.hpp"
+
+#include <boost/corosio/delay.hpp>
 
 #include <algorithm>
 #include <format>
@@ -27,79 +31,115 @@ namespace {
 
 }// namespace
 
-live_feed::live_feed(connect_params p, std::shared_ptr<feed_resume> resume, sink out)
-  : params_(std::move(p)), resume_(std::move(resume)), out_(std::move(out)),
-	thread_([this](const std::stop_token &stop) { run(stop); })
-{}
-
-void live_feed::close_current()
+// The feed's state, shared by the live_feed and its coroutine, which may
+// outlive it (detached). Everything but `finished` is used on the I/O thread.
+struct live_feed::core
 {
-	ldap::sync::connection closing;
+	enum class outcome : std::uint8_t { stopped, retry, again, failed };
+
+	connect_params server;
+	std::shared_ptr<feed_resume> resume;
+	sink out;
+	std::string mode{};
+	ldap::error last_error{};
+	std::stop_source stop{};
+
+	std::mutex mutex{};
+	std::condition_variable ended{};
+	bool finished = false;
+
+	[[nodiscard]] auto stopped() const noexcept -> bool { return stop.stop_requested(); }
+
+	void report(feed_status s)
 	{
-		const std::scoped_lock lock(mutex_);
-		closing = std::exchange(current_, {});
+		s.mode = mode;
+		if (out.status) {
+			out.status(std::move(s));
+		}
 	}
-	closing.close();
-}
 
-auto live_feed::wait(const std::stop_token &stop, std::chrono::seconds delay) -> bool
-{
-	std::unique_lock lock(mutex_);
-	(void)wake_.wait_for(lock, stop, delay, [] { return false; });
-	return !stop.stop_requested();
-}
-
-void live_feed::report(feed_status s)
-{
-	s.mode = mode_;
-	if (out_.status) {
-		out_.status(std::move(s));
+	void emit(std::vector<live_event> events)
+	{
+		if (events.empty() || !out.events) {
+			return;
+		}
+		const auto now = std::chrono::system_clock::now();
+		for (auto &e : events) {
+			e.time = now;
+		}
+		out.events(std::move(events));
 	}
+
+	auto failed(const ldap::error &e) -> outcome
+	{
+		if (stopped()) {
+			return outcome::stopped;
+		}
+		if (worth_retrying(e)) {
+			last_error = e;
+			return outcome::retry;
+		}
+		auto why = explain(e);
+		report({ .state = feed_state::failed, .message = std::move(why.summary), .details = std::move(why.details) });
+		return outcome::failed;
+	}
+
+	// False when stopped first: the delay ends early on the task's stop token.
+	auto wait(std::chrono::seconds delay) -> task<bool>
+	{
+		(void)co_await boost::corosio::delay(delay);
+		co_return !stopped();
+	}
+
+	auto run() -> task<void>;
+	auto watch(ldap::connection &c, int &attempt) -> task<outcome>;
+	auto syncrepl(ldap::connection &c, int &attempt) -> task<outcome>;
+	auto dirsync(ldap::connection &c, int &attempt) -> task<outcome>;
+};
+
+live_feed::live_feed(connect_params p, std::shared_ptr<feed_resume> resume, sink out)
+  : core_(std::make_shared<core>())
+{
+	core_->server = std::move(p);
+	core_->resume = std::move(resume);
+	core_->out = std::move(out);
+	auto c = core_;
+	runtime().spawn(
+	  [c] { return c->run(); },
+	  c->stop.get_token(),
+	  [c] {
+		  const std::scoped_lock lock(c->mutex);
+		  c->finished = true;
+		  c->ended.notify_all();
+	  });
 }
 
-void live_feed::emit(std::vector<live_event> events)
+live_feed::~live_feed()
 {
-	if (events.empty() || !out_.events) {
+	stop();
+	if (detached_) {
 		return;
 	}
-	const auto now = std::chrono::system_clock::now();
-	for (auto &e : events) {
-		e.time = now;
-	}
-	out_.events(std::move(events));
+	std::unique_lock lock(core_->mutex);
+	core_->ended.wait(lock, [this] { return core_->finished; });
 }
 
-auto live_feed::failed(const ldap::error &e, const std::stop_token &stop) -> outcome
-{
-	if (stop.stop_requested()) {
-		return outcome::stopped;
-	}
-	if (worth_retrying(e)) {
-		last_error_ = e;
-		return outcome::retry;
-	}
-	auto why = explain(e);
-	report({ .state = feed_state::failed, .message = std::move(why.summary), .details = std::move(why.details) });
-	return outcome::failed;
-}
+void live_feed::stop() noexcept { core_->stop.request_stop(); }
 
-void live_feed::run(const std::stop_token &stop)
+auto live_feed::core::run() -> task<void>
 {
-	const std::stop_callback closer(stop, [this] { close_current(); });
 	int attempt = 0;
 	outcome o = outcome::stopped;
-	while (!stop.stop_requested()) {
+	while (!stopped()) {
 		report({ .state = feed_state::connecting, .message = attempt == 0 ? "Connecting…" : "Reconnecting…" });
-		auto conn = open_connection(params_, feed_connect_timeout);
+		auto conn = co_await open_connection(server, feed_connect_timeout);
 		if (!conn) {
-			o = failed(conn.error(), stop);
+			o = failed(conn.error());
 		} else {
-			{
-				const std::scoped_lock lock(mutex_);
-				current_ = *conn;
+			o = outcome::stopped;
+			if (!stopped()) {
+				o = co_await watch(*conn, attempt);
 			}
-			o = stop.stop_requested() ? outcome::stopped : watch(*conn, stop, attempt);
-			close_current();
 			conn->close();
 		}
 		if (o == outcome::stopped || o == outcome::failed) {
@@ -111,10 +151,10 @@ void live_feed::run(const std::stop_token &stop)
 		const auto delay = backoff_delay(attempt++);
 		report({
 		  .state = feed_state::waiting,
-		  .message = std::format("Reconnecting in {} s: {}", delay.count(), explain(last_error_).summary),
-		  .details = std::string(last_error_.message()),
+		  .message = std::format("Reconnecting in {} s: {}", delay.count(), explain(last_error).summary),
+		  .details = std::string(last_error.message()),
 		});
-		if (!wait(stop, delay)) {
+		if (!co_await wait(delay)) {
 			o = outcome::stopped;
 			break;
 		}
@@ -124,13 +164,13 @@ void live_feed::run(const std::stop_token &stop)
 	}
 }
 
-auto live_feed::watch(ldap::sync::connection &c, const std::stop_token &stop, int &attempt) -> outcome
+auto live_feed::core::watch(ldap::connection &c, int &attempt) -> task<outcome>
 {
 	bool active_directory = false;
 	bool content_sync = true;
-	auto dse = c.search(ldap::root_dse({ "supportedControl", "supportedCapabilities" }));
+	auto dse = co_await c.search(ldap::root_dse({ "supportedControl", "supportedCapabilities" }));
 	if (!dse && worth_retrying(dse.error())) {
-		return failed(dse.error(), stop);
+		co_return failed(dse.error());
 	}
 	if (dse && !dse->entries.empty()) {
 		const auto &root = dse->entries.front();
@@ -138,31 +178,31 @@ auto live_feed::watch(ldap::sync::connection &c, const std::stop_token &stop, in
 		content_sync = has_value(root, "supportedControl", ldap::sync_request_oid);
 	}
 	if (active_directory) {
-		return dirsync(c, stop, attempt);
+		co_return co_await dirsync(c, attempt);
 	}
 	if (content_sync) {
-		return syncrepl(c, stop, attempt);
+		co_return co_await syncrepl(c, attempt);
 	}
 	report({
 	  .state = feed_state::failed,
 	  .message = "This server does not offer content synchronization (RFC 4533): on OpenLDAP, add the syncprov "
 				 "overlay to the database",
 	});
-	return outcome::failed;
+	co_return outcome::failed;
 }
 
-auto live_feed::syncrepl(ldap::sync::connection &c, const std::stop_token &stop, int &attempt) -> outcome
+auto live_feed::core::syncrepl(ldap::connection &c, int &attempt) -> task<outcome>
 {
-	mode_ = "syncrepl";
-	auto &t = resume_->sync;
-	const auto &q = resume_->query;
+	mode = "syncrepl";
+	auto &t = resume->sync;
+	const auto &q = resume->query;
 	auto base = ldap::dn::parse(q.base);
 	if (!base) {
-		return failed(base.error(), stop);
+		co_return failed(base.error());
 	}
-	auto filter = ldap::filter::raw(q.filter.empty() ? std::string_view("(objectClass=*)") : q.filter);
+	auto filter = ldap::filter::parse(q.filter.empty() ? std::string_view("(objectClass=*)") : q.filter);
 	if (!filter) {
-		return failed(filter.error(), stop);
+		co_return failed(filter.error());
 	}
 	t.begin_refresh();
 	ldap::search_params params{
@@ -179,16 +219,16 @@ auto live_feed::syncrepl(ldap::sync::connection &c, const std::stop_token &stop,
 	  .message = t.size() > 0 ? "Catching up on the changes missed…" : "Loading the entries…",
 	  .entries = t.size(),
 	});
-	auto stream = c.search_stream(std::move(params));
+	auto stream = co_await c.search_stream(std::move(params));
 	if (!stream) {
-		return failed(stream.error(), stop);
+		co_return failed(stream.error());
 	}
 	std::size_t count = 0;
 	for (;;) {
-		auto item = stream->next_item();
+		auto item = co_await stream->next_item();
 		if (!item) {
-			if (stop.stop_requested()) {
-				return outcome::stopped;
+			if (stopped()) {
+				co_return outcome::stopped;
 			}
 			if (item.error().code == ldap::errc::e_sync_refresh_required) {
 				std::optional<std::string> cookie;
@@ -196,16 +236,16 @@ auto live_feed::syncrepl(ldap::sync::connection &c, const std::stop_token &stop,
 					cookie = std::string(*(*done)->cookie);
 				}
 				t.refresh_required(std::move(cookie));
-				return outcome::again;
+				co_return outcome::again;
 			}
-			return failed(item.error(), stop);
+			co_return failed(item.error());
 		}
 		if (!*item) {
 			if (auto done = ldap::find_sync_done(stream->controls()); done && *done && (*done)->cookie) {
 				t.set_cookie(std::string(*(*done)->cookie));
 			}
-			last_error_ = ldap::fail(ldap::errc::unavailable, "the server ended the sync search").error();
-			return outcome::retry;
+			last_error = ldap::fail(ldap::errc::unavailable, "the server ended the sync search").error();
+			co_return outcome::retry;
 		}
 		const bool was_refreshing = t.refreshing();
 		std::vector<live_event> events;
@@ -238,23 +278,23 @@ auto live_feed::syncrepl(ldap::sync::connection &c, const std::stop_token &stop,
 	}
 }
 
-auto live_feed::dirsync(ldap::sync::connection &c, const std::stop_token &stop, int &attempt) -> outcome
+auto live_feed::core::dirsync(ldap::connection &c, int &attempt) -> task<outcome>
 {
-	mode_ = "DirSync";
-	auto &t = resume_->dirsync;
-	const auto &q = resume_->query;
+	mode = "DirSync";
+	auto &t = resume->dirsync;
+	const auto &q = resume->query;
 	auto base = ldap::dn::parse(q.base);
 	if (!base) {
-		return failed(base.error(), stop);
+		co_return failed(base.error());
 	}
-	auto filter = ldap::filter::raw(q.filter.empty() ? std::string_view("(objectClass=*)") : q.filter);
+	auto filter = ldap::filter::parse(q.filter.empty() ? std::string_view("(objectClass=*)") : q.filter);
 	if (!filter) {
-		return failed(filter.error(), stop);
+		co_return failed(filter.error());
 	}
 	// DirSync and subtree notifications take the root of a naming context:
 	// the one holding the base; the tracker keeps what is under the base.
 	auto root = *base;
-	if (auto dse = c.search(ldap::root_dse({ "namingContexts" })); dse && !dse->entries.empty()) {
+	if (auto dse = co_await c.search(ldap::root_dse({ "namingContexts" })); dse && !dse->entries.empty()) {
 		std::string best;
 		if (const auto *ncs = dse->entries.front().find("namingContexts"); ncs != nullptr) {
 			for (const auto &nc : *ncs) {
@@ -270,14 +310,15 @@ auto live_feed::dirsync(ldap::sync::connection &c, const std::stop_token &stop, 
 	t.watch(q.base);
 	auto flags = ldap::ad::dirsync_flags::none;
 	bool deletions_checked = true;
-	const auto poll = [&]() -> std::optional<outcome> {
+	// nullopt: polled to the end; else how the watch ends.
+	const auto poll = [&]() -> task<std::optional<outcome>> {
 		for (;;) {
-			auto r = ldap::ad::dirsync(c,
+			auto r = co_await ldap::ad::dirsync(c,
 			  ldap::search_params{ .base = root, .filter = *filter },
 			  ldap::ad::dirsync_request{ .flags = flags, .cookie = t.cookie() });
 			if (!r) {
-				if (stop.stop_requested()) {
-					return outcome::stopped;
+				if (stopped()) {
+					co_return outcome::stopped;
 				}
 				if (missing_replication_right(r.error())) {
 					if (flags == ldap::ad::dirsync_flags::none) {
@@ -291,9 +332,9 @@ auto live_feed::dirsync(ldap::sync::connection &c, const std::stop_token &stop, 
 						q.base),
 					  .details = std::string(r.error().message()),
 					});
-					return outcome::failed;
+					co_return outcome::failed;
 				}
-				return failed(r.error(), stop);
+				co_return failed(r.error());
 			}
 			std::vector<live_event> events;
 			for (const auto &e : r->entries) {
@@ -307,7 +348,7 @@ auto live_feed::dirsync(ldap::sync::connection &c, const std::stop_token &stop, 
 				// longer under the base was deleted (or moved away).
 				deletions_checked = t.size() <= max_listed;
 				if (deletions_checked) {
-					auto listed = c.search(ldap::search_params{ .base = *base,
+					auto listed = co_await c.search(ldap::search_params{ .base = *base,
 					  .scope = ldap::search_scope::whole_subtree,
 					  .filter = *filter,
 					  .attributes = { "objectGUID" } });
@@ -320,15 +361,15 @@ auto live_feed::dirsync(ldap::sync::connection &c, const std::stop_token &stop, 
 			}
 			emit(std::move(events));
 			if (!r->more_results) {
-				return std::nullopt;
+				co_return std::nullopt;
 			}
 		}
 	};
 	report({ .state = feed_state::loading,
 	  .message = t.loaded() ? "Catching up on the changes missed…" : "Loading the objects…",
 	  .entries = t.size() });
-	if (auto o = poll()) {
-		return *o;
+	if (auto o = co_await poll()) {
+		co_return *o;
 	}
 	attempt = 0;
 	const bool limited_mode = flags == ldap::ad::dirsync_flags::object_security;
@@ -342,9 +383,9 @@ auto live_feed::dirsync(ldap::sync::connection &c, const std::stop_token &stop, 
 	auto note_search = ldap::ad::notification_search(root, ldap::search_scope::whole_subtree, { "objectGUID" });
 	note_search.controls.push_back(ldap::ad::show_deleted{ .critical = false });
 	// With object security, deletions may not notify this account: polled.
-	std::optional<decltype(c.search_stream(note_search))> notes;
+	std::optional<ldap::result<ldap::search_stream>> notes;
 	if (!limited_mode) {
-		notes.emplace(c.search_stream(std::move(note_search)));
+		notes.emplace(co_await c.search_stream(std::move(note_search)));
 	}
 	bool notified = notes && notes->has_value();
 	const auto watching = [&] {
@@ -358,13 +399,13 @@ auto live_feed::dirsync(ldap::sync::connection &c, const std::stop_token &stop, 
 	watching();
 	for (;;) {
 		if (notified) {
-			auto item = (*notes)->next_item();
+			auto item = co_await (*notes)->next_item();
 			if (!item) {
-				if (stop.stop_requested()) {
-					return outcome::stopped;
+				if (stopped()) {
+					co_return outcome::stopped;
 				}
 				if (item.error().code.category() != ldap::result_category()) {
-					return failed(item.error(), stop);
+					co_return failed(item.error());
 				}
 				notified = false;
 				watching();
@@ -375,11 +416,11 @@ auto live_feed::dirsync(ldap::sync::connection &c, const std::stop_token &stop, 
 				watching();
 				continue;
 			}
-		} else if (!wait(stop, poll_interval)) {
-			return outcome::stopped;
+		} else if (!co_await wait(poll_interval)) {
+			co_return outcome::stopped;
 		}
-		if (auto o = poll()) {
-			return *o;
+		if (auto o = co_await poll()) {
+			co_return *o;
 		}
 	}
 }

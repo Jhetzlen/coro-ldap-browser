@@ -1,3 +1,4 @@
+#include "blocking_session.hpp"
 #include "compare.hpp"
 #include "session.hpp"
 
@@ -23,7 +24,7 @@ auto entry(std::string dn,
 	ldap::entry e;
 	e.dn = dn;
 	for (const auto &[type, values] : attrs) {
-		e.attributes.emplace_back(ldap::attribute::unchecked(type), values);
+		e.attributes.emplace_back(ldap::attribute_description::unchecked(type), values);
 	}
 	return e;
 }
@@ -143,7 +144,7 @@ TEST_CASE("session pages a subtree for a compare")
 	if (p.host.empty()) {
 		SKIP("BROWSER_TEST_HOST not set: run under tests/run_test_server.sh");
 	}
-	auto s = session::open(p);
+	auto s = blocking_session::open(p);
 	REQUIRE(s);
 	const std::string base = "ou=people,dc=example,dc=org";
 	subtree_compare c;

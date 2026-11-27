@@ -171,19 +171,19 @@ auto attribute_rows(const ldap::entry &user, const ldap::entry *operational, con
 	std::vector<attribute_row> rows;
 	const auto add = [&rows, &describe](const ldap::entry &e, bool is_operational) {
 		for (const auto &a : e.attributes) {
-			if (!is_operational && iequals_ascii(a.type.name(), "objectClass")) {
+			if (!is_operational && iequals_ascii(a.type.text(), "objectClass")) {
 				continue;
 			}
 			bool first = true;
 			for (const auto &v : a.values) {
-				auto shown = format_value(a.type.name(), v);
+				auto shown = format_value(a.type.text(), v);
 				rows.push_back({
-				  .name = std::string(a.type.name()),
+				  .name = std::string(a.type.text()),
 				  .value = std::move(shown.text),
 				  .full = std::move(shown.full),
 				  .binary = shown.binary,
 				  .first = std::exchange(first, false),
-				  .group = is_operational ? section::operational : section_of(a.type.name()),
+				  .group = is_operational ? section::operational : section_of(a.type.text()),
 				});
 				if (describe) {
 					describe(rows.back(), v);
@@ -490,7 +490,7 @@ auto dn_key(std::string_view dn) -> std::string
 		for (const auto &a : r.avas) {
 			auto value = ldap::prepare_string(a.value, { .case_fold = true });
 			avas.push_back(std::format("{}={}",
-			  ascii_lower(a.type.name()),
+			  ascii_lower(a.type.text()),
 			  std::string_view(ldap::escape_dn_value(value ? std::string_view(*value) : std::string_view(a.value)))));
 		}
 		std::ranges::sort(avas);
@@ -524,7 +524,7 @@ auto rdn_label(std::string_view dn) -> std::string
 		if (!label.empty()) {
 			label += '+';
 		}
-		label += a.type.name();
+		label += a.type.text();
 		label += '=';
 		label += a.value;
 	}

@@ -396,7 +396,7 @@ auto to_ldif(const ldap::entry &e) -> std::string
 	std::string out = ldif_line("dn", e.dn);
 	for (const auto &a : e.attributes) {
 		for (const auto &v : a.values) {
-			out += ldif_line(a.type.name(), v);
+			out += ldif_line(a.type.text(), v);
 		}
 	}
 	return out + '\n';
@@ -454,8 +454,8 @@ auto to_csv(std::span<const ldap::entry> entries) -> std::string
 	std::vector<std::string> columns;
 	for (const auto &e : entries) {
 		for (const auto &a : e.attributes) {
-			if (std::ranges::none_of(columns, [&a](const std::string &c) { return iequals(c, a.type.name()); })) {
-				columns.emplace_back(a.type.name());
+			if (std::ranges::none_of(columns, [&a](const std::string &c) { return iequals(c, a.type.text()); })) {
+				columns.emplace_back(a.type.text());
 			}
 		}
 	}

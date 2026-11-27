@@ -29,7 +29,7 @@ class directory_schema
 
 	[[nodiscard]] auto empty() const noexcept -> bool { return attributes_.empty(); }
 	[[nodiscard]] auto attribute(std::string_view name) const -> const schema_attribute *;
-	[[nodiscard]] auto object_class(std::string_view name) const -> const ldap::object_class_type *;
+	[[nodiscard]] auto object_class(std::string_view name) const -> const ldap::object_class_description *;
 	// The attribute's first NAME, or `name` itself when unknown.
 	[[nodiscard]] auto canonical(std::string_view name) const -> std::string;
 
@@ -54,7 +54,7 @@ class directory_schema
 	[[nodiscard]] auto inherited(std::string_view attribute, std::string schema_attribute::*field) const -> std::string;
 
 	std::vector<schema_attribute> attributes_{};
-	std::vector<ldap::object_class_type> classes_{};
+	std::vector<ldap::object_class_description> classes_{};
 	std::unordered_map<std::string, std::size_t> attribute_index_{};// lower-case name or OID
 	std::unordered_map<std::string, std::size_t> class_index_{};
 };

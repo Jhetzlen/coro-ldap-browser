@@ -118,12 +118,12 @@ void app::load_view(const std::shared_ptr<tab> &t, bool force)
 		push_schema_list(*t);
 		run(
 		  t,
-		  [](std::unique_ptr<session> &s) -> ldap::result<std::shared_ptr<const schema_catalog>> {
-			  auto c = s->read_schema();
+		  [](std::unique_ptr<session> &s) -> task<ldap::result<std::shared_ptr<const schema_catalog>>> {
+			  auto c = co_await s->read_schema();
 			  if (!c) {
-				  return std::unexpected(std::move(c.error()));
+				  co_return std::unexpected(std::move(c.error()));
 			  }
-			  return std::make_shared<const schema_catalog>(std::move(*c));
+			  co_return std::make_shared<const schema_catalog>(std::move(*c));
 		  },
 		  [this](const std::shared_ptr<tab> &t, ldap::result<std::shared_ptr<const schema_catalog>> c) {
 			  t->schema_loading = false;

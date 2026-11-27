@@ -10,22 +10,24 @@ endif()
 
 option(BROWSER_BUILD_TESTS "Build the model/backend tests" ON)
 option(BROWSER_BUILD_GUI "Build the Slint GUI" ON)
-set(CORO_LDAP_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../coro-ldap" CACHE PATH
-    "A local coro-ldap checkout; fetched from GitHub when it does not exist")
-
 include(FetchContent)
 
-# coro-ldap: the local checkout, else 0.2.0 plus its Windows DLL fix and in-memory client
-# certificates (feat/tls-client-pem @ 7ba25ef, Jhetzlen/coro-ldap#1; re-pin once it is merged).
-set(JHETZ_LDAP_BUILD_TESTS OFF)
-set(JHETZ_LDAP_BUILD_EXAMPLES OFF)
-set(JHETZ_LDAP_INSTALL OFF)
-if(EXISTS "${CORO_LDAP_SOURCE_DIR}/CMakeLists.txt")
-    add_subdirectory("${CORO_LDAP_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/coro-ldap" EXCLUDE_FROM_ALL SYSTEM)
+# coro-ldap 0.3, an external library: an installed copy (find_package), else the
+# v0.3.0 release fetched from GitHub. To build against a local checkout instead,
+# set FetchContent's own override: -DFETCHCONTENT_SOURCE_DIR_CORO_LDAP=<path>.
+if(NOT FETCHCONTENT_SOURCE_DIR_CORO_LDAP)
+    find_package(jhetz_ldap 0.3 CONFIG QUIET COMPONENTS net ad OPTIONAL_COMPONENTS gssapi)
+endif()
+if(jhetz_ldap_FOUND)
+    set(JHETZ_LDAP_WITH_GSSAPI ${jhetz_ldap_gssapi_FOUND})
+    message(STATUS "coro-ldap ${jhetz_ldap_VERSION}: installed (${jhetz_ldap_DIR})")
 else()
+    set(JHETZ_LDAP_BUILD_TESTS OFF)
+    set(JHETZ_LDAP_BUILD_EXAMPLES OFF)
+    set(JHETZ_LDAP_INSTALL OFF)
     FetchContent_Declare(coro_ldap
         GIT_REPOSITORY https://github.com/Jhetzlen/coro-ldap.git
-        GIT_TAG 7ba25efc3feb2250be6214e1c962a188a47cd8cb
+        GIT_TAG v0.3.0
         EXCLUDE_FROM_ALL
         SYSTEM
     )
@@ -49,6 +51,7 @@ add_library(browser_core STATIC
     src/search.cpp
     src/secret_id.cpp
     src/session.cpp
+    src/runtime.cpp
     src/schema_catalog.cpp
     src/server_info.cpp
     src/session_groups.cpp
@@ -76,7 +79,7 @@ else()
     target_sources(browser_core PRIVATE src/secret_store_libsecret.cpp)
     target_link_libraries(browser_core PRIVATE PkgConfig::LIBSECRET)
 endif()
-target_compile_options(browser_core PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor,-Wall;-Wextra;-Wpedantic>")
+target_compile_options(browser_core PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra;-Wpedantic>")
 
 if(BROWSER_BUILD_GUI)
     # An installed Slint 1.19+ if found, else built from source with cargo.
@@ -87,6 +90,7 @@ if(BROWSER_BUILD_GUI)
         GIT_TAG v1.19.1
         GIT_SHALLOW TRUE
         SOURCE_SUBDIR api/cpp
+        SYSTEM
         FIND_PACKAGE_ARGS 1.19
     )
     FetchContent_MakeAvailable(Slint)
@@ -101,7 +105,7 @@ if(BROWSER_BUILD_GUI)
     endif()
     add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/screenshot.cpp src/win_shell.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
-    target_compile_options(coro-ldap-browser PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor,-Wall;-Wextra>")
+    target_compile_options(coro-ldap-browser PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
     # Icons and fonts inside the executable: Slint's default loads them at run time from
     # their absolute paths in this source tree, which do not exist on another machine.
     set_property(TARGET coro-ldap-browser PROPERTY SLINT_EMBED_RESOURCES embed-files)
@@ -152,9 +156,9 @@ if(BROWSER_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(Catch2)
     enable_testing()
-    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp tests/compare_tests.cpp tests/cert_tests.cpp tests/dirsync_server_tests.cpp)
+    add_executable(browser_tests tests/runtime_tests.cpp tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp tests/compare_tests.cpp tests/cert_tests.cpp tests/dirsync_server_tests.cpp)
     target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain OpenSSL::Crypto)
-    target_compile_options(browser_tests PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor,-Wall;-Wextra>")
+    target_compile_options(browser_tests PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
     add_test(NAME browser_tests COMMAND browser_tests)
     if(WIN32)
         # Slint turns BUILD_SHARED_LIBS on, so Catch2 may be a DLL: next to the test executable.

@@ -151,7 +151,7 @@ auto cache_entry(const ldap::entry &e) -> cached_entry
 {
 	cached_entry out{ .dn = std::string(e.dn) };
 	for (const auto &a : e.attributes) {
-		cached_attribute c{ .name = std::string(a.type.name()) };
+		cached_attribute c{ .name = std::string(a.type.text()) };
 		for (const auto &v : a.values) {
 			c.values.emplace_back(v);
 		}
@@ -565,7 +565,7 @@ auto to_entry(const cached_entry &e) -> ldap::entry
 	out.dn = e.dn;
 	for (const auto &a : e.attributes) {
 		auto &added =
-		  out.attributes.emplace_back(ldap::attribute::unchecked(a.name), std::initializer_list<std::string_view>{});
+		  out.attributes.emplace_back(ldap::attribute_description::unchecked(a.name), std::initializer_list<std::string_view>{});
 		added.values.assign(a.values.begin(), a.values.end());
 	}
 	return out;
