@@ -1053,6 +1053,12 @@ component Header inherits Rectangle {
                 current <=> Browser.search-scope;
                 changed => { Browser.run-search(true); }
             }
+            Checkbox {
+                y: (parent.height - self.height) / 2;
+                text: "Filter tree";
+                checked <=> Browser.filter-tree;
+                toggled => { Browser.filter-tree-toggled(); }
+            }
         }
     }
     Rectangle {
@@ -1096,6 +1102,34 @@ component MoreItem inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
+        }
+    }
+}
+
+// A search result's label in the filtered tree, highlighted as in the results.
+component TreeMatch inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> selected;
+    horizontal-stretch: 1;
+    alignment: start;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 20px;
+        min-width: 24px;
+        preferred-width: label.preferred-width + 8px;
+        max-width: label.preferred-width + 8px;
+        horizontal-stretch: 1;
+        border-radius: 3px;
+        background: Theme.warning.with-alpha(Theme.dark ? 0.3 : 0.22);
+        label := Text {
+            x: 4px;
+            width: parent.width - 8px;
+            text: root.text;
+            font-size: Theme.text-md;
+            font-weight: 600;
+            color: root.selected ? Theme.accent : Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
         }
     }
 }
@@ -1174,14 +1208,18 @@ component TreeItem inherits Rectangle {
             Rectangle {
                 width: 4px;
             }
-            Text {
+            if !root.node.match: Text {
                 text: root.node.label;
                 font-size: Theme.text-md;
                 font-weight: root.selected ? 600 : 400;
-                color: root.selected ? Theme.accent : Theme.text;
+                color: root.selected ? Theme.accent : Browser.tree-filtered ? Theme.text-secondary : Theme.text;
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
+            }
+            if root.node.match: TreeMatch {
+                text: root.node.label;
+                selected: root.selected;
             }
         }
     }
@@ -1340,9 +1378,9 @@ component NavigatorPane inherits Card {
                 }
             }
             if Browser.tree.length == 0: EmptyState {
-                icon: Icons.folder;
-                title: "No entries";
-                hint: "This server shows nothing here.";
+                icon: Browser.tree-filtered ? Icons.search : Icons.folder;
+                title: Browser.tree-filtered ? "No matching entries" : "No entries";
+                hint: Browser.tree-filtered ? "Nothing in the tree matches the search. Turn \"Filter tree\" off to see it all." : "This server shows nothing here.";
             }
         }
         if Browser.left-tab == 1: Rectangle {

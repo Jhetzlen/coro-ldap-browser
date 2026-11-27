@@ -46,6 +46,14 @@ connection has its own tree, search and entry view. C++23 with the
   "Load more results" for the next page (Simple Paged Results).
   Results show the attribute that matched and the value with the match highlighted
   (ICU case folding); ↑↓ move, Enter or a click opens, double-click shows it in the tree.
+  **Filter tree** (a toggle by the search box, on by default): while a search is shown,
+  the Directory tab holds only the results, highlighted, and the path from their root
+  down to each, expanded; "Load more results" adds the next page there too. It is built
+  from the result DNs: no container is listed, however large (paged or VLV), and only the
+  ancestors the loaded tree does not know are read, one base-object read each, for their
+  icon. The usual keys and clicks work in it (a click opens the entry); clearing the
+  search or turning the toggle off brings the full tree back as it was, expansion and
+  selection included.
 - **Entry**: name, DN and objectClass chips; attributes in Identity, Contact,
   Membership, Security and Other sections, operational ones (`+`) in a collapsed
   section; a name filter; long values cut to one line with the full text on click;
@@ -130,6 +138,7 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/values.*`: what a value means: DN links, times, certificates, AD decoders
 - `src/groups.*`: nested members and memberships, cycle-safe; `src/session_groups.cpp`: their lookups
 - `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight; the RFC 4512 description parser
+- `src/tree_filter.*`: the tree filtered to the search results and their ancestors; `src/app_filter.cpp`: its glue
 - `src/compare.*`: entries keyed by relative DN, values by equality rule, attribute and subtree diffs
 - `src/schema_catalog.*`: the schema browser's model; `src/server_info.*`: root DSE and cn=Monitor, OID names; `src/session_info.cpp`: their reads
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
@@ -218,7 +227,7 @@ Options: `URL`, `-D binddn`, `-w password`, `-Y EXTERNAL|SCRAM-SHA-256|GSSAPI`,
 `-U user`, `-b base`, `-Z` (StartTLS), `--allow-cleartext`, `--insecure`,
 `--ca file`, `--cert file`, `--key file`, `--name tab`, `--profiles file`,
 `--connect`, `--dump`, `--dark`, and `--screenshot file.ppm [--scene
-welcome|connect|browse|search|edit|new-entry|delete] [--select dn] [--search text]` (renders offscreen;
+welcome|connect|browse|search|search-tree|edit|new-entry|delete] [--select dn] [--search text]` (renders offscreen;
 `tests/run_test_server.sh tests/screenshots.sh` makes `docs/screenshots/`).
 
 ## Tests

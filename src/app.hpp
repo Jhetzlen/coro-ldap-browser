@@ -169,6 +169,23 @@ class app
 	void push_results(tab &t, const std::vector<search_hit> &hits, bool append);
 	void select(const std::shared_ptr<tab> &t, const std::string &dn);
 	void continue_reveal(const std::shared_ptr<tab> &t);
+
+	// app_filter.cpp: the Directory tree filtered to the search results.
+	// The rows shown: the filtered tree's while it is on, else the full one's.
+	[[nodiscard]] static auto tree_rows(const tab &t) -> std::vector<tree_row>;
+	void push_filter(const tab &t);
+	// New results (`append`: the next page): the filtered tree built or
+	// grown when the toggle is on.
+	void filter_results(const std::shared_ptr<tab> &t, const std::vector<search_hit> &hits, bool append);
+	// The toggle changed: the filter on, from the results shown, or off.
+	void filter_toggled(const std::shared_ptr<tab> &t);
+	// Back to the full tree; `restore`: and to the entry selected before.
+	void leave_filter(const std::shared_ptr<tab> &t, bool restore);
+	// Reads the kind of the filtered tree's ancestors it only guessed.
+	void read_ancestors(const std::shared_ptr<tab> &t, std::vector<std::string> dns);
+	// reveal_target in the filtered tree: selected there (true), else the
+	// filter turned off for the full tree to show it (false).
+	[[nodiscard]] auto reveal_filtered(const std::shared_ptr<tab> &t) -> bool;
 	void tree_key(const std::shared_ptr<tab> &t, std::string_view key);
 	void refresh(const std::shared_ptr<tab> &t);
 	void close_tab(std::size_t index);
