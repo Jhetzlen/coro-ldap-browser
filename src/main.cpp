@@ -53,7 +53,7 @@ struct options
 				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
 				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|palette|ad-rights] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|palette|ad-rights|results-table|reports|report] "
 				 "[--select dn] [--search text] [--tabs N] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
@@ -279,6 +279,52 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 	const auto browser = [&a]() -> const Browser & { return a.window()->global<Browser>(); };
 	if (o.scene == "search-tree") {
 		steps.emplace_back([browser] { browser().set_left_tab(0); });
+	}
+	if (o.scene == "results-table") {
+		// The search for --search as a table: telephoneNumber out, sn and uid in,
+		// sorted by sn; then saved as "Martins" (a saved connection only).
+		const auto table = [&a]() -> const ResultsTable & { return a.window()->global<ResultsTable>(); };
+		steps.emplace_back([&a, &o] {
+			a.set_search_text(o.search);
+			a.search();
+		});
+		steps.emplace_back([table] {
+			table().set_view(1);
+			table().invoke_view_toggled();
+			table().invoke_column_removed(1);
+			table().invoke_column_toggled("sn");
+		});
+		steps.emplace_back([table] { table().invoke_column_toggled("uid"); });
+		steps.emplace_back([table, &a] {
+			table().invoke_sort_clicked(1);
+			const auto &saved = a.window()->global<SavedSearches>();
+			if (saved.get_can_save()) {
+				saved.invoke_save_clicked();
+				saved.set_draft("Martins");
+				saved.invoke_confirmed();
+			}
+		});
+	}
+	if (o.scene == "reports" || o.scene == "report") {
+		// The Reports page; "report": then the one whose title has --search, with its default days.
+		const auto reports = [&a]() -> const Reports & { return a.window()->global<Reports>(); };
+		steps.emplace_back([browser, reports] {
+			browser().set_view(4);
+			browser().invoke_view_changed();
+			reports().invoke_opened();
+		});
+		if (o.scene == "report") {
+			steps.emplace_back([reports, &o] {
+				const auto items = reports().get_items();
+				for (std::size_t i = 0; i < items->row_count(); ++i) {
+					const auto r = items->row_data(i);
+					if (r && std::string_view(r->title).find(o.search) != std::string_view::npos) {
+						reports().invoke_run(static_cast<int>(i), r->days);
+						break;
+					}
+				}
+			});
+		}
 	}
 	if (o.scene == "lost") {
 		// Connected; the server stops (outside, within 8 s), an entry is opened:

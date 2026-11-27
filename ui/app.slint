@@ -21,6 +21,12 @@ import { Rights, RightsAction, RightsBadge, RightsRefusal } from "rights.slint";
 export { Theme, Browser, Clipboard, ConnectionInfo, DropChoice, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection, CompareRow, AttributeDiff }
 export { Account, AccountChip }
 export { Rights, RightsAction }
+import { ResultsTable, ResultsTableView, ResultsToolbar } from "results_table.slint";
+export { ResultsTable, TableColumn, TableRow } from "results_table.slint";
+import { SavedSearches, SavedSearchBar } from "saved_searches.slint";
+export { SavedSearches, SavedSearchItem } from "saved_searches.slint";
+import { ReportsPage } from "reports.slint";
+export { Reports, ReportItem } from "reports.slint";
 
 // ---------------------------------------------------------------- sidebar
 
@@ -940,7 +946,7 @@ component Header inherits Rectangle {
             Segmented {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
-                options: ["Browse", "Schema", "Server", "Compare"];
+                options: ["Browse", "Schema", "Server", "Compare", "Reports"];
                 current <=> Browser.view;
                 changed => { Browser.view-changed(); }
             }
@@ -1075,6 +1081,7 @@ component Header inherits Rectangle {
                 toggled => { Browser.filter-tree-toggled(); }
             }
         }
+        if Browser.view == 0 && SavedSearches.available && (SavedSearches.items.length > 0 || SavedSearches.can-save || SavedSearches.editing != -2): SavedSearchBar { }
     }
     Rectangle {
         y: parent.height - 1px;
@@ -1404,6 +1411,7 @@ component NavigatorPane inherits Card {
             vertical-stretch: 1;
             VerticalLayout {
                 spacing: 6px;
+                if Browser.searched || ResultsTable.report != "": ResultsToolbar { }
                 if Browser.search-note != "": Chip {
                     text: Browser.search-note;
                     tint: Theme.warning;
@@ -1411,7 +1419,10 @@ component NavigatorPane inherits Card {
                     has-icon: true;
                     icon: Icons.info;
                 }
-                ListView {
+                if ResultsTable.view == 1 && Browser.results.length > 0: ResultsTableView {
+                    vertical-stretch: 1;
+                }
+                if ResultsTable.view == 0 || Browser.results.length == 0: ListView {
                     for row[i] in Browser.results: ResultItem {
                         item: row;
                         selected: row.dn == Browser.selected-dn;
@@ -2006,6 +2017,9 @@ component BrowsePage inherits Rectangle {
         if Browser.view == 3: ComparePage {
             vertical-stretch: 1;
         }
+        if Browser.view == 4: ReportsPage {
+            vertical-stretch: 1;
+        }
         if Browser.view == 0: HorizontalLayout {
             vertical-stretch: 1;
             padding: 20px;
@@ -2013,7 +2027,9 @@ component BrowsePage inherits Rectangle {
             NavigatorPane {
                 // Narrow windows: at most 260px, so the entry keeps its room.
                 width: root.narrow ? Math.min(root.tree-width, 260px)
-                    : Browser.left-tab == 2 ? Math.max(root.tree-width, 480px) : root.tree-width;
+                    : Browser.left-tab == 2 ? Math.max(root.tree-width, 480px)
+                    : Browser.left-tab == 1 && ResultsTable.view == 1 ? Math.max(root.tree-width, 620px)
+                    : root.tree-width;
             }
             // Splitter
             Rectangle {

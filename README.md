@@ -11,6 +11,8 @@ connection has its own tree, search and entry view. C++23 with the
 |---|---|
 | ![welcome](docs/screenshots/welcome.png) | ![connect](docs/screenshots/connect.png) |
 | ![search](docs/screenshots/search.png) | ![dark](docs/screenshots/browse-dark.png) |
+| ![results table](docs/screenshots/results-table.png) | ![reports](docs/screenshots/reports.png) |
+| ![AD report](docs/screenshots/report-ad.png) | ![ppolicy report](docs/screenshots/report-ppolicy.png) |
 | ![Ctrl+K palette and bookmarks](docs/screenshots/palette.png) | |
 
 - **Look**: a sidebar of open and saved connections with status dots, a header
@@ -67,6 +69,28 @@ connection has its own tree, search and entry view. C++23 with the
   at its start, at a word's start, anywhere, then the DN; bookmarks and recent entries
   win ties; Unicode case folding). A full DN nothing has loaded is offered as is. ↑↓ and
   Enter open it, read even when the tree has not loaded it, and show it in the tree.
+- **Saved searches** (a saved connection's, in profiles.conf): "Save search" under the search
+  box names the search shown (its text, Contains / Starts with, base and scope); the saved ones
+  are chips there, a click runs one, right-click renames or deletes it.
+- **Results table** ("List | Table" above the results): a Name column and attribute columns
+  picked with "Columns" (the attributes of the results and of the entry open first, then the
+  schema's, or any name typed), × on a header removes one; a click on a header sorts (text by
+  the locale's collation with ICU, integers and GeneralizedTimes by value, empty cells last),
+  again for descending, a third time for the server's order. Values read as in the entry view
+  (dates, FILETIMEs, flags). The columns and the view are kept per saved connection; the
+  columns are asked for with the search, a new one reads the results again. A page of more
+  results only inserts its rows. Export of the search results in table view writes those
+  columns, in that order (CSV), or an LDIF of those attributes.
+- **Reports** (header, "Reports"): ready-made searches for the server's kind, shown in the
+  results table and exported from there. Active Directory: disabled accounts, locked out
+  (msDS-User-Account-Control-Computed), never logged on, not logged on for N days
+  (lastLogonTimestamp as a FILETIME), passwords expired or expiring within N days
+  (msDS-UserPasswordExpiryTimeComputed, so fine-grained policies count), password never
+  expires, empty groups, adminCount=1; the flags with LDAP_MATCHING_RULE_BIT_AND. OpenLDAP and
+  others: ppolicy locked accounts (pwdAccountLockedTime), passwords expired or expiring within
+  N days (pwdChangedTime plus the pwdMaxAge of the entry's pwdPolicySubentry or the default
+  policy, when the pwdPolicy entries can be read), empty groups (groupOfNames,
+  groupOfUniqueNames, posixGroup); the ppolicy ones only when the schema has its attributes.
 - **Entry**: name, DN and objectClass chips; attributes in Identity, Contact,
   Membership, Security and Other sections, operational ones (`+`) in a collapsed
   section; a name filter; long values cut to one line with the full text on click;
@@ -197,6 +221,7 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight; the RFC 4512 description parser
 - `src/tree_filter.*`: the tree filtered to the search results and their ancestors; `src/app_filter.cpp`: its glue
 - `src/nav.*`: back and forward (the history of a tab, capped), bookmarks, the palette's matching and ranking; `src/app_nav.cpp` and `ui/nav.slint`: their glue and UI
+- `src/saved_search.*`: saved searches and the table's columns in profiles.conf; `src/results_table.*`: the results table's cells, locale-aware sort, column choices and export; `src/reports.*`: the reports' filters (bit filters, FILETIME and GeneralizedTime math) and the checks on what they return; `src/session_reports.cpp`: the ppolicy reads; `src/app_table.cpp`, `src/app_reports.cpp`: their glue
 - `src/compare.*`: entries keyed by relative DN, values by equality rule, attribute and subtree diffs
 - `src/schema_catalog.*`: the schema browser's model; `src/server_info.*`: root DSE and cn=Monitor, OID names; `src/session_info.cpp`: their reads
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
@@ -208,7 +233,7 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/worker.*`: a thread that runs jobs one at a time (the keyring's)
 - `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`, `src/app_info.cpp`, `src/app_compare.cpp`, `src/app_membership.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import, the schema and server pages, the compare page, membership changes; `src/main.cpp`: options
 - `src/dump.*`: `--dump`; `src/screenshot.*`: offscreen rendering for `--screenshot`
-- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/compare.slint`: the compare page; `ui/membership.slint`: the membership picker and dialog; `ui/account.slint`: AD account chips, actions and password dialog (glue in `src/app_account.cpp`); `ui/theme.slint`: colour, spacing and type tokens, icons;
+- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/compare.slint`: the compare page; `ui/membership.slint`: the membership picker and dialog; `ui/account.slint`: AD account chips, actions and password dialog (glue in `src/app_account.cpp`); `ui/results_table.slint`, `ui/saved_searches.slint`, `ui/reports.slint`: the results table and column picker, the saved searches, the Reports page; `ui/theme.slint`: colour, spacing and type tokens, icons;
   `ui/widgets.slint`: buttons, fields, segmented control, avatar, banner...
 - `ui/icons/` (Lucide, ISC) and `ui/fonts/` (Inter and JetBrains Mono, SIL OFL 1.1),
   each with its licence file
@@ -323,10 +348,11 @@ Options: `URL`, `-D binddn`, `-w password`, `-Y EXTERNAL|SCRAM-SHA-256|GSSAPI`,
 `-U user`, `-b base`, `-Z` (StartTLS), `--allow-cleartext`, `--insecure`,
 `--ca file`, `--cert file`, `--key file`, `--name tab`, `--profiles file`,
 `--connect`, `--dump`, `--dark`, and `--screenshot file.ppm [--scene
-welcome|connect|browse|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|ad-rights|palette] [--select dn] [--search text]` (renders offscreen;
+welcome|connect|browse|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|ad-rights|palette|results-table|reports|report] [--select dn] [--search text]` (renders offscreen;
 `palette`: --select and its parent bookmarked, then Ctrl+K with --search typed;
 `ad-account`, `ad-password` and `ad-rights` show a made-up Active Directory user, without a server,
 `ad-rights` with a helpdesk's rights on it: attributes locked in edit mode, the rights popover open;
+`results-table` the search for --search as a table; `report` runs the report whose title has --search;
 `tests/run_test_server.sh tests/screenshots.sh` makes `docs/screenshots/`).
 
 ## Tests

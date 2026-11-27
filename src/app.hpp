@@ -171,6 +171,47 @@ class app
 	// The new-entry dialog's note when its classes may not be created below its parent.
 	void check_new_entry_rights(const tab &t, const std::vector<std::string> &classes);
 
+	// app_table.cpp: the Results tab as a table, saved searches.
+	void connect_table_callbacks();
+	// The table, its columns and the saved searches, for the tab shown.
+	void push_table(tab &t);
+	// New results (`append`: the next page), already through prepare_hits().
+	void table_results(tab &t, const std::vector<search_hit> &hits, bool append);
+	// The results are gone (and the report with them).
+	void clear_table(tab &t);
+	// A search's hits, read with `requested`: a report's checks, then the
+	// cells in the order of the columns shown.
+	void prepare_hits(tab &t, std::vector<search_hit> &hits, const std::vector<std::string> &requested);
+	// The results of a query run from here (a report, or the search again
+	// with new columns), as search() shows them.
+	void show_query_results(const std::shared_ptr<tab> &t,
+	  int query,
+	  ldap::result<search_hits> hits,
+	  const std::vector<std::string> &requested);
+	// The search or report shown, again (a column added).
+	void requery(const std::shared_ptr<tab> &t);
+	// Writes the results as the table shows them (columns, order); false when
+	// the Results tab is not a table.
+	[[nodiscard]] auto export_table(tab &t, const std::string &path, bool csv) -> bool;
+	void push_table_rows(tab &t, bool reset);
+	void push_table_columns(const tab &t);
+	void push_column_choices(tab &t);
+	void toggle_column(const std::shared_ptr<tab> &t, const std::string &name);
+	void remove_column(const std::shared_ptr<tab> &t, int index);
+	void save_table_settings(tab &t);
+	// The saved connection of the tab (by its title), else none.
+	[[nodiscard]] auto saved_profile(const tab &t) -> profile *;
+	void push_saved_searches(const tab &t);
+	void confirm_saved_search(const std::shared_ptr<tab> &t);
+	void run_saved_search(const std::shared_ptr<tab> &t, int index);
+	void delete_saved_search(const std::shared_ptr<tab> &t, int index);
+	// app_reports.cpp: the Reports page.
+	void connect_report_callbacks();
+	void push_reports(const tab &t);
+	// What the server is (Active Directory, its schema), read once.
+	void read_server_kind(const std::shared_ptr<tab> &t);
+	void run_report(const std::shared_ptr<tab> &t, int index, const std::string &days);
+
 	// app_io.cpp: LDIF and CSV export, LDIF import.
 	void connect_io_callbacks();
 	void prepare_export(const tab &t, const std::string &dn, bool subtree);

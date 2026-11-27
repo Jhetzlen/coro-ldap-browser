@@ -211,6 +211,8 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	connect_compare_callbacks();
 	connect_membership_callbacks();
 	connect_nav_callbacks();
+	connect_table_callbacks();
+	connect_report_callbacks();
 	ui_->window().on_close_requested([this] { return close_requested(); });
 	reset_form();
 	set_page(profiles_.empty() ? page_form : page_welcome);
@@ -281,6 +283,7 @@ void app::show(const tab &t)
 	push_rights(t);
 	push_view(t);
 	push_live(t, true);
+	push_table(const_cast<tab &>(t));// tabs are never const objects: its settings, read once
 	push_status(t);
 	push_nav(t);
 }
@@ -813,6 +816,7 @@ void app::search(bool typed)
 			t->results.next.reset();
 			t->result_cursor = -1;
 			assign(*t->result_model, {});
+			clear_table(*t);
 			push_status(*t);
 			leave_filter(t, true);
 		}
@@ -820,15 +824,19 @@ void app::search(bool typed)
 	}
 	const std::string base = !t->scope_dn.empty() ? t->scope_dn : t->roots.empty() ? std::string() : t->roots.front();
 	t->results = { .base = base, .scope = t->scope, .text = t->search_text, .mode = t->search_mode };
+	t->table.report.reset();// a search of the user's: no longer the report
+	const auto columns = t->table.requested();
 	run(
 	  t,
 	  [base,
 		scope = scopes[t->scope],
 		text = t->search_text,
 		mode = static_cast<match_mode>(t->search_mode),
-		stop = t->query_stop.get_token()](
-		std::unique_ptr<session> &s) { return s->quick_search(base, scope, text, mode, stop); },
-	  [this, query](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
+		stop = t->query_stop.get_token(),
+		columns](std::unique_ptr<session> &s) {
+		  return s->quick_search(base, scope, text, mode, stop, search_size_limit, nullptr, columns);
+	  },
+	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
 		  if (query != t->query) {
 			  return;
 		  }
@@ -840,6 +848,7 @@ void app::search(bool typed)
 				  return;
 			  }
 			  assign(*t->result_model, {});
+			  clear_table(*t);
 			  t->note.clear();
 			  t->results.next.reset();
 			  push_status(*t);
@@ -847,6 +856,7 @@ void app::search(bool typed)
 			  fail(*t, hits.error());
 			  return;
 		  }
+		  prepare_hits(*t, hits->entries, columns);
 		  t->note = hits->note;
 		  t->results.next = hits->next;
 		  set_status(*t,
@@ -864,13 +874,20 @@ void app::more_results(const std::shared_ptr<tab> &t)
 	t->results.loading = true;
 	push_status(*t);
 	const int query = t->query;
+	const auto columns = t->table.requested();
 	run(
 	  t,
-	  [r = t->results, stop = t->query_stop.get_token()](std::unique_ptr<session> &s) {
-		  return s->quick_search(
-			r.base, scopes[r.scope], r.text, static_cast<match_mode>(r.mode), stop, search_size_limit, &*r.next);
+	  [r = t->results, stop = t->query_stop.get_token(), columns](std::unique_ptr<session> &s) {
+		  return s->quick_search(r.base,
+			scopes[r.scope],
+			r.text,
+			static_cast<match_mode>(r.mode),
+			stop,
+			search_size_limit,
+			&*r.next,
+			columns);
 	  },
-	  [this, query](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
+	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
 		  if (query != t->query) {
 			  return;
 		  }
@@ -882,6 +899,7 @@ void app::more_results(const std::shared_ptr<tab> &t)
 			  }
 			  return;
 		  }
+		  prepare_hits(*t, hits->entries, columns);
 		  t->note = hits->note;
 		  t->results.next = hits->next;
 		  push_results(*t, hits->entries, true);
@@ -919,6 +937,7 @@ void app::push_results(tab &t, const std::vector<search_hit> &hits, bool append)
 	} else {
 		assign(*t.result_model, std::move(rows));
 	}
+	table_results(t, hits, append);
 	push_status(t);
 }
 
@@ -1343,7 +1362,9 @@ auto app::store_profile(const std::string &previous,
 	}
 	profile saved{ .name = name, .params = p, .remember_password = remember };
 	if (slot != profiles_.end()) {
+		// its bookmarks, saved searches and columns stay
 		saved.bookmarks = slot->bookmarks;
+		saved.search = slot->search;
 	}
 	saved.params.password.clear();
 	saved.params.cert_password.clear();

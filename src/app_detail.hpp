@@ -2,6 +2,7 @@
 #pragma once
 
 #include "app.hpp"
+#include "app_table.hpp"
 #include "edit.hpp"
 #include "live_feed.hpp"
 #include "tree_filter.hpp"
@@ -292,6 +293,8 @@ struct app::tab
 	// Back and forward (app_nav.cpp); bookmarks of a connection not saved
 	entry_history history{};
 	std::vector<std::string> bookmarks{};
+	// The Results table, saved searches, reports (app_table.cpp, app_reports.cpp)
+	table_view table{};
 };
 
 inline auto app::unsaved(const tab &t) -> bool { return t.editing && t.edit && !t.applying && t.edit->dirty(); }
