@@ -53,7 +53,7 @@ struct options
 				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
 				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|new-entry|delete] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]] "
 				 "[--select dn] [--search text] [--tabs N] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
@@ -314,6 +314,52 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 	if (o.scene == "delete") {
 		steps.emplace_back([browser] { browser().invoke_open_dialog("delete", ""); });
 		steps.emplace_back([browser] { browser().set_delete_confirmed_subtree(true); });
+	}
+	const bool add_to_group = o.scene == "add-to-group" || o.scene == "add-to-group-done";
+	if (add_to_group || o.scene == "remove-member" || o.scene == "remove-member-done") {
+		// --select in edit mode, its Members / Member of view; add-to-group: the
+		// picker searching for --search, the first result it can add chosen;
+		// remove-member: the confirmation of the first direct row's × (the row
+		// of DN --search when given); -done: then sent, the result shown.
+		const auto membership = [&a]() -> const Membership & { return a.window()->global<Membership>(); };
+		steps.emplace_back([browser] {
+			browser().invoke_edit_toggled();
+			browser().set_entry_view(1);
+			browser().invoke_entry_view_changed();
+		});
+		if (add_to_group) {
+			steps.emplace_back([membership, &o] {
+				membership().invoke_add_clicked();
+				membership().set_query(slint::SharedString(o.search));
+				membership().invoke_query_changed(false);
+			});
+			steps.emplace_back([membership] {
+				const auto results = membership().get_results();
+				for (std::size_t i = 0; i < results->row_count(); ++i) {
+					if (const auto r = results->row_data(i); r && !r->disabled) {
+						membership().invoke_toggled(r->dn);
+						break;
+					}
+				}
+			});
+		} else {
+			steps.emplace_back([browser, membership, &o] {
+				const auto rows = browser().get_group_rows();
+				for (std::size_t i = 0; i < rows->row_count(); ++i) {
+					const auto r = rows->row_data(i);
+					if (r && r->depth == 0 && (o.search.empty() || std::string_view(r->dn) == o.search)) {
+						membership().invoke_remove_clicked(r->dn, r->title);
+						break;
+					}
+				}
+			});
+		}
+		if (o.scene.ends_with("-done")) {
+			if (add_to_group) {
+				steps.emplace_back([membership] { membership().invoke_review(); });
+			}
+			steps.emplace_back([membership] { membership().invoke_apply(); });
+		}
 	}
 	return steps;
 }

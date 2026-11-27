@@ -2,6 +2,7 @@ import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Changes } from "theme.slint";
 import { Browser, Clipboard, AttrRow, DiffRow, NewField, Choice, ImportRow } from "state.slint";
 import { Banner, Button, Card, Checkbox, Chip, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
+import { MembershipDialog } from "membership.slint";
 
 // One row of the attribute list in edit mode.
 export component AttributeEditor inherits Rectangle {
@@ -1209,7 +1210,7 @@ export component Dialogs inherits Rectangle {
     Card {
         x: (parent.width - self.width) / 2;
         y: max(24px, (parent.height - self.height) / 2);
-        width: Browser.dialog == "new-entry" ? 640px : Browser.dialog == "import" ? 720px : Browser.dialog == "export" ? 600px : 520px;
+        width: Browser.dialog == "new-entry" ? 640px : Browser.dialog == "import" ? 720px : Browser.dialog == "export" || Browser.dialog == "membership" ? 600px : 520px;
         height: content.preferred-height;
         drop-shadow-blur: 40px;
         drop-shadow-offset-y: 12px;
@@ -1227,6 +1228,7 @@ export component Dialogs inherits Rectangle {
             if Browser.dialog == "restore": RestoreDialog { }
             if Browser.dialog == "export": ExportDialog { }
             if Browser.dialog == "import": ImportDialog { }
+            if Browser.dialog == "membership": MembershipDialog { }
         }
     }
 }

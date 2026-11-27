@@ -11,6 +11,8 @@ import { EditActions, PendingPanel, Dialogs, AttributeEditor } from "editing.sli
 import { LivePane } from "live.slint";
 import { SchemaPage, ServerPage } from "server.slint";
 import { ComparePage } from "compare.slint";
+import { MemberRemove, MembershipBar } from "membership.slint";
+export { Membership, MemberChoice, PlanLine } from "membership.slint";
 
 export { Theme, Browser, Clipboard, ConnectionInfo, DropChoice, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection, CompareRow, AttributeDiff }
 
@@ -1619,12 +1621,17 @@ component GroupItem inherits Rectangle {
             tint: Theme.danger;
             fill: Theme.danger-soft;
         }
+        if Browser.editing && Browser.can-edit: MemberRemove {
+            item: root.item;
+        }
     }
 }
 
 component EntryCard inherits Card {
     property <int> value-index: -1;
     property <bool> show-base64;
+    // The Members / Member of view; in edit mode too, where it changes memberships.
+    property <bool> show-groups: Browser.entry-view == 1 && !(Browser.editing && Browser.entry-deleted);
     drop-shadow-blur: 0px;
     if Browser.selected-dn == "": EmptyState {
         icon: Icons.entry;
@@ -1757,14 +1764,14 @@ component EntryCard inherits Card {
         }
         HorizontalLayout {
             spacing: 10px;
-            if Browser.editing || Browser.entry-deleted: Text {
+            if Browser.entry-deleted: Text {
                 text: "Attributes";
                 font-size: Theme.text-lg;
                 font-weight: 600;
                 color: Theme.text;
                 vertical-alignment: center;
             }
-            if !Browser.editing && !Browser.entry-deleted: Segmented {
+            if !Browser.entry-deleted: Segmented {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
                 options: ["Attributes", Browser.entry-is-group ? "Members" : "Member of"];
@@ -1774,16 +1781,16 @@ component EntryCard inherits Card {
             Rectangle {
                 horizontal-stretch: 1;
             }
-            if Browser.entry-loading || (Browser.groups-loading && Browser.entry-view == 1 && !Browser.editing): LoadingDot {
+            if Browser.entry-loading || (Browser.groups-loading && root.show-groups): LoadingDot {
                 y: (parent.height - self.height) / 2;
             }
-            if !Browser.editing && Browser.entry-view == 1: Text {
+            if root.show-groups: Text {
                 text: Browser.groups-summary;
                 font-size: Theme.text-sm;
                 color: Theme.text-muted;
                 vertical-alignment: center;
             }
-            if Browser.editing || Browser.entry-view == 0: TextField {
+            if !root.show-groups: TextField {
                 // 240px when there is room, down to 120px in a narrow card.
                 min-width: 120px;
                 preferred-width: 240px;
@@ -1803,13 +1810,14 @@ component EntryCard inherits Card {
         }
         Rectangle {
             vertical-stretch: 1;
-            if Browser.editing && !Browser.entry-deleted: ListView {
+            if Browser.editing && !Browser.entry-deleted && !root.show-groups: ListView {
                 for row in Browser.attributes: AttributeEditor {
                     item: row;
                 }
             }
-            if !Browser.editing && Browser.entry-view == 1: VerticalLayout {
+            if root.show-groups: VerticalLayout {
                 spacing: 6px;
+                if Browser.editing && Browser.can-edit: MembershipBar { }
                 if Browser.groups-note != "": Chip {
                     text: Browser.groups-note;
                     tint: Theme.warning;
@@ -1824,7 +1832,7 @@ component EntryCard inherits Card {
                     }
                 }
             }
-            if !Browser.editing && Browser.entry-view == 1 && Browser.group-rows.length == 0 && !Browser.groups-loading: EmptyState {
+            if root.show-groups && Browser.group-rows.length == 0 && !Browser.groups-loading: EmptyState {
                 icon: Icons.group;
                 title: Browser.entry-is-group ? "No members" : "In no group";
                 hint: Browser.entry-is-group ? "This group lists no member, or none you can read." : "No group lists this entry as a member (member, uniqueMember, memberUid).";
@@ -1839,7 +1847,7 @@ component EntryCard inherits Card {
                     }
                 }
             }
-            if (Browser.editing || Browser.entry-view == 0) && Browser.attributes.length == 0 && !Browser.entry-loading: EmptyState {
+            if !root.show-groups && Browser.attributes.length == 0 && !Browser.entry-loading: EmptyState {
                 icon: Icons.search;
                 title: Browser.attribute-filter != "" ? "No matching attribute" : "No attributes";
                 hint: Browser.attribute-filter != "" ? "No attribute name contains \"\{Browser.attribute-filter}\"." : "";

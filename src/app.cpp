@@ -208,6 +208,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	connect_io_callbacks();
 	connect_info_callbacks();
 	connect_compare_callbacks();
+	connect_membership_callbacks();
 	ui_->window().on_close_requested([this] { return close_requested(); });
 	reset_form();
 	set_page(profiles_.empty() ? page_form : page_welcome);

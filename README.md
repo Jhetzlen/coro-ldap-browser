@@ -82,6 +82,17 @@ connection has its own tree, search and entry view. C++23 with the
   a rename, move, delete or new entry, closing the tab, quitting) asks first:
   Apply, Discard or Cancel.
   Binary values (jpegPhoto, certificates) from a file, with a preview.
+- **Group membership**, in edit mode, from the Members / Member of view: "Add to group…" on
+  any entry and "Add members…" on a group open a picker that searches as you type (groups
+  only, or any entry), several at once; × on a direct row removes that membership ("via"
+  and nested rows belong to the group in between). Each change is shown before it is sent,
+  one modify per group: member (groupOfNames, Active Directory's group), uniqueMember
+  (the stored value, `#'…'B` included) or memberUid by the entry's uid (posixGroup).
+  Already a member, no longer one, no uid, an Active Directory primary group
+  (primaryGroupID, not member) are noted and skipped; removing a groupOfNames' last member
+  warns first. Then a line per group (done, note, or why it failed: access rights, the
+  required member...) and both views read again. Changing a group's members asks first
+  about its pending edits.
 - **Export** (header, or right-click a tree node): the entry, the entry and everything
   below it (parents first, every page) or the search results, as LDIF (RFC 2849:
   base64 for binary and any non-ASCII value, lines folded at 76 columns) or CSV
@@ -137,6 +148,7 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/ldif.*`: LDIF read and written (content and change records), CSV export
 - `src/values.*`: what a value means: DN links, times, certificates, AD decoders
 - `src/groups.*`: nested members and memberships, cycle-safe; `src/session_groups.cpp`: their lookups
+- `src/membership.*`: membership changes: the attribute and value per group class, the modify per group, notes and result; `src/session_membership.cpp`: the pickers' search, the reads and modifies
 - `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight; the RFC 4512 description parser
 - `src/tree_filter.*`: the tree filtered to the search results and their ancestors; `src/app_filter.cpp`: its glue
 - `src/compare.*`: entries keyed by relative DN, values by equality rule, attribute and subtree diffs
@@ -148,9 +160,9 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/runtime.*`: the one io_context and I/O thread every session and live feed runs on
 - `src/profiles.*`, `src/secret_store*`: saved connections and the keyring
 - `src/worker.*`: a thread that runs jobs one at a time (the keyring's)
-- `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`, `src/app_info.cpp`, `src/app_compare.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import, the schema and server pages, the compare page; `src/main.cpp`: options
+- `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`, `src/app_info.cpp`, `src/app_compare.cpp`, `src/app_membership.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import, the schema and server pages, the compare page, membership changes; `src/main.cpp`: options
 - `src/dump.*`: `--dump`; `src/screenshot.*`: offscreen rendering for `--screenshot`
-- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/compare.slint`: the compare page; `ui/theme.slint`: colour, spacing and type tokens, icons;
+- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/compare.slint`: the compare page; `ui/membership.slint`: the membership picker and dialog; `ui/theme.slint`: colour, spacing and type tokens, icons;
   `ui/widgets.slint`: buttons, fields, segmented control, avatar, banner...
 - `ui/icons/` (Lucide, ISC) and `ui/fonts/` (Inter and JetBrains Mono, SIL OFL 1.1),
   each with its licence file
@@ -227,7 +239,7 @@ Options: `URL`, `-D binddn`, `-w password`, `-Y EXTERNAL|SCRAM-SHA-256|GSSAPI`,
 `-U user`, `-b base`, `-Z` (StartTLS), `--allow-cleartext`, `--insecure`,
 `--ca file`, `--cert file`, `--key file`, `--name tab`, `--profiles file`,
 `--connect`, `--dump`, `--dark`, and `--screenshot file.ppm [--scene
-welcome|connect|browse|search|search-tree|edit|new-entry|delete] [--select dn] [--search text]` (renders offscreen;
+welcome|connect|browse|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]] [--select dn] [--search text]` (renders offscreen;
 `tests/run_test_server.sh tests/screenshots.sh` makes `docs/screenshots/`).
 
 ## Tests

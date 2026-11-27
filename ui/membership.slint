@@ -1,0 +1,379 @@
+// Group membership editing, in edit mode: "Add to group…" and "Add members…"
+// (a picker that searches as you type, several entries at once), remove
+// buttons on the direct rows of the Members / Member of view, and the dialog
+// that confirms each change and shows what came of it.
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons, Kinds } from "theme.slint";
+import { Banner, Button, Hint, Icon, IconButton, LoadingDot, TextField } from "widgets.slint";
+import { Browser, GroupRow } from "state.slint";
+
+// A picker result: checked when chosen; disabled ones (already a member,
+// the entry itself) are shown with their note.
+export struct MemberChoice {
+    checked: bool,
+    detail: string,
+    disabled: bool,
+    dn: string,
+    kind: int,
+    note: string,
+    title: string,
+}
+
+// A line of the confirmation or the result: kind 0 change made (or to make),
+// 1 note (skipped), 2 warning, 3 failed or blocked.
+export struct PlanLine {
+    group: string,
+    kind: int,
+    text: string,
+}
+
+export global Membership {
+    // The dialog (Browser.dialog == "membership"): 0 pick, 1 confirm, 2 result.
+    in property <int> stage;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> remove;// removing: the confirm button is red
+    in property <bool> can-go-back;// confirming what was picked
+    // Pick
+    in property <string> placeholder;
+    in-out property <string> query;
+    callback query-changed(bool);// typed: from the debounce timer
+    in property <[MemberChoice]> results;
+    in property <bool> searching;
+    in property <string> search-note;
+    in property <int> chosen-count;
+    in property <string> chosen-text;
+    callback toggled(string);
+    callback review();
+    // Confirm and result
+    in property <string> headline;
+    in property <[PlanLine]> lines;
+    in property <bool> can-apply;
+    in property <bool> warns;
+    callback back();
+    callback apply();
+    // The groups view in edit mode
+    callback add-clicked();
+    callback remove-clicked(string, string);// DN (empty: a memberUid naming no entry), title
+}
+
+// Above the groups view in edit mode.
+export component MembershipBar inherits HorizontalLayout {
+    spacing: 8px;
+    Hint {
+        text: Browser.entry-is-group ? "Remove a direct member with ×; nested ones belong to the group they come through." : "Remove a direct membership with ×; \"via\" ones come through another group.";
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        overflow: elide;
+    }
+    Button {
+        height: 30px;
+        kind: "secondary";
+        font-size: Theme.text-sm;
+        text: Browser.entry-is-group ? "Add members…" : "Add to group…";
+        has-icon: true;
+        icon: Icons.plus;
+        clicked => { Membership.add-clicked(); }
+    }
+}
+
+// The end of a groups-view row in edit mode: × for a direct one, a word for a nested one.
+export component MemberRemove inherits HorizontalLayout {
+    in property <GroupRow> item;
+    alignment: center;
+    if root.item.depth == 0: IconButton {
+        size: 26px;
+        icon: Icons.close;
+        tint: Theme.danger;
+        clicked => { Membership.remove-clicked(root.item.dn, root.item.title); }
+    }
+    if root.item.depth > 0: Text {
+        text: "nested: not removable here";
+        font-size: Theme.text-xs;
+        color: Theme.text-muted;
+        vertical-alignment: center;
+    }
+}
+
+component PickRow inherits Rectangle {
+    in property <MemberChoice> item;
+    height: 44px;
+    border-radius: Theme.radius-sm;
+    background: root.item.checked ? Theme.accent-soft : area.has-hover && !root.item.disabled ? Theme.hover : transparent;
+    area := TouchArea {
+        enabled: !root.item.disabled;
+        mouse-cursor: root.item.disabled ? MouseCursor.default : MouseCursor.pointer;
+        clicked => { Membership.toggled(root.item.dn); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 16px;
+            height: 16px;
+            border-radius: 4px;
+            opacity: root.item.disabled ? 0.4 : 1;
+            background: root.item.checked ? Theme.accent : Theme.surface;
+            border-width: root.item.checked ? 0px : 1px;
+            border-color: Theme.border-strong;
+            if root.item.checked: Icon {
+                width: 12px;
+                height: 12px;
+                source: Icons.check;
+                tint: Theme.on-accent;
+            }
+        }
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 24px;
+            height: 24px;
+            border-radius: 7px;
+            background: Kinds.color(root.item.kind).with-alpha(0.14);
+            Icon {
+                width: 13px;
+                height: 13px;
+                source: Icons.kinds[root.item.kind];
+                tint: Kinds.color(root.item.kind);
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.title;
+                font-size: Theme.text-md;
+                font-weight: 600;
+                color: root.item.disabled ? Theme.text-muted : Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.detail;
+                font-size: Theme.text-xs;
+                font-family: Theme.mono;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+        if root.item.note != "": Text {
+            text: root.item.note;
+            font-size: Theme.text-xs;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component PlanItem inherits HorizontalLayout {
+    in property <PlanLine> line;
+    property <color> tint: root.line.kind == 0 ? Theme.success : root.line.kind == 2 ? Theme.warning : root.line.kind == 3 ? Theme.danger : Theme.text-muted;
+    spacing: 8px;
+    Rectangle {
+        y: 2px;
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        background: root.tint.with-alpha(0.14);
+        Icon {
+            width: 12px;
+            height: 12px;
+            source: root.line.kind == 0 ? Icons.check : root.line.kind == 1 ? Icons.info : root.line.kind == 2 ? Icons.warning : Icons.close;
+            tint: root.tint;
+        }
+    }
+    VerticalLayout {
+        spacing: 1px;
+        horizontal-stretch: 1;
+        Text {
+            text: root.line.group;
+            font-size: Theme.text-sm;
+            font-weight: 600;
+            color: Theme.text;
+            overflow: elide;
+        }
+        Text {
+            text: root.line.text;
+            font-size: Theme.text-sm;
+            color: root.line.kind == 3 ? Theme.danger : Theme.text-secondary;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component MembershipHeader inherits HorizontalLayout {
+    spacing: 12px;
+    Rectangle {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        background: (Membership.remove ? Theme.danger : Theme.accent).with-alpha(0.14);
+        Icon {
+            width: 18px;
+            height: 18px;
+            source: Icons.group;
+            tint: Membership.remove ? Theme.danger : Theme.accent;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        horizontal-stretch: 1;
+        Text {
+            text: Membership.title;
+            font-size: Theme.text-lg;
+            font-weight: 600;
+            color: Theme.text;
+            overflow: elide;
+        }
+        if Membership.subtitle != "": Text {
+            text: Membership.subtitle;
+            font-size: Theme.text-sm;
+            font-family: Theme.mono;
+            color: Theme.text-muted;
+            overflow: elide;
+        }
+    }
+    IconButton {
+        icon: Icons.close;
+        clicked => { Browser.dialog-closed(); }
+    }
+}
+
+// Browser.dialog == "membership".
+export component MembershipDialog inherits VerticalLayout {
+    spacing: 14px;
+    MembershipHeader { }
+    if Membership.stage == 0: VerticalLayout {
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            TextField {
+                has-icon: true;
+                icon: Icons.search;
+                placeholder: Membership.placeholder;
+                text <=> Membership.query;
+                edited => {
+                    debounce.running = true;
+                    debounce.restart();
+                }
+                accepted => {
+                    debounce.running = false;
+                    Membership.query-changed(false);
+                }
+            }
+            if Membership.searching: LoadingDot {
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        debounce := Timer {
+            interval: 300ms;
+            running: false;
+            triggered => {
+                self.running = false;
+                Membership.query-changed(true);
+            }
+        }
+        Rectangle {
+            height: 300px;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.surface;
+            ListView {
+                for r in Membership.results: PickRow {
+                    item: r;
+                }
+            }
+            if Membership.results.length == 0 && !Membership.searching: Hint {
+                x: 12px;
+                width: parent.width - 24px;
+                text: Membership.query == "" ? "Type two letters or more to search." : "Nothing found.";
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        if Membership.search-note != "": Hint {
+            text: Membership.search-note;
+        }
+        Text {
+            text: Membership.chosen-count == 0 ? "Nothing chosen yet" : Membership.chosen-text;
+            font-size: Theme.text-sm;
+            color: Membership.chosen-count == 0 ? Theme.text-muted : Theme.text;
+            wrap: word-wrap;
+        }
+    }
+    if Membership.stage > 0: VerticalLayout {
+        spacing: 10px;
+        Text {
+            text: Membership.headline;
+            font-size: Theme.text-md;
+            font-weight: 600;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        if Membership.stage == 1 && Membership.warns: Banner {
+            message: "Some changes will probably be refused: read the warnings below, or cancel.";
+            dismissible: false;
+        }
+        Rectangle {
+            border-radius: Theme.radius-md;
+            background: Theme.sunken;
+            border-width: 1px;
+            border-color: Theme.border;
+            height: min(max(Membership.lines.length, 1) * 46px, 260px) + 20px;
+            Flickable {
+                x: 10px;
+                y: 10px;
+                width: parent.width - 20px;
+                height: parent.height - 20px;
+                content-height: plan-lines.preferred-height;
+                plan-lines := VerticalLayout {
+                    spacing: 8px;
+                    for l in Membership.lines: PlanItem {
+                        line: l;
+                    }
+                }
+            }
+        }
+    }
+    if Browser.dialog-error != "": Text {
+        text: Browser.dialog-error;
+        font-size: Theme.text-sm;
+        color: Theme.danger;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        if Browser.dialog-busy: LoadingDot {
+            y: (parent.height - self.height) / 2;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        if Membership.stage == 1 && Membership.can-go-back: Button {
+            text: "Back";
+            kind: "ghost";
+            enabled: !Browser.dialog-busy;
+            clicked => { Membership.back(); }
+        }
+        Button {
+            text: Membership.stage == 2 ? "Close" : "Cancel";
+            kind: Membership.stage == 2 ? "primary" : "ghost";
+            clicked => { Browser.dialog-closed(); }
+        }
+        if Membership.stage == 0: Button {
+            text: Membership.chosen-count > 1 ? "Review \{Membership.chosen-count}…" : "Review…";
+            kind: "primary";
+            enabled: Membership.chosen-count > 0 && !Browser.dialog-busy;
+            clicked => { Membership.review(); }
+        }
+        if Membership.stage == 1: Button {
+            text: Browser.dialog-busy ? "Applying…" : Membership.remove ? "Remove" : "Add";
+            kind: Membership.remove ? "destructive" : "primary";
+            enabled: Membership.can-apply && !Browser.dialog-busy;
+            clicked => { Membership.apply(); }
+        }
+    }
+}

@@ -10,6 +10,7 @@
 #include "edit.hpp"
 #include "groups.hpp"
 #include "ldif.hpp"
+#include "membership.hpp"
 #include "model.hpp"
 #include "schema_catalog.hpp"
 #include "search.hpp"
@@ -57,6 +58,9 @@ struct search_hits
 // The limits a search asks the server for.
 inline constexpr int search_size_limit = 200;
 inline constexpr std::chrono::seconds search_time_limit{ 10 };
+
+// Entries a membership picker's search shows.
+inline constexpr int picker_size_limit = 50;
 
 // Entries per page of a one-level listing.
 inline constexpr std::int32_t tree_page_size = 1000;
@@ -210,6 +214,21 @@ class session
 	// Directory LDAP_MATCHING_RULE_IN_CHAIN.
 	[[nodiscard]] auto group_memberships(std::string_view dn, const group_limits &limits = {})
 	  -> task<ldap::result<group_listing>>;
+
+	// Group membership changes (session_membership.cpp). The pickers' search:
+	// `text` as the quick search takes it, below every root, only groups
+	// when `groups_only`; abandoned when `stop` is requested.
+	[[nodiscard]] auto pick_entries(std::string text,
+	  bool groups_only,
+	  std::stop_token stop = {},
+	  int size_limit = picker_size_limit) -> task<ldap::result<search_hits>>;
+	// The groups (classes, member values, primaryGroupToken) and the members
+	// (uid, primaryGroupID) a change is planned from; a member without a DN
+	// is kept as given.
+	[[nodiscard]] auto membership_state(std::vector<std::string> groups, std::vector<member_subject> subjects)
+	  -> task<ldap::result<membership_context>>;
+	// The plan's modify requests, one per group, in order, each tried.
+	[[nodiscard]] auto apply_membership(const membership_plan &plan) -> task<std::vector<membership_outcome>>;
 
 	// The root DSE, and cn=Monitor's counters when they can be read.
 	[[nodiscard]] auto read_server_info() -> task<ldap::result<server_info>>;
