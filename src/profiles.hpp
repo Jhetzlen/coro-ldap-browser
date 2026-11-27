@@ -16,6 +16,7 @@ struct profile
 	std::string name{};
 	connect_params params{};// password ignored
 	bool remember_password = false;
+	std::vector<std::string> bookmarks{};// pinned DNs, a bookmark= line each
 };
 
 // $XDG_CONFIG_HOME/coro-ldap-browser/profiles.conf, or under ~/.config.

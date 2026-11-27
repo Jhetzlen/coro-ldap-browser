@@ -864,6 +864,24 @@ auto dit_tree::known(const std::vector<std::string> &dns) const -> std::vector<s
 	return out;
 }
 
+auto dit_tree::nodes() const -> std::vector<tree_child>
+{
+	std::vector<tree_child> out;
+	std::vector<const node *> pending;
+	for (auto it = roots_.rbegin(); it != roots_.rend(); ++it) {
+		pending.push_back(it->get());
+	}
+	while (!pending.empty()) {
+		const node *n = pending.back();
+		pending.pop_back();
+		out.push_back({ .dn = n->dn, .has_children = n->has_children, .kind = n->kind });
+		for (auto c = n->children.rbegin(); c != n->children.rend(); ++c) {
+			pending.push_back(c->get());
+		}
+	}
+	return out;
+}
+
 auto dit_tree::rows() const -> std::vector<tree_row>
 {
 	std::vector<tree_row> out;

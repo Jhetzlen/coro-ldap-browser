@@ -11,6 +11,7 @@ connection has its own tree, search and entry view. C++23 with the
 |---|---|
 | ![welcome](docs/screenshots/welcome.png) | ![connect](docs/screenshots/connect.png) |
 | ![search](docs/screenshots/search.png) | ![dark](docs/screenshots/browse-dark.png) |
+| ![Ctrl+K palette and bookmarks](docs/screenshots/palette.png) | |
 
 - **Look**: a sidebar of open and saved connections with status dots, a header
   with the server, identity and a TLS badge, a resizable tree | entry split,
@@ -54,6 +55,18 @@ connection has its own tree, search and entry view. C++23 with the
   icon. The usual keys and clicks work in it (a click opens the entry); clearing the
   search or turning the toggle off brings the full tree back as it was, expansion and
   selection included.
+- **Getting around**: each tab keeps the entries it showed: back and forward with
+  Alt+Left / Alt+Right, the mouse's back and forward buttons or the two arrows in the
+  header (the last 100; opening an entry from the middle drops what was ahead). Pending
+  edits ask first, as for any other entry. **Bookmarks**: the star by an entry's DN pins
+  it; a saved connection keeps its bookmarks in `profiles.conf` (a `bookmark=` line each),
+  an unsaved one until its tab closes. They are listed under the header's bookmark button
+  and in the sidebar, under the connections; a click opens the entry and shows it in the
+  tree. **Ctrl+K**: type a name or paste a DN; suggestions from the bookmarks, the
+  entries visited and every node of the tree loaded so far, best first (the name whole,
+  at its start, at a word's start, anywhere, then the DN; bookmarks and recent entries
+  win ties; Unicode case folding). A full DN nothing has loaded is offered as is. ↑↓ and
+  Enter open it, read even when the tree has not loaded it, and show it in the tree.
 - **Entry**: name, DN and objectClass chips; attributes in Identity, Contact,
   Membership, Security and Other sections, operational ones (`+`) in a collapsed
   section; a name filter; long values cut to one line with the full text on click;
@@ -170,6 +183,7 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/membership.*`: membership changes: the attribute and value per group class, the modify per group, notes and result; `src/session_membership.cpp`: the pickers' search, the reads and modifies
 - `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight; the RFC 4512 description parser
 - `src/tree_filter.*`: the tree filtered to the search results and their ancestors; `src/app_filter.cpp`: its glue
+- `src/nav.*`: back and forward (the history of a tab, capped), bookmarks, the palette's matching and ranking; `src/app_nav.cpp` and `ui/nav.slint`: their glue and UI
 - `src/compare.*`: entries keyed by relative DN, values by equality rule, attribute and subtree diffs
 - `src/schema_catalog.*`: the schema browser's model; `src/server_info.*`: root DSE and cn=Monitor, OID names; `src/session_info.cpp`: their reads
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
@@ -258,7 +272,8 @@ Options: `URL`, `-D binddn`, `-w password`, `-Y EXTERNAL|SCRAM-SHA-256|GSSAPI`,
 `-U user`, `-b base`, `-Z` (StartTLS), `--allow-cleartext`, `--insecure`,
 `--ca file`, `--cert file`, `--key file`, `--name tab`, `--profiles file`,
 `--connect`, `--dump`, `--dark`, and `--screenshot file.ppm [--scene
-welcome|connect|browse|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password] [--select dn] [--search text]` (renders offscreen;
+welcome|connect|browse|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|palette] [--select dn] [--search text]` (renders offscreen;
+`palette`: --select and its parent bookmarked, then Ctrl+K with --search typed;
 `ad-account` and `ad-password` show a made-up Active Directory user, without a server;
 `tests/run_test_server.sh tests/screenshots.sh` makes `docs/screenshots/`).
 

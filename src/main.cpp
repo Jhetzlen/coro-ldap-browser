@@ -53,7 +53,7 @@ struct options
 				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
 				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|palette] "
 				 "[--select dn] [--search text] [--tabs N] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
@@ -279,6 +279,20 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 		steps.emplace_back([] { scene_sleep(std::chrono::seconds(8)); });
 		steps.emplace_back([browser] { browser().invoke_open_dn("dc=example,dc=org"); });
 		steps.emplace_back([] { scene_sleep(std::chrono::seconds(25)); });
+	}
+	if (o.scene == "palette") {
+		// --select and its parent bookmarked (the sidebar lists them), visited
+		// in turn, then back at --select: Ctrl+K's palette with --search typed.
+		const auto nav = [&a]() -> const Nav & { return a.window()->global<Nav>(); };
+		steps.emplace_back([nav] { nav().invoke_bookmark_toggled(); });
+		steps.emplace_back([browser, &o] { browser().invoke_open_dn(slint::SharedString(browser::parent_text(o.select))); });
+		steps.emplace_back([nav] { nav().invoke_bookmark_toggled(); });
+		steps.emplace_back([nav] { nav().invoke_back(); });
+		steps.emplace_back([nav, &o] {
+			nav().invoke_palette_requested();
+			nav().set_query(slint::SharedString(o.search));
+			nav().invoke_query_changed();
+		});
 	}
 	if (o.scene == "upgrade") {
 		// Connected over plain LDAP, then a click on "Not encrypted".
