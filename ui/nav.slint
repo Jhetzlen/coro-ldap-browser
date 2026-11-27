@@ -1,0 +1,412 @@
+// Getting around a connection: back and forward through the entries visited,
+// bookmarks (the entry header's star, the header's list, the sidebar's
+// section) and the Ctrl+K palette. The glue is in src/app_nav.cpp.
+import { Theme, Icons, Kinds } from "theme.slint";
+import { Chip, Icon, IconButton, SectionTitle, TextField } from "widgets.slint";
+
+export struct NavBookmark {
+    dn: string,
+    name: string,
+    kind: int,
+}
+
+export struct PaletteRow {
+    dn: string,
+    name: string,
+    kind: int,
+    source: int,// 0 the DN typed, 1 a bookmark, 2 history, 3 the loaded tree
+}
+
+export global Nav {
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    // The entry shown is bookmarked
+    in property <bool> bookmarked;
+    // The tab's connection's bookmarks; `saved`: kept in its saved connection
+    in property <[NavBookmark]> bookmarks;
+    in property <bool> saved;
+    callback back();
+    callback forward();
+    callback bookmark-toggled();
+    callback bookmark-opened(string);
+    callback bookmark-removed(string);
+
+    // The palette
+    in-out property <bool> palette-open;
+    in-out property <string> query;
+    in property <[PaletteRow]> matches;
+    in-out property <int> cursor;
+    callback palette-requested();
+    callback query-changed();
+    // A DN chosen (or typed): opened and shown in the tree
+    callback palette-accepted(string);
+
+    // Mouse buttons 4 and 5: back and forward.
+    public function pointer(event: PointerEvent) {
+        if event.kind != PointerEventKind.down {
+            return;
+        }
+        if event.button == PointerEventButton.back {
+            root.back();
+        } else if event.button == PointerEventButton.forward {
+            root.forward();
+        }
+    }
+}
+
+// The window's content: Alt+Left / Alt+Right, Ctrl+K and the mouse's back and
+// forward buttons, wherever the focus or the pointer is (dialogs aside).
+export component NavKeys inherits FocusScope {
+    property <bool> palette: Nav.palette-open;
+    // Back to the window once the palette closes, for the next shortcut.
+    changed palette => {
+        if !self.palette {
+            self.focus();
+        }
+    }
+    capture-key-pressed(event) => {
+        if event.modifiers.control && !event.modifiers.alt && (event.text == "k" || event.text == "K") {
+            Nav.palette-requested();
+            return accept;
+        }
+        if event.modifiers.alt && !event.modifiers.control && !event.modifiers.shift {
+            if event.text == Key.LeftArrow {
+                Nav.back();
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                Nav.forward();
+                return accept;
+            }
+        }
+        reject
+    }
+    TouchArea {
+        pointer-event(event) => { Nav.pointer(event); }
+    }
+    HorizontalLayout {
+        @children
+    }
+}
+
+// The header's back and forward buttons.
+export component HistoryButtons inherits Rectangle {
+    width: row.preferred-width;
+    height: 32px;
+    row := HorizontalLayout {
+        spacing: 2px;
+        IconButton {
+            size: 32px;
+            icon: @image-url("icons/arrow-left.svg");
+            opacity: Nav.can-back ? 1 : 0.35;
+            clicked => { Nav.back(); }
+            Tooltip {
+                text: @markdown("Back to the previous entry (Alt+Left)");
+            }
+        }
+        IconButton {
+            size: 32px;
+            icon: @image-url("icons/arrow-right.svg");
+            opacity: Nav.can-forward ? 1 : 0.35;
+            clicked => { Nav.forward(); }
+            Tooltip {
+                text: @markdown("Forward to the next entry (Alt+Right)");
+            }
+        }
+    }
+}
+
+component BookmarkItem inherits Rectangle {
+    in property <NavBookmark> item;
+    in property <bool> compact;// the sidebar: the name only
+    height: compact ? 30px : 44px;
+    border-radius: Theme.radius-sm;
+    background: area.has-hover ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Nav.bookmark-opened(root.item.dn); }
+    }
+    HorizontalLayout {
+        padding-left: root.compact ? 15px : 8px;
+        padding-right: 4px;
+        spacing: root.compact ? 13px : 10px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            width: 14px;
+            height: 14px;
+            source: Icons.kinds[root.item.kind];
+            tint: Kinds.color(root.item.kind);
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.name;
+                font-size: Theme.text-md;
+                color: Theme.text;
+                overflow: elide;
+            }
+            if !root.compact: Text {
+                text: root.item.dn;
+                font-family: Theme.mono;
+                font-size: Theme.text-xs;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+        if area.has-hover: IconButton {
+            y: (parent.height - self.height) / 2;
+            size: 22px;
+            icon: Icons.close;
+            clicked => { Nav.bookmark-removed(root.item.dn); }
+        }
+    }
+}
+
+// The header's bookmarks button and its list.
+export component BookmarksButton inherits Rectangle {
+    width: 32px;
+    height: 32px;
+    IconButton {
+        size: 32px;
+        icon: @image-url("icons/bookmark.svg");
+        active: Nav.bookmarks.length > 0;
+        clicked => { popup.show(); }
+        Tooltip {
+            text: @markdown("Bookmarks of this connection; Ctrl+K to go to any entry");
+        }
+    }
+    popup := PopupWindow {
+        x: root.width - 380px;
+        y: root.height + 6px;
+        width: 380px;
+        Rectangle {
+            border-radius: Theme.radius-md;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #10182828;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 1px;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    SectionTitle {
+                        text: "BOOKMARKS";
+                    }
+                }
+                for b in Nav.bookmarks: BookmarkItem {
+                    item: b;
+                }
+                if Nav.bookmarks.length == 0: Text {
+                    text: "None yet: the star by an entry's DN pins it here.";
+                    font-size: Theme.text-sm;
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                }
+                if !Nav.saved && Nav.bookmarks.length > 0: Text {
+                    text: "Kept until the tab closes: save the connection to keep them.";
+                    font-size: Theme.text-xs;
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+// The entry header's star: pins or unpins the entry shown.
+export component StarButton inherits IconButton {
+    size: 22px;
+    icon: Nav.bookmarked ? @image-url("icons/star-filled.svg") : @image-url("icons/star.svg");
+    tint: Nav.bookmarked ? Theme.warning : Theme.text-secondary;
+    clicked => { Nav.bookmark-toggled(); }
+    Tooltip {
+        text: @markdown("Bookmark this entry (or remove its bookmark)");
+    }
+}
+
+// The sidebar's bookmarks of the connection shown.
+export component SidebarBookmarks inherits VerticalLayout {
+    in property <int> shown: 8;
+    spacing: 1px;
+    padding-top: 12px;
+    HorizontalLayout {
+        padding-left: 8px;
+        height: 28px;
+        SectionTitle {
+            text: "BOOKMARKS";
+            vertical-alignment: center;
+        }
+    }
+    for b[i] in Nav.bookmarks: BookmarkItem {
+        visible: i < root.shown;
+        height: i < root.shown ? 30px : 0px;
+        item: b;
+        compact: true;
+    }
+    if Nav.bookmarks.length > root.shown: HorizontalLayout {
+        padding-left: 15px;
+        Text {
+            text: "\{Nav.bookmarks.length - root.shown} more: Ctrl+K";
+            font-size: Theme.text-xs;
+            color: Theme.text-muted;
+        }
+    }
+}
+
+component PaletteItem inherits Rectangle {
+    in property <PaletteRow> item;
+    in property <bool> current;
+    callback chosen();
+    height: 44px;
+    border-radius: Theme.radius-sm;
+    background: root.current ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.chosen(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            width: 16px;
+            height: 16px;
+            source: root.item.source == 1 ? @image-url("icons/star.svg")
+                : root.item.source == 2 ? @image-url("icons/history.svg") : Icons.kinds[root.item.kind];
+            tint: root.item.source == 1 ? Theme.warning : root.item.source == 2 ? Theme.text-secondary : Kinds.color(root.item.kind);
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.source == 0 ? "Open " + root.item.name : root.item.name;
+                font-size: Theme.text-md;
+                font-weight: 500;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.dn;
+                font-family: Theme.mono;
+                font-size: Theme.text-xs;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+        Chip {
+            y: (parent.height - self.height) / 2;
+            text: root.item.source == 0 ? "DN" : root.item.source == 1 ? "Bookmark" : root.item.source == 2 ? "Recent" : "Tree";
+            tint: root.item.source == 1 ? Theme.warning : Theme.text-secondary;
+            fill: root.item.source == 1 ? Theme.warning-soft : Theme.hover;
+        }
+    }
+}
+
+// Ctrl+K: go to an entry by its name or DN.
+export component CommandPalette inherits Rectangle {
+    background: #00000038;
+    function choose(index: int) {
+        if index >= 0 && index < Nav.matches.length {
+            Nav.palette-accepted(Nav.matches[index].dn);
+        } else if Nav.query != "" {
+            Nav.palette-accepted(Nav.query);
+        }
+    }
+    init => { field.focus-input(); }
+    TouchArea {
+        clicked => { Nav.palette-open = false; }
+    }
+    card := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 72px;
+        width: Math.min(680px, parent.width - 48px);
+        height: column.preferred-height;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 32px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #10182840;
+        TouchArea { }
+        column := VerticalLayout {
+            padding: 10px;
+            spacing: 4px;
+            field := TextField {
+                height: 44px;
+                has-icon: true;
+                icon: Icons.search;
+                font-size: Theme.text-lg;
+                text <=> Nav.query;
+                placeholder: "Go to an entry: type a name, or paste a DN";
+                edited => {
+                    Nav.cursor = 0;
+                    Nav.query-changed();
+                }
+                accepted => { root.choose(Nav.cursor); }
+                key-pressed(event) => {
+                    if event.text == Key.Escape {
+                        Nav.palette-open = false;
+                        return accept;
+                    }
+                    if event.text == Key.DownArrow && Nav.matches.length > 0 {
+                        Nav.cursor = Math.min(Nav.cursor + 1, Nav.matches.length - 1);
+                        return accept;
+                    }
+                    if event.text == Key.UpArrow && Nav.matches.length > 0 {
+                        Nav.cursor = Math.max(Nav.cursor - 1, 0);
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            if Nav.matches.length > 0: Rectangle {
+                height: 4px;
+            }
+            for m[i] in Nav.matches: PaletteItem {
+                item: m;
+                current: i == Nav.cursor;
+                chosen => { root.choose(i); }
+            }
+            if Nav.matches.length == 0: Text {
+                text: Nav.query == "" ? "Bookmarks and the entries you visit are listed here; any entry of the loaded tree matches its name."
+                    : "Nothing loaded matches. A full DN opens even when the tree has not loaded it.";
+                font-size: Theme.text-sm;
+                color: Theme.text-muted;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                padding-top: 6px;
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 14px;
+                Text {
+                    text: "↑↓ move";
+                    font-size: Theme.text-xs;
+                    color: Theme.text-muted;
+                }
+                Text {
+                    text: "Enter opens it and shows it in the tree";
+                    font-size: Theme.text-xs;
+                    color: Theme.text-muted;
+                }
+                Text {
+                    text: "Esc closes";
+                    font-size: Theme.text-xs;
+                    color: Theme.text-muted;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+    }
+}

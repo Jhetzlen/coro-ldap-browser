@@ -14,6 +14,8 @@ import { ComparePage } from "compare.slint";
 import { MemberRemove, MembershipBar } from "membership.slint";
 export { Membership, MemberChoice, PlanLine } from "membership.slint";
 import { Account, AccountChip, AccountChips, AccountActions } from "account.slint";
+import { Nav, NavKeys, HistoryButtons, BookmarksButton, StarButton, SidebarBookmarks, CommandPalette } from "nav.slint";
+export { Nav, NavBookmark, PaletteRow } from "nav.slint";
 
 export { Theme, Browser, Clipboard, ConnectionInfo, DropChoice, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection, CompareRow, AttributeDiff }
 export { Account, AccountChip }
@@ -186,6 +188,7 @@ component Sidebar inherits Rectangle {
                 }
             }
         }
+        if Browser.page == 2 && Nav.bookmarks.length > 0: SidebarBookmarks { }
         Rectangle {
             vertical-stretch: 1;
         }
@@ -947,6 +950,12 @@ component Header inherits Rectangle {
                 tint: Theme.accent;
                 fill: Theme.accent-soft;
             }
+            if Browser.view == 0: HistoryButtons {
+                y: (parent.height - self.height) / 2;
+            }
+            if Browser.view == 0: BookmarksButton {
+                y: (parent.height - self.height) / 2;
+            }
             IconButton {
                 y: (parent.height - self.height) / 2;
                 size: 32px;
@@ -1183,6 +1192,7 @@ component TreeItem inherits Rectangle {
         area := TouchArea {
             clicked => { root.select(); }
             double-clicked => { root.toggle(); }
+            pointer-event(event) => { Nav.pointer(event); }
         }
         HorizontalLayout {
             padding-left: 6px + root.node.depth * 18px;
@@ -1241,6 +1251,7 @@ component ResultItem inherits Rectangle {
     area := TouchArea {
         clicked => { Browser.select-result(root.item.dn); }
         double-clicked => { Browser.reveal(root.item.dn); }
+        pointer-event(event) => { Nav.pointer(event); }
     }
     HorizontalLayout {
         padding-left: 8px;
@@ -1437,6 +1448,7 @@ component AttributeItem inherits Rectangle {
     border-radius: Theme.radius-sm;
     area := TouchArea {
         mouse-cursor: root.item.header && root.item.name != "Operational" ? MouseCursor.default : MouseCursor.pointer;
+        pointer-event(event) => { Nav.pointer(event); }
         clicked => {
             if root.item.header {
                 Browser.section-toggled(root.item.name);
@@ -1552,6 +1564,7 @@ component GroupItem inherits Rectangle {
     background: selected ? Theme.accent-soft : area.has-hover && root.item.dn != "" ? Theme.hover : transparent;
     area := TouchArea {
         mouse-cursor: root.item.dn != "" ? MouseCursor.pointer : MouseCursor.default;
+        pointer-event(event) => { Nav.pointer(event); }
         clicked => {
             if root.item.dn != "" {
                 Browser.open-dn(root.item.dn);
@@ -1701,6 +1714,7 @@ component EntryCard inherits Card {
                         icon: Icons.copy;
                         clicked => { Clipboard.copy(Browser.selected-dn); }
                     }
+                    if !Browser.entry-deleted: StarButton { }
                     Rectangle {
                         horizontal-stretch: 1;
                     }
@@ -2062,7 +2076,8 @@ export component AppWindow inherits Window {
         Browser.toast = "Copied to clipboard";
     }
 
-    HorizontalLayout {
+    forward-focus: nav-keys;
+    nav-keys := NavKeys {
         Sidebar {
             width: 248px;
         }
@@ -2080,6 +2095,11 @@ export component AppWindow inherits Window {
     }
 
     if Browser.dialog != "": Dialogs {
+        width: root.width;
+        height: root.height;
+    }
+
+    if Nav.palette-open && Browser.dialog == "": CommandPalette {
         width: root.width;
         height: root.height;
     }

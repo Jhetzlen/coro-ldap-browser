@@ -286,6 +286,10 @@ struct app::tab
 	bool filter_on = true;// the "Filter tree" toggle
 	bool filtered = false;// the filtered tree is shown
 	std::string unfiltered_selection{};// selected when the filter came on
+
+	// Back and forward (app_nav.cpp); bookmarks of a connection not saved
+	entry_history history{};
+	std::vector<std::string> bookmarks{};
 };
 
 inline auto app::unsaved(const tab &t) -> bool { return t.editing && t.edit && !t.applying && t.edit->dirty(); }

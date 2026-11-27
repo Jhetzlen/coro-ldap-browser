@@ -210,6 +210,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	connect_info_callbacks();
 	connect_compare_callbacks();
 	connect_membership_callbacks();
+	connect_nav_callbacks();
 	ui_->window().on_close_requested([this] { return close_requested(); });
 	reset_form();
 	set_page(profiles_.empty() ? page_form : page_welcome);
@@ -280,6 +281,7 @@ void app::show(const tab &t)
 	push_view(t);
 	push_live(t, true);
 	push_status(t);
+	push_nav(t);
 }
 
 void app::stash(tab &t)
@@ -533,6 +535,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 {
 	stash(*t);
 	t->selected = dn;
+	visited(*t, dn);
 	t->entry_loading = true;
 	t->deleted.reset();
 	push_deleted(*t);
@@ -1335,6 +1338,9 @@ auto app::store_profile(const std::string &previous,
 		return std::unexpected(std::format("Another saved connection is already named \"{}\"", name));
 	}
 	profile saved{ .name = name, .params = p, .remember_password = remember };
+	if (slot != profiles_.end()) {
+		saved.bookmarks = slot->bookmarks;
+	}
 	saved.params.password.clear();
 	saved.params.cert_password.clear();
 	const auto id = secret_for(p);

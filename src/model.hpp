@@ -214,6 +214,8 @@ class dit_tree
 	// For each DN, the loaded node of that DN (compared ignoring ASCII case),
 	// as the tree spells it; one walk over the loaded nodes.
 	[[nodiscard]] auto known(const std::vector<std::string> &dns) const -> std::vector<std::optional<tree_child>>;
+	// Every node loaded, collapsed ones' children included, depth first.
+	[[nodiscard]] auto nodes() const -> std::vector<tree_child>;
 
   private:
 	struct node
