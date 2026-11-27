@@ -84,7 +84,25 @@ connection has its own tree, search and entry view. C++23 with the
   checks each record against the server and the file's earlier records without
   writing, then Apply with a result per record, stopping at the first error or not.
 - **Set password…** with the Password Modify operation (RFC 3062), typed or generated
-  by the server; userPassword is never written through a modify.
+  by the server; userPassword is never written through a modify. On Active Directory,
+  through unicodePwd instead (below).
+- **Active Directory accounts** (users, and computers where it applies): the state as
+  chips in the entry header: Enabled / Disabled, Locked out (until when, from
+  msDS-User-Account-Control-Computed, else lockoutTime and the domain's lockoutDuration),
+  Account expired, Password expired / expires in 12 days · date / never expires
+  (msDS-UserPasswordExpiryTimeComputed, else pwdLastSet + the domain's maxPwdAge, and
+  DONT_EXPIRE_PASSWD), Must change password at next logon (pwdLastSet = 0). In edit
+  mode: Unlock (lockoutTime 0), Enable / Disable (ACCOUNTDISABLE toggled, asserting the
+  userAccountControl read), "User must change password at next logon" (pwdLastSet 0 / -1).
+  Set password… either resets (unicodePwd replaced with the quoted UTF-16LE password:
+  typed twice, or generated, shown once with copy; optionally "must change at next logon")
+  or changes the account's own password without any reset right (the old value deleted
+  and the new one added in one request; offered first when the entry is the connection's
+  identity). Both need an encrypted connection (LDAPS, StartTLS or a SASL confidentiality
+  layer): otherwise the dialog says so. After an own change the open connection binds
+  with the new password, and a saved connection that remembers it is updated on request.
+  AD's refusals in words (password policy 0000052D, wrong current password 00000056,
+  insufficient rights, not encrypted); the entry is read again afterwards.
 - **New entry…** (header, or right-click a tree node): Person, Group or Organizational
   unit templates, or any structural class plus auxiliaries; required attributes first,
   optional ones on demand, the DN built live under the parent.
@@ -128,6 +146,7 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/directory_schema.*`, `src/edit.*`: schema rules, pending edits and the modify they make, templates
 - `src/ldif.*`: LDIF read and written (content and change records), CSV export
 - `src/values.*`: what a value means: DN links, times, certificates, AD decoders
+- `src/ad_account.*`: AD account state from its attributes, the modifications of the account actions and passwords (unicodePwd), AD's errors in words; `src/session_account.cpp`: their reads
 - `src/groups.*`: nested members and memberships, cycle-safe; `src/session_groups.cpp`: their lookups
 - `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight; the RFC 4512 description parser
 - `src/compare.*`: entries keyed by relative DN, values by equality rule, attribute and subtree diffs
@@ -141,7 +160,7 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/worker.*`: a thread that runs jobs one at a time (the keyring's)
 - `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`, `src/app_info.cpp`, `src/app_compare.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import, the schema and server pages, the compare page; `src/main.cpp`: options
 - `src/dump.*`: `--dump`; `src/screenshot.*`: offscreen rendering for `--screenshot`
-- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/compare.slint`: the compare page; `ui/theme.slint`: colour, spacing and type tokens, icons;
+- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/compare.slint`: the compare page; `ui/account.slint`: AD account chips, actions and password dialog (glue in `src/app_account.cpp`); `ui/theme.slint`: colour, spacing and type tokens, icons;
   `ui/widgets.slint`: buttons, fields, segmented control, avatar, banner...
 - `ui/icons/` (Lucide, ISC) and `ui/fonts/` (Inter and JetBrains Mono, SIL OFL 1.1),
   each with its licence file
@@ -218,7 +237,8 @@ Options: `URL`, `-D binddn`, `-w password`, `-Y EXTERNAL|SCRAM-SHA-256|GSSAPI`,
 `-U user`, `-b base`, `-Z` (StartTLS), `--allow-cleartext`, `--insecure`,
 `--ca file`, `--cert file`, `--key file`, `--name tab`, `--profiles file`,
 `--connect`, `--dump`, `--dark`, and `--screenshot file.ppm [--scene
-welcome|connect|browse|search|edit|new-entry|delete] [--select dn] [--search text]` (renders offscreen;
+welcome|connect|browse|search|edit|new-entry|delete|ad-account|ad-password] [--select dn] [--search text]` (renders offscreen;
+`ad-account` and `ad-password` show a made-up Active Directory user, without a server;
 `tests/run_test_server.sh tests/screenshots.sh` makes `docs/screenshots/`).
 
 ## Tests

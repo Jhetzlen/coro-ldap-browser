@@ -2,6 +2,7 @@ import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Changes } from "theme.slint";
 import { Browser, Clipboard, AttrRow, DiffRow, NewField, Choice, ImportRow } from "state.slint";
 import { Banner, Button, Card, Checkbox, Chip, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
+import { AccountPasswordDialog } from "account.slint";
 
 // One row of the attribute list in edit mode.
 export component AttributeEditor inherits Rectangle {
@@ -1221,6 +1222,7 @@ export component Dialogs inherits Rectangle {
             if Browser.dialog == "move": MoveDialog { }
             if Browser.dialog == "delete": DeleteDialog { }
             if Browser.dialog == "password": PasswordDialog { }
+            if Browser.dialog == "ad-password": AccountPasswordDialog { }
             if Browser.dialog == "file": FileDialog { }
             if Browser.dialog == "add-attribute": AddAttributeDialog { }
             if Browser.dialog == "unsaved": UnsavedDialog { }

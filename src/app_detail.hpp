@@ -266,6 +266,16 @@ struct app::tab
 		std::vector<lost_membership> memberships{};
 	};
 	std::optional<deleted_view> deleted{};
+	// The Active Directory account of the entry shown (app_account.cpp)
+	struct account_view
+	{
+		std::string dn{};
+		account_state state{};
+		bool encrypted = false;// unicodePwd can be written
+		bool self = false;// the connection's identity
+	};
+	std::optional<account_view> account{};
+	bool account_busy = false;
 
 	live_view live{};
 	std::set<std::string> flashing{};// tree rows highlighted for a moment

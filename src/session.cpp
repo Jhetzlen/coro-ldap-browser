@@ -298,6 +298,21 @@ namespace {
 		}
 	}
 
+	// session_setup_for(*credentials) as they are when a connection opens:
+	// a password changed meanwhile (session::use_password()) is the one used.
+	auto bind_with(std::shared_ptr<const connect_params> credentials, ldap::connection &c)
+	  -> task<ldap::result<void>>
+	{
+		auto setup = session_setup_for(*credentials);
+		if (!setup) {
+			co_return std::unexpected(std::move(setup.error()));
+		}
+		if (!*setup) {
+			co_return ldap::result<void>{};
+		}
+		co_return co_await (*setup)(c);
+	}
+
 	// The entries sorted by depth: parents first, or children first.
 	template<class T> auto by_depth(std::vector<std::pair<std::size_t, T>> depth, bool deepest_first) -> std::vector<T>
 	{
@@ -419,10 +434,14 @@ auto session::open(connect_params p, std::function<void(std::string)> notice) ->
 	if (auto material = add_certificates(p, pool.connection.tls); !material) {
 		co_return ldap::fail(std::make_error_code(std::errc::invalid_argument), material.error());
 	}
-	pool.setup = std::move(*setup);
+	session s;
+	s.credentials_ = std::make_shared<connect_params>(p);
+	if (*setup) {
+		pool.setup = [credentials = s.credentials_](
+					   ldap::connection &c) { return bind_with(credentials, c); };
+	}
 	pool.max_connections = 1;// paged and VLV cookies stay on it
 	pool.acquire_timeout = std::chrono::seconds(15);
-	session s;
 	s.observer_ = std::make_unique<notices>(std::move(notice));
 	pool.observer = s.observer_.get();
 	s.client_ = std::make_unique<ldap::client>(runtime().context(), std::move(pool));

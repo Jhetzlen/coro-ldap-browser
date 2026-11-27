@@ -203,6 +203,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		load_groups(t);
 	}));
 	connect_edit_callbacks();
+	connect_account_callbacks();
 	connect_live_callbacks();
 	connect_io_callbacks();
 	connect_info_callbacks();
@@ -272,6 +273,7 @@ void app::show(const tab &t)
 	push_edit(t);
 	push_groups(t);
 	push_deleted(t);
+	push_account(t);
 	push_view(t);
 	push_live(t, true);
 	push_status(t);
@@ -549,6 +551,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 			  assign(*t->class_model, {});
 			  push_attributes(*t);
 			  push_entry(*t);
+			  load_account(t);
 			  fail(*t, e.error());
 			  return;
 		  }
@@ -584,6 +587,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  push_entry(*t);
 		  push_edit(*t);
 		  load_groups(t);
+		  load_account(t);
 		  set_status(*t, std::format("{} attributes", std::ranges::count_if(t->rows, &attribute_row::first)));
 	  });
 }

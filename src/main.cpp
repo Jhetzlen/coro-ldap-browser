@@ -53,7 +53,7 @@ struct options
 				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
 				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|edit|new-entry|delete] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|edit|new-entry|delete|ad-account|ad-password] "
 				 "[--select dn] [--search text] [--tabs N] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
@@ -210,6 +210,25 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 			  },
 			  "Staging");
 		} };
+	}
+	if (o.scene == "ad-account" || o.scene == "ad-password") {
+		// An Active Directory user, made up (no server): its account state,
+		// in edit mode its actions; "ad-password" opens Set password with a
+		// generated one.
+		std::vector<step> steps{
+			[&a] { a.show_account_demo(); },
+			[&a] { a.window()->global<Browser>().invoke_edit_toggled(); },
+		};
+		if (o.scene == "ad-password") {
+			steps.emplace_back([&a] {
+				a.window()->global<Browser>().invoke_open_dialog("password", "");
+				const auto &account = a.window()->global<Account>();
+				account.set_generate(true);
+				account.invoke_regenerate();
+				account.set_must_change_next(true);
+			});
+		}
+		return steps;
 	}
 	if (o.scene == "form") {
 		// The form filled in from the command line, not submitted.
