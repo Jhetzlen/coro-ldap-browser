@@ -31,6 +31,9 @@ shoot edit --scene edit --select "$photo"
 shoot new-entry --scene new-entry --select "ou=people,dc=example,dc=org"
 shoot delete-confirm --scene delete --select "ou=groups,dc=example,dc=org"
 shoot add-to-group --scene add-to-group --select "$photo" --search "eng"
+shoot results-table --scene results-table --search "martin"
+# reports.png and report-ad.png show Active Directory: made against a fake AD server, not slapd.
+shoot report-ppolicy --scene report --search "Passwords expired"
 cat >> "$profiles" <<CONF
 
 [profile]
