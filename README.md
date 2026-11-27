@@ -242,8 +242,46 @@ The script checks every import with `dumpbin`, refuses Debug builds and Debug ru
 and starts the packaged exe once headless (`--screenshot`). `-Test` also builds the
 tests and runs ctest first; `-CoroLdapSourceDir <path>` builds a local coro-ldap
 (`FETCHCONTENT_SOURCE_DIR_CORO_LDAP`) instead of fetching v0.3.0; `-SkipSmokeTest`,
-`-Clean`, `-VsInstallDir` and `-BuildDir` adjust the rest. The
-executables are not signed: endpoint protection may block them outside an allowed folder.
+`-Clean`, `-VsInstallDir` and `-BuildDir` adjust the rest.
+
+#### Code signing
+
+Without `-Sign` the executables are not signed. With it, the script Authenticode-signs the
+packaged `coro-ldap-browser.exe` (both flavours) and, in the `dlls` flavour, our own DLLs
+(`jhetz_ldap*`, `boost_capy*`, `boost_corosio*`; third-party DLLs are left alone, and a DLL
+that already has a valid signature is skipped). It uses `signtool.exe` from the Windows SDK
+(installed with Visual Studio's C++ workload), a SHA-256 file digest and an RFC 3161
+timestamp, signs before the smoke test and the zip, and fails the package unless
+`signtool verify /pa` accepts every signed file.
+
+```powershell
+# a certificate in Cert:\CurrentUser\My or Cert:\LocalMachine\My (also hardware tokens / EV)
+pwsh -File scripts/package-windows.ps1 -Flavor dlls -Sign -CertThumbprint <sha1-thumbprint>
+
+# a .pfx file: the password is read from this variable only, never a parameter, never printed
+$env:CORO_LDAP_BROWSER_PFX_PASSWORD = '...'
+pwsh -File scripts/package-windows.ps1 -Flavor static -Sign -PfxPath C:\keys\codesign.pfx
+```
+
+`-TimestampUrl` replaces the default `http://timestamp.digicert.com` (any RFC 3161 server;
+needs network access). `-AllowUntrustedRoot` is for testing with a self-signed certificate
+(`New-SelfSignedCertificate -Type CodeSigningCert -CertStoreLocation Cert:\CurrentUser\My`):
+it only checks each file carries an intact, timestamped signature by that certificate whose
+chain fails on nothing but the untrusted root. Never ship such a build.
+
+Certificates that work: a code-signing certificate (EKU "Code Signing") from a public CA,
+either **OV** (organisation validated) or **EV** (extended validation, on a hardware token
+or cloud HSM), or **Azure Trusted Signing** (Microsoft's managed service; sign with its
+signtool dlib instead of this script's certificate options). EV and Azure Trusted Signing
+build SmartScreen reputation fastest; an OV-signed build starts with little reputation that
+grows with downloads. A self-signed certificate is trusted by nobody else.
+
+Signing helps but does not guarantee that Bitdefender or another antivirus will not flag
+or block a new build: heuristics and reputation still apply to every new binary. In a
+managed Bitdefender GravityZone environment the reliable path is to submit the file to
+Bitdefender as a false positive and/or have the administrator allow-list it, preferably
+by its signing certificate (so later builds signed with the same certificate are allowed
+too) rather than by file hash or folder.
 
 ## Run
 
