@@ -100,6 +100,8 @@ namespace {
 			c.username = std::move(value);
 		} else if (key == "authz_id") {
 			c.authz_id = std::move(value);
+		} else if (key == "ntlm_channel_binding") {
+			c.channel_binding = value == "none" ? ntlm_binding::none : ntlm_binding::automatic;
 		} else if (key == "allow_cleartext") {
 			c.allow_cleartext_passwords = flag;
 		} else if (key == "verify_certificate") {
@@ -205,6 +207,7 @@ auto save_profiles(const std::filesystem::path &file, const std::vector<profile>
 			line("bind_dn", c.bind_dn);
 			line("username", c.username);
 			line("authz_id", c.authz_id);
+			line("ntlm_channel_binding", c.channel_binding == ntlm_binding::none ? "none" : "automatic");
 			line("allow_cleartext", c.allow_cleartext_passwords ? "1" : "0");
 			line("verify_certificate", c.verify_certificate ? "1" : "0");
 			line("ca_file", c.ca_file);

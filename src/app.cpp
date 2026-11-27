@@ -1066,6 +1066,7 @@ auto app::read_form() const -> connect_params
 		.username = to_string(b.get_form_username()),
 		.authz_id = to_string(b.get_form_authz_id()),
 		.password = to_string(b.get_form_password()),
+		.channel_binding = b.get_form_ntlm_binding() == 1 ? ntlm_binding::none : ntlm_binding::automatic,
 		.allow_cleartext_passwords = b.get_form_allow_cleartext(),
 		.verify_certificate = b.get_form_verify(),
 		.ca_file = ca_key == file_key ? to_string(b.get_form_ca_file()) : std::string(),
@@ -1090,6 +1091,7 @@ void app::fill_form(const connect_params &p, std::string_view name)
 	b.set_form_username(slint::SharedString(p.username));
 	b.set_form_authz_id(slint::SharedString(p.authz_id));
 	b.set_form_password(slint::SharedString(p.password));
+	b.set_form_ntlm_binding(static_cast<int>(p.channel_binding));
 	b.set_form_allow_cleartext(p.allow_cleartext_passwords);
 	b.set_form_verify(p.verify_certificate);
 	b.set_form_ca_file(slint::SharedString(p.ca_file));

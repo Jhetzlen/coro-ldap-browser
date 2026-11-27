@@ -272,6 +272,9 @@ namespace {
 				options.require_tls = false;
 				options.security_layer = ldap::sasl_protection::confidentiality;
 			}
+			if (p.channel_binding == ntlm_binding::none) {
+				options.channel_binding = ldap::ntlm_channel_binding::none;
+			}
 			return std::make_unique<ldap::sasl_ntlm>(p.username, p.password, std::move(options));
 		}
 		case auth_method::gssapi:

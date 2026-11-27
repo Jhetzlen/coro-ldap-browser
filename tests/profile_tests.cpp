@@ -82,6 +82,14 @@ TEST_CASE("profiles round-trip and never hold a password")
 		  .remember_password = true,
 		},
 		{
+		  .name = "AD",
+		  .params = { .security = transport::ldaps,
+			.host = "dc1.corp.example.com",
+			.auth = auth_method::ntlm,
+			.username = "CORP\\jdoe",
+			.channel_binding = ntlm_binding::none },
+		},
+		{
 		  .name = "socket\nwith newline",
 		  .params = { .security = transport::ldapi,
 			.host = "/run/slapd/ldapi",
@@ -104,7 +112,7 @@ TEST_CASE("profiles round-trip and never hold a password")
 #endif
 
 	const auto loaded = load_profiles(file);
-	REQUIRE(loaded.size() == 2);
+	REQUIRE(loaded.size() == 3);
 	CHECK(loaded[0].name == "Prüfung «prod»");
 	CHECK(loaded[0].remember_password);
 	CHECK(loaded[0].params.security == transport::start_tls);
@@ -113,10 +121,14 @@ TEST_CASE("profiles round-trip and never hold a password")
 	CHECK(loaded[0].params.bind_dn == "cn=Jürgen Müller,dc=example,dc=org");
 	CHECK(loaded[0].params.password.empty());
 	CHECK(loaded[0].params.ca_file == "/etc/ssl/ca.pem");
-	CHECK(loaded[1].name == "socket\nwith newline");
-	CHECK(loaded[1].params.security == transport::ldapi);
-	CHECK(loaded[1].params.auth == auth_method::external);
-	CHECK_FALSE(loaded[1].params.verify_certificate);
+	CHECK(loaded[0].params.channel_binding == ntlm_binding::automatic);
+	CHECK(loaded[1].params.auth == auth_method::ntlm);
+	CHECK(loaded[1].params.username == "CORP\\jdoe");
+	CHECK(loaded[1].params.channel_binding == ntlm_binding::none);
+	CHECK(loaded[2].name == "socket\nwith newline");
+	CHECK(loaded[2].params.security == transport::ldapi);
+	CHECK(loaded[2].params.auth == auth_method::external);
+	CHECK_FALSE(loaded[2].params.verify_certificate);
 	CHECK(load_profiles(file.parent_path() / "missing.conf").empty());
 	std::filesystem::remove_all(file.parent_path());
 }

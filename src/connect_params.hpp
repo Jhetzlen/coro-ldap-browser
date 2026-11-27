@@ -28,6 +28,12 @@ enum class auth_method : std::uint8_t {
 	gssapi,// SASL GSSAPI, if coro-ldap was built with it; last, so the form can leave it out
 };
 
+// NTLM over TLS: MsvAvChannelBindings (sasl_ntlm_options::channel_binding).
+enum class ntlm_binding : std::uint8_t {
+	automatic,// tls-server-end-point, coro-ldap's default
+	none,// no MsvAvChannelBindings, for diagnosing a DC that refuses them
+};
+
 struct connect_params
 {
 	transport security = transport::plain;
@@ -40,6 +46,7 @@ struct connect_params
 	std::string username{};// SCRAM user name, GSSAPI principal (empty: default)
 	std::string authz_id{};// SASL; empty: the authenticated identity
 	std::string password{};// simple, SCRAM
+	ntlm_binding channel_binding = ntlm_binding::automatic;// NTLM over TLS
 	bool allow_cleartext_passwords = false;
 	bool verify_certificate = true;
 	std::string ca_file{};// empty: the system store
