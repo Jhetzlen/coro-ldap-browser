@@ -18,11 +18,12 @@ namespace {
 	  { transport::ldapi, "ldapi" },
 	} };
 
-	constexpr std::array<std::pair<auth_method, std::string_view>, 5> methods{ {
+	constexpr std::array<std::pair<auth_method, std::string_view>, 6> methods{ {
 	  { auth_method::anonymous, "anonymous" },
 	  { auth_method::simple, "simple" },
 	  { auth_method::external, "external" },
 	  { auth_method::scram, "scram-sha-256" },
+	  { auth_method::ntlm, "ntlm" },
 	  { auth_method::gssapi, "gssapi" },
 	} };
 
@@ -105,6 +106,10 @@ namespace {
 			c.verify_certificate = flag;
 		} else if (key == "ca_file") {
 			c.ca_file = std::move(value);
+		} else if (key == "ca_store") {
+			c.ca_store = std::move(value);
+		} else if (key == "cert_store") {
+			c.cert_store = std::move(value);
 		} else if (key == "cert_file") {
 			c.cert_file = std::move(value);
 		} else if (key == "key_file") {
@@ -123,8 +128,17 @@ auto default_profiles_path() -> std::filesystem::path
 	// NOLINTBEGIN(concurrency-mt-unsafe): nothing calls setenv
 	const char *config = std::getenv("XDG_CONFIG_HOME");
 	const char *home = std::getenv("HOME");
+#ifdef _WIN32
+	// Windows sets neither variable: %APPDATA% (the roaming profile) instead of the current directory.
+	const char *appdata = std::getenv("APPDATA");
+#endif
 	// NOLINTEND(concurrency-mt-unsafe)
 	std::filesystem::path base;
+#ifdef _WIN32
+	if ((config == nullptr || *config == '\0') && appdata != nullptr && *appdata != '\0') {
+		return std::filesystem::path(appdata) / "coro-ldap-browser" / "profiles.conf";
+	}
+#endif
 	if (config != nullptr && *config != '\0') {
 		base = config;
 	} else if (home != nullptr) {
@@ -188,6 +202,8 @@ auto save_profiles(const std::filesystem::path &file, const std::vector<profile>
 			line("allow_cleartext", c.allow_cleartext_passwords ? "1" : "0");
 			line("verify_certificate", c.verify_certificate ? "1" : "0");
 			line("ca_file", c.ca_file);
+			line("ca_store", c.ca_store);
+			line("cert_store", c.cert_store);
 			line("cert_file", c.cert_file);
 			line("key_file", c.key_file);
 			line("base_dn", c.base_dn);

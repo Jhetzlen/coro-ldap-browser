@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "coro_ldap_browser",
+  "project_id": "d9e33e6b-30ae-4550-a7e4-d40ec8c53c85"
+}

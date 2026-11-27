@@ -1,7 +1,8 @@
 // The UI thread's side of the browser: one tab per connection, each with its
-// own session and worker thread, plus the connect form and saved profiles.
-// LDAP and secret-store calls run on worker threads; their results come back
-// through slint::invoke_from_event_loop.
+// own session, plus the connect form and saved profiles. Every tab's LDAP
+// calls are coroutines on the app's one I/O thread (runtime.hpp), the
+// secret-store calls on a worker thread of their own; their results come
+// back through slint::invoke_from_event_loop.
 #pragma once
 
 #include "app.h"
@@ -10,6 +11,7 @@
 #include "ldif.hpp"
 #include "live_feed.hpp"
 #include "profiles.hpp"
+#include "cert_store.hpp"
 #include "secret_store.hpp"
 #include "session.hpp"
 #include "worker.hpp"
@@ -180,18 +182,60 @@ class app
 	void select_profile(int index);
 	void open_profile(int index);
 	void delete_profile(int index);
-	void save_profile(const std::shared_ptr<tab> &t, const connect_params &p, std::string name, bool remember);
+	void save_profile(
+	  const std::shared_ptr<tab> &t, const std::string &previous, const connect_params &p, std::string name, bool remember);
+	// Saves `p` as `name` in place of the saved connection named `previous`
+	// (a rename), else of the one named `name`, else as a new one; the
+	// password goes to the secret store when remembered and given.
+	[[nodiscard]] auto store_profile(const std::string &previous,
+	  const connect_params &p,
+	  const std::string &name,
+	  bool remember,
+	  std::function<void(std::string)> secret_failed) -> std::expected<void, std::string>;
+	// The form's Save and Delete for a saved connection.
+	void save_form_profile();
+	void delete_form_profile();
 	void push_profiles();
+	// A sidebar row: show its open connection, or reconnect its saved one.
+	void sidebar_selected(int row);
+	void sidebar_activated(int row);
+	// A plain ldap:// connection, encrypted in place: StartTLS, else LDAPS on
+	// 636 when it uses the default port; a saved connection is updated.
+	void upgrade_tls(const std::shared_ptr<tab> &t);
+	// The tab's connection was lost: a new session after a backoff delay,
+	// again until it works or is refused; then the view reloads.
+	void schedule_reconnect(const std::shared_ptr<tab> &t, std::string why);
+	void reconnect_tab(const std::shared_ptr<tab> &t);
+	// The session pool's reconnection news, to the tab's status line.
+	[[nodiscard]] auto notices_for(const std::shared_ptr<tab> &t) -> std::function<void(std::string)>;
+	void sidebar_closed(int row);
+	// Connects the saved connection straight away, with its remembered
+	// password; the form, filled in, when one is missing or connecting fails.
+	void reconnect(int index);
+	void connect_saved(int index, std::string password);
+	// The certificate dropdowns: the stores and personal certificates, read
+	// on a worker whenever the form opens, and the choices built from them.
+	void load_certificates();
+	void push_certificate_choices();
 
 	slint::ComponentHandle<AppWindow> ui_;
 	std::filesystem::path profiles_file_;
 	std::vector<profile> profiles_;
 	std::vector<std::shared_ptr<tab>> tabs_;
 	std::shared_ptr<tab> connecting_;
+	// connecting_ started from the sidebar, not the form: on failure, show the form.
+	bool reconnecting_ = false;
 	int active_ = -1;
 	int form_generation_ = 0;
 	std::shared_ptr<slint::VectorModel<ConnectionInfo>> tab_model_;
+	std::shared_ptr<slint::VectorModel<ConnectionInfo>> sidebar_model_ =
+	  std::make_shared<slint::VectorModel<ConnectionInfo>>();
 	std::shared_ptr<slint::VectorModel<ProfileCard>> profile_model_;
+	std::vector<trust_store> trust_stores_;
+	std::vector<client_certificate> client_certificates_;
+	bool certificates_loaded_ = false;
+	std::shared_ptr<slint::VectorModel<DropChoice>> ca_choices_ = std::make_shared<slint::VectorModel<DropChoice>>();
+	std::shared_ptr<slint::VectorModel<DropChoice>> cert_choices_ = std::make_shared<slint::VectorModel<DropChoice>>();
 	std::shared_ptr<slint::VectorModel<slint::SharedString>> tab_titles_ =
 	  std::make_shared<slint::VectorModel<slint::SharedString>>();
 
@@ -218,8 +262,6 @@ class app
 	std::vector<ldif_record> import_records_{};
 	std::shared_ptr<slint::VectorModel<ImportRow>> import_model_ = std::make_shared<slint::VectorModel<ImportRow>>();
 	int import_generation_ = 0;
-	// Closed tabs' backends, released off the UI thread.
-	std::vector<std::jthread> closers_;
 	// Touched only on secrets_worker_.
 	std::unique_ptr<secret_store> secrets_;
 	int secret_jobs_ = 0;

@@ -1,5 +1,6 @@
 // Writes against the slapd of tests/run_test_server.sh, each test in a
 // sandbox OU it removes; skipped without the server.
+#include "blocking_session.hpp"
 #include "edit.hpp"
 #include "session.hpp"
 
@@ -45,7 +46,7 @@ auto as(std::string dn, std::string password) -> connect_params
 class sandbox
 {
   public:
-	sandbox(session &s, std::string_view name) : s_(s), dn_(std::format("ou={},dc=example,dc=org", name))
+	sandbox(blocking_session &s, std::string_view name) : s_(s), dn_(std::format("ou={},dc=example,dc=org", name))
 	{
 		clear();
 		REQUIRE(s_.add(dn_,
@@ -75,7 +76,7 @@ class sandbox
 		}
 	}
 
-	session &s_;
+	blocking_session &s_;
 	std::string dn_;
 };
 
@@ -83,7 +84,7 @@ class sandbox
 
 TEST_CASE("modify adds, replaces and deletes values, UTF-8 and binary")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	REQUIRE(s->schema() != nullptr);
 	sandbox box(*s, "sandbox-modify");
@@ -127,8 +128,8 @@ TEST_CASE("modify adds, replaces and deletes values, UTF-8 and binary")
 
 TEST_CASE("an assertion on entryCSN catches a concurrent change")
 {
-	auto a = session::open(admin());
-	auto b = session::open(admin());
+	auto a = blocking_session::open(admin());
+	auto b = blocking_session::open(admin());
 	REQUIRE(a);
 	REQUIRE(b);
 	sandbox box(*a, "sandbox-conflict");
@@ -157,25 +158,25 @@ TEST_CASE("an assertion on entryCSN catches a concurrent change")
 
 TEST_CASE("password modify, then bind with the new password")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	sandbox box(*s, "sandbox-password");
 	const auto dn = box.person("Pass Word");
 	auto set = s->set_password(dn, "n3w-Pässwörd");
 	REQUIRE(set);
 	CHECK_FALSE(*set);
-	CHECK(session::open(as(dn, "n3w-Pässwörd")));
-	CHECK_FALSE(session::open(as(dn, "old")));
+	CHECK(blocking_session::open(as(dn, "n3w-Pässwörd")));
+	CHECK_FALSE(blocking_session::open(as(dn, "old")));
 
 	auto generated = s->set_password(dn, "");
 	REQUIRE(generated);
 	REQUIRE(*generated);
-	CHECK(session::open(as(dn, **generated)));
+	CHECK(blocking_session::open(as(dn, **generated)));
 }
 
 TEST_CASE("add from each template")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	sandbox box(*s, "sandbox-add");
 	const auto person = child_dn("uid", "mdupont", box.dn());
@@ -208,7 +209,7 @@ TEST_CASE("add from each template")
 
 TEST_CASE("rename and move")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	sandbox box(*s, "sandbox-rename");
 	const auto dn = box.person("Old Name");
@@ -232,7 +233,7 @@ TEST_CASE("rename and move")
 
 TEST_CASE("delete a leaf, then a subtree leaves first")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	sandbox box(*s, "sandbox-delete");
 	const auto leaf = box.person("Leaf");
@@ -267,7 +268,7 @@ TEST_CASE("delete a leaf, then a subtree leaves first")
 
 TEST_CASE("a limited bind is refused writes in a human message")
 {
-	auto s = session::open(as("uid=jdoe,ou=people,dc=example,dc=org", env("BROWSER_TEST_SCRAM_PASSWORD")));
+	auto s = blocking_session::open(as("uid=jdoe,ou=people,dc=example,dc=org", env("BROWSER_TEST_SCRAM_PASSWORD")));
 	REQUIRE(s);
 	auto read = s->read("uid=jdoe,ou=people,dc=example,dc=org");
 	REQUIRE(read);

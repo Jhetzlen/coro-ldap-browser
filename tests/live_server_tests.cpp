@@ -1,5 +1,6 @@
 // The live feed against the slapd of tests/run_test_server.sh (syncprov):
 // a second session writes, the feed reports; skipped without the server.
+#include "blocking_session.hpp"
 #include "edit.hpp"
 #include "live_feed.hpp"
 #include "session.hpp"
@@ -110,7 +111,7 @@ auto change(const live_event &e, std::string_view name) -> const attribute_chang
 	return it != e.changes.end() ? &*it : nullptr;
 }
 
-auto unit(session &s, std::string_view name) -> std::string
+auto unit(blocking_session &s, std::string_view name) -> std::string
 {
 	const auto dn = std::format("ou={},dc=example,dc=org", name);
 	if (auto all = s.subtree(dn)) {
@@ -121,7 +122,7 @@ auto unit(session &s, std::string_view name) -> std::string
 	return dn;
 }
 
-auto add_person(session &s, std::string_view cn, std::string_view parent) -> std::string
+auto add_person(blocking_session &s, std::string_view cn, std::string_view parent) -> std::string
 {
 	const auto dn = child_dn("cn", cn, parent);
 	REQUIRE(s.add(dn,
@@ -130,7 +131,7 @@ auto add_person(session &s, std::string_view cn, std::string_view parent) -> std
 	return dn;
 }
 
-void set_mail(session &s, const std::string &dn, std::string_view mail)
+void set_mail(blocking_session &s, const std::string &dn, std::string_view mail)
 {
 	auto read = s.read(dn);
 	REQUIRE(read);
@@ -148,7 +149,7 @@ void set_mail(session &s, const std::string &dn, std::string_view mail)
 TEST_CASE("syncrepl: adds, modifies, renames and deletes from another session, with diffs")
 {
 	const auto p = admin();
-	auto writer = session::open(p);
+	auto writer = blocking_session::open(p);
 	REQUIRE(writer);
 	const auto base = unit(*writer, "sandbox-live");
 
@@ -195,7 +196,7 @@ TEST_CASE("syncrepl: adds, modifies, renames and deletes from another session, w
 TEST_CASE("syncrepl: a restarted feed resumes from its cookie and reports what changed meanwhile")
 {
 	const auto p = admin();
-	auto writer = session::open(p);
+	auto writer = blocking_session::open(p);
 	REQUIRE(writer);
 	const auto base = unit(*writer, "sandbox-resume");
 	const auto kept = add_person(*writer, "Kept", base);

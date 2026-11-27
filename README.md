@@ -26,8 +26,9 @@ connection has its own tree, search and entry view. C++23 with the
 - **Saved connections** in `~/.config/coro-ldap-browser/profiles.conf` (no password).
   "Remember the password" puts it in the system keyring (Secret Service on Linux,
   Credential Manager on Windows); without one, it is not saved anywhere.
-- **Connections side by side**: each has its own session and worker thread, so a
-  slow server never holds up another one or the window. Closing one disconnects it.
+- **Connections side by side**: each has its own session; all of them share one
+  I/O thread, where their calls are coroutines, so a slow server never holds up
+  another one or the window. Closing one disconnects it.
 - **Tree**: loaded on expand, a spinner per loading node, arrow keys
   (↑↓ move, → expand, ← collapse or go to the parent, Enter toggles), Refresh (F5).
   Large containers come 1000 children at a time with a "Show more · 1000 of 50000 loaded"
@@ -133,10 +134,11 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/schema_catalog.*`: the schema browser's model; `src/server_info.*`: root DSE and cn=Monitor, OID names; `src/session_info.cpp`: their reads
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
 - `src/live.*`: the live feed's model: entry cache and diffs, syncrepl and DirSync trackers, filter, JSON
-- `src/live_feed.*`: the live feed's thread and connection, reconnecting with backoff
-- `src/session.*`: the LDAP calls over `ldap::sync::connection`, friendly errors
+- `src/live_feed.*`: the live feed's coroutine and connection, reconnecting with backoff
+- `src/session.*`: the LDAP calls, coroutines over `ldap::client` (a pool of one connection), friendly errors
+- `src/runtime.*`: the one io_context and I/O thread every session and live feed runs on
 - `src/profiles.*`, `src/secret_store*`: saved connections and the keyring
-- `src/worker.*`: a thread that runs jobs one at a time
+- `src/worker.*`: a thread that runs jobs one at a time (the keyring's)
 - `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`, `src/app_info.cpp`, `src/app_compare.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import, the schema and server pages, the compare page; `src/main.cpp`: options
 - `src/dump.*`: `--dump`; `src/screenshot.*`: offscreen rendering for `--screenshot`
 - `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/compare.slint`: the compare page; `ui/theme.slint`: colour, spacing and type tokens, icons;
@@ -145,12 +147,14 @@ connection has its own tree, search and entry view. C++23 with the
   each with its licence file
 - `tests/`: Catch2 tests, and `run_test_server.sh` for a throwaway slapd
 
-The Slint event loop owns the main thread. Every tab has a worker thread for
-its LDAP calls, and one more thread talks to the keyring; results come back
-with `slint::invoke_from_event_loop`. A closed tab's worker is joined on a
-thread of its own. A running live feed has a thread and
-connection of its own; stopping closes the connection, and that thread too is joined
-off the UI thread.
+The Slint event loop owns the main thread. Every LDAP call of every tab is a
+coroutine on coro-ldap's async client, all on one io_context run by one I/O
+thread (`src/runtime.*`), however many tabs are open; one more thread talks
+to the keyring. Results come back with `slint::invoke_from_event_loop`. A
+tab's jobs run one at a time, in order, on its own connection pool; closing a
+tab cancels them (its stop token) and its session ends on the I/O thread,
+without the UI waiting. A running live feed is a coroutine there too, with a
+connection of its own; stopping cancels its search or wait.
 
 ## Build
 
@@ -165,9 +169,41 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build -j6
 ```
 
-coro-ldap comes from `../coro-ldap` if that checkout exists
-(`-DCORO_LDAP_SOURCE_DIR=...` to change it), else from GitHub (tag v0.1.0).
+coro-ldap 0.3 is an external library: an installed copy when `find_package(jhetz_ldap 0.3)`
+finds one (`-DCMAKE_PREFIX_PATH=...`), else the v0.3.0 release fetched from GitHub. To build
+against a local checkout instead, use FetchContent's override:
+`-DFETCHCONTENT_SOURCE_DIR_CORO_LDAP=/path/to/coro-ldap`.
 `-DBROWSER_BUILD_GUI=OFF` builds only the model layer and its tests, without Slint.
+
+### Packaging on Windows
+
+Needs Visual Studio 2022 with the C++ tools (its bundled vcpkg, CMake and Ninja) and
+Rust (rustup, `stable-x86_64-pc-windows-msvc`). From any PowerShell:
+
+```powershell
+pwsh -File scripts/package-windows.ps1 -Flavor dlls     # exe + DLLs + VC++ runtime DLLs
+pwsh -File scripts/package-windows.ps1 -Flavor static   # one self-contained exe
+```
+
+Each run makes a Release build in `build/pkg-<flavor>` (ICU and OpenSSL from vcpkg,
+`packaging/windows/vcpkg.json`, installed in `build/vcpkg_installed/<triplet>`; coro-ldap and
+Slint at the versions pinned above) and writes `build/dist/coro-ldap-browser-<version>-win64-<flavor>/`
+and its `.zip`.
+
+- `dlls`: the executable, every DLL it imports (Slint, coro-ldap, Capy, Corosio, ICU,
+  OpenSSL and its legacy provider) and the VC++ runtime DLLs they need, copied from
+  Visual Studio's redist folder: runs without the VC++ Redistributable installed.
+- `static`: `/MT` throughout (`CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`, Rust with
+  `+crt-static`), vcpkg's `x64-windows-static` ICU (its data inside the exe) and
+  OpenSSL, Slint as a static library. It imports only Windows system DLLs; the
+  `dumpbin /dependents` output is saved next to the package.
+
+The script checks every import with `dumpbin`, refuses Debug builds and Debug runtimes,
+and starts the packaged exe once headless (`--screenshot`). `-Test` also builds the
+tests and runs ctest first; `-CoroLdapSourceDir <path>` builds a local coro-ldap
+(`FETCHCONTENT_SOURCE_DIR_CORO_LDAP`) instead of fetching v0.3.0; `-SkipSmokeTest`,
+`-Clean`, `-VsInstallDir` and `-BuildDir` adjust the rest. The
+executables are not signed: endpoint protection may block them outside an allowed folder.
 
 ## Run
 

@@ -1,0 +1,7 @@
+{
+  "name": "coro-ldap-browser-windows",
+  "version-string": "0",
+  "description": "Native dependencies of the Windows packages (scripts/package-windows.ps1)",
+  "dependencies": ["icu", "openssl"],
+  "builtin-baseline": "054bd01bec7f31492ec9ac063740cc984a0fe59e"
+}

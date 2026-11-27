@@ -1,14 +1,20 @@
 // Against the slapd of tests/run_test_server.sh; skipped without it.
+#include "blocking_session.hpp"
 #include "dump.hpp"
 #include "session.hpp"
-#include "worker.hpp"
+#include "runtime.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -75,8 +81,9 @@ auto has(const std::vector<tree_child> &children, std::string_view dn) -> const 
 class silent_server
 {
   public:
-	silent_server() : fd_(::socket(AF_INET, SOCK_STREAM, 0))
+	silent_server() : fd_(open_socket())
 	{
+		REQUIRE(fd_ != invalid);
 		sockaddr_in a{};
 		a.sin_family = AF_INET;
 		a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -94,14 +101,33 @@ class silent_server
 	// Resets the connections waiting in the backlog.
 	void close()
 	{
-		if (fd_ >= 0) {
+		if (fd_ != invalid) {
+#ifdef _WIN32
+			::closesocket(fd_);
+#else
 			::close(fd_);
-			fd_ = -1;
+#endif
+			fd_ = invalid;
 		}
 	}
 
   private:
-	int fd_;
+#ifdef _WIN32
+	using socket_t = SOCKET;
+	using socklen_t = int;
+	static constexpr socket_t invalid = INVALID_SOCKET;
+	static auto open_socket() -> socket_t
+	{
+		WSADATA data;
+		::WSAStartup(MAKEWORD(2, 2), &data);// reference-counted; balanced by process exit
+		return ::socket(AF_INET, SOCK_STREAM, 0);
+	}
+#else
+	using socket_t = int;
+	static constexpr socket_t invalid = -1;
+	static auto open_socket() -> socket_t { return ::socket(AF_INET, SOCK_STREAM, 0); }
+#endif
+	socket_t fd_;
 	int port_ = 0;
 };
 
@@ -109,7 +135,7 @@ class silent_server
 
 TEST_CASE("session reads the naming contexts from the root DSE")
 {
-	auto s = session::open(server());
+	auto s = blocking_session::open(server());
 	REQUIRE(s);
 	CHECK(s->roots() == std::vector<std::string>{ "dc=example,dc=org" });
 }
@@ -118,7 +144,7 @@ TEST_CASE("session lists children with hasSubordinates")
 {
 	auto p = admin();
 	p.base_dn = "dc=example,dc=org";
-	auto s = session::open(p);
+	auto s = blocking_session::open(p);
 	REQUIRE(s);
 	auto children = s->children("dc=example,dc=org");
 	REQUIRE(children);
@@ -134,7 +160,7 @@ TEST_CASE("session lists children with hasSubordinates")
 
 TEST_CASE("session reads UTF-8 and binary values")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	auto e = s->read("cn=Jürgen Müller,ou=people,dc=example,dc=org");
 	REQUIRE(e);
@@ -163,7 +189,7 @@ TEST_CASE("session reads UTF-8 and binary values")
 
 TEST_CASE("session searches with a UTF-8 filter")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	auto hits = s->search("dc=example,dc=org", ldap::search_scope::whole_subtree, "(sn=müller)");
 	REQUIRE(hits);
@@ -186,7 +212,7 @@ TEST_CASE("session searches with a UTF-8 filter")
 
 TEST_CASE("session errors read as one sentence")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	auto missing = s->read("cn=nobody,dc=example,dc=org");
 	REQUIRE_FALSE(missing);
@@ -196,7 +222,7 @@ TEST_CASE("session errors read as one sentence")
 
 	auto p = admin();
 	p.password = "wrong";
-	auto refused = session::open(p);
+	auto refused = blocking_session::open(p);
 	REQUIRE_FALSE(refused);
 	CHECK(explain(refused.error()).summary == "Invalid credentials: check the bind DN and password");
 
@@ -205,7 +231,7 @@ TEST_CASE("session errors read as one sentence")
 	p.host = "127.0.0.1";
 	p.port = std::to_string(closed.port());
 	closed.close();
-	auto nobody = session::open(p);
+	auto nobody = blocking_session::open(p);
 	REQUIRE_FALSE(nobody);
 	CHECK(explain(nobody.error()).summary == "Connection refused: no LDAP server listens at that address");
 }
@@ -214,7 +240,7 @@ TEST_CASE("session refuses a cleartext password unless allowed")
 {
 	auto p = admin();
 	p.allow_cleartext_passwords = false;
-	auto s = session::open(p);
+	auto s = blocking_session::open(p);
 	REQUIRE_FALSE(s);
 	CHECK(s.error().code == ldap::client_errc::tls_required);
 }
@@ -227,17 +253,17 @@ TEST_CASE("session binds over StartTLS and ldaps, verifying the certificate")
 		p.bind_dn = env("BROWSER_TEST_BIND_DN");
 		p.password = env("BROWSER_TEST_PASSWORD");
 		REQUIRE(validate(p).ok());
-		auto s = session::open(p);
+		auto s = blocking_session::open(p);
 		REQUIRE(s);
 		CHECK(s->read("dc=example,dc=org"));
 	}
 	auto untrusted = tls(transport::ldaps);
 	untrusted.ca_file.clear();
-	auto refused = session::open(untrusted);
+	auto refused = blocking_session::open(untrusted);
 	REQUIRE_FALSE(refused);
 	CHECK(explain(refused.error()).summary.starts_with("TLS failure"));
 	untrusted.verify_certificate = false;
-	CHECK(session::open(untrusted));
+	CHECK(blocking_session::open(untrusted));
 }
 
 TEST_CASE("session binds with SASL EXTERNAL over TLS and ldapi")
@@ -247,13 +273,13 @@ TEST_CASE("session binds with SASL EXTERNAL over TLS and ldapi")
 	p.cert_file = env("BROWSER_TEST_CLIENT_CERT");
 	p.key_file = env("BROWSER_TEST_CLIENT_KEY");
 	REQUIRE(validate(p).ok());
-	CHECK(session::open(p));
+	CHECK(blocking_session::open(p));
 
 	connect_params local{
 		.security = transport::ldapi, .host = env("BROWSER_TEST_LDAPI"), .auth = auth_method::external
 	};
 	REQUIRE(validate(local).ok());
-	auto s = session::open(local);
+	auto s = blocking_session::open(local);
 	REQUIRE(s);
 	CHECK(s->roots() == std::vector<std::string>{ "dc=example,dc=org" });
 }
@@ -265,17 +291,17 @@ TEST_CASE("session binds with SASL SCRAM-SHA-256")
 	p.username = env("BROWSER_TEST_SCRAM_USER");
 	p.password = env("BROWSER_TEST_SCRAM_PASSWORD");
 	REQUIRE(validate(p).ok());
-	auto s = session::open(p);
+	auto s = blocking_session::open(p);
 	if (!s) {
 		FAIL(explain(s.error()).details);
 	}
 	p.password = "wrong";
-	auto refused = session::open(p);
+	auto refused = blocking_session::open(p);
 	REQUIRE_FALSE(refused);
 	CHECK(explain(refused.error()).summary == "Invalid credentials: check the bind DN and password");
 }
 
-TEST_CASE("sessions on their own workers progress independently")
+TEST_CASE("sessions on the one I/O thread progress independently")
 {
 	silent_server hanging;
 	auto slow = server();
@@ -285,25 +311,36 @@ TEST_CASE("sessions on their own workers progress independently")
 	bad.password = "wrong";
 	const auto good = admin();
 
-	worker a;
-	worker b;
-	worker c;
 	std::promise<bool> slow_done;
 	std::promise<std::string> bad_done;
 	std::promise<std::size_t> good_done;
-	a.post([&] { slow_done.set_value(session::open(slow).has_value()); });
-	b.post([&] {
-		auto s = session::open(bad);
-		bad_done.set_value(s ? std::string("bound") : explain(s.error()).summary);
-	});
-	c.post([&] {
-		auto s = session::open(good);
-		auto all = s ? s->search("ou=people,dc=example,dc=org", ldap::search_scope::whole_subtree, "")
-					 : std::unexpected(s.error());
-		good_done.set_value(all ? all->entries.size() : 0);
-	});
+	std::promise<bool> on_io_thread;
+	runtime().spawn(
+	  [slow]() -> task<bool> { co_return (co_await session::open(slow)).has_value(); },
+	  {},
+	  [&](bool opened) { slow_done.set_value(opened); });
+	runtime().spawn(
+	  [bad]() -> task<std::string> {
+		  auto s = co_await session::open(bad);
+		  co_return s ? std::string("bound") : explain(s.error()).summary;
+	  },
+	  {},
+	  [&](std::string why) { bad_done.set_value(std::move(why)); });
+	runtime().spawn(
+	  [good, &on_io_thread]() -> task<std::size_t> {
+		  auto s = co_await session::open(good);
+		  if (!s) {
+			  co_return 0;
+		  }
+		  auto all = co_await s->search("ou=people,dc=example,dc=org", ldap::search_scope::whole_subtree, "");
+		  on_io_thread.set_value(runtime().on_io_thread());
+		  co_return all ? all->entries.size() : 0;
+	  },
+	  {},
+	  [&](std::size_t n) { good_done.set_value(n); });
 	auto slow_result = slow_done.get_future();
 	CHECK(good_done.get_future().get() == 10);
+	CHECK(on_io_thread.get_future().get());
 	CHECK(bad_done.get_future().get() == "Invalid credentials: check the bind DN and password");
 	CHECK(slow_result.wait_for(std::chrono::milliseconds(200)) == std::future_status::timeout);
 	hanging.close();
@@ -328,7 +365,7 @@ TEST_CASE("dump prints the tree with its attributes")
 
 TEST_CASE("quick search finds a word in any searchable attribute")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	const auto &attrs = s->search_attributes();
 	CHECK_FALSE(s->active_directory());
@@ -392,7 +429,7 @@ TEST_CASE("quick search finds a word in any searchable attribute")
 
 TEST_CASE("quick search stops at the size limit with a note, not an error")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	auto limited =
 	  s->quick_search("dc=example,dc=org", ldap::search_scope::whole_subtree, "michel", match_mode::contains, {}, 2);
@@ -404,7 +441,7 @@ TEST_CASE("quick search stops at the size limit with a note, not an error")
 
 TEST_CASE("quick search is abandoned once stopped")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	std::stop_source stop;
 	stop.request_stop();

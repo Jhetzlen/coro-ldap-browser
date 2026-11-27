@@ -1,6 +1,8 @@
 #include "app.hpp"
+#include "cert_store.hpp"
 #include "dump.hpp"
 #include "screenshot.hpp"
+#include "win_shell.hpp"
 
 #include "jhetz/ldap/url.hpp"
 
@@ -14,6 +16,11 @@
 
 namespace {
 
+// Screenshot scenes: no step before this time (a step may wait for the world).
+std::chrono::steady_clock::time_point scene_resume_at{};
+
+void scene_sleep(std::chrono::seconds d) { scene_resume_at = std::chrono::steady_clock::now() + d; }
+
 namespace ldap = jhetz::ldap;
 using browser::auth_method;
 using browser::transport;
@@ -23,12 +30,16 @@ struct options
 	browser::connect_params params{};
 	std::string name{};
 	bool dump = false;
+	bool list_certificates = false;
 	bool connect = false;
 	std::filesystem::path profiles = browser::default_profiles_path();
 	std::string screenshot{};
 	std::string select{};
 	std::string scene{ "browse" };
+	int tabs = 2;// the browse scene's tabs, the given connection first
 	std::string search{};
+	int width = 1280;
+	int height = 800;
 	bool dark = false;
 };
 
@@ -37,11 +48,13 @@ struct options
 	if (!problem.empty()) {
 		std::cerr << "coro-ldap-browser: " << problem << '\n';
 	}
-	std::cerr << "usage: coro-ldap-browser [URL] [-D binddn] [-w password] [-Y EXTERNAL|SCRAM-SHA-256] [-U user]\n"
-				 "         [-b base] [-Z] [--allow-cleartext] [--insecure] [--ca file] [--cert file --key file]\n"
+	std::cerr << "usage: coro-ldap-browser [URL] [-D binddn] [-w password] [-Y EXTERNAL|SCRAM-SHA-256|NTLM|GSSAPI] [-U user]\n"
+				 "         [-b base] [-Z] [--allow-cleartext] [--insecure] [--ca file | --ca-store name]\n"
+				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
+				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|browse|search|edit|new-entry|delete] "
-				 "[--select dn] [--search text]]\n";
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|edit|new-entry|delete] "
+				 "[--select dn] [--search text] [--tabs N] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
 
@@ -87,6 +100,8 @@ auto parse_args(int argc, char **argv) -> options
 				o.params.auth = auth_method::external;
 			} else if (mech == "SCRAM-SHA-256") {
 				o.params.auth = auth_method::scram;
+			} else if (mech == "NTLM" || mech == "GSS-SPNEGO") {
+				o.params.auth = auth_method::ntlm;
 			} else if (mech == "GSSAPI") {
 				o.params.auth = auth_method::gssapi;
 			} else {
@@ -108,6 +123,14 @@ auto parse_args(int argc, char **argv) -> options
 			o.params.cert_file = value();
 		} else if (a == "--key") {
 			o.params.key_file = value();
+		} else if (a == "--cert-password") {
+			o.params.cert_password = value();
+		} else if (a == "--ca-store") {
+			o.params.ca_store = value();
+		} else if (a == "--cert-store") {
+			o.params.cert_store = value();
+		} else if (a == "--list-certificates") {
+			o.list_certificates = true;
 		} else if (a == "--name") {
 			o.name = value();
 		} else if (a == "--profiles") {
@@ -124,8 +147,30 @@ auto parse_args(int argc, char **argv) -> options
 			o.search = value();
 		} else if (a == "--dark") {
 			o.dark = true;
+		} else if (a == "--size") {
+			const auto size = value();
+			const auto x = size.find('x');
+			try {
+				o.width = x == std::string::npos ? 0 : std::stoi(size.substr(0, x));
+				o.height = x == std::string::npos ? 0 : std::stoi(size.substr(x + 1));
+			} catch (const std::exception &) {
+				o.width = 0;
+			}
+			if (o.width < 320 || o.height < 240) {
+				usage(std::format("--size {}: WxH, at least 320x240", size));
+			}
 		} else if (a == "--select") {
 			o.select = value();
+		} else if (a == "--tabs") {
+			const auto n = value();
+			try {
+				o.tabs = std::stoi(n);
+			} catch (const std::exception &) {
+				o.tabs = 0;
+			}
+			if (o.tabs < 1 || o.tabs > 50) {
+				usage(std::format("--tabs {}: 1 to 50", n));
+			}
 		} else if (a == "-h" || a == "--help") {
 			usage({});
 		} else if (a.starts_with('-')) {
@@ -166,6 +211,13 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 			  "Staging");
 		} };
 	}
+	if (o.scene == "form") {
+		// The form filled in from the command line, not submitted.
+		return { [&a, &o] {
+			a.new_connection();
+			a.fill_form(o.params, o.name);
+		} };
+	}
 	std::vector<step> steps{
 		[&a, &o] {
 			a.fill_form(o.params, o.name);
@@ -173,15 +225,17 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 		},
 	};
 	if (o.scene == "browse") {
-		steps.emplace_back([&a, &o] {
-			a.new_connection();
-			auto anonymous = o.params;
-			anonymous.auth = auth_method::anonymous;
-			anonymous.bind_dn.clear();
-			anonymous.password.clear();
-			a.fill_form(anonymous, "Public directory");
-			a.submit();
-		});
+		for (int i = 1; i < o.tabs; ++i) {
+			steps.emplace_back([&a, &o, i] {
+				a.new_connection();
+				auto anonymous = o.params;
+				anonymous.auth = auth_method::anonymous;
+				anonymous.bind_dn.clear();
+				anonymous.password.clear();
+				a.fill_form(anonymous, i == 1 ? std::string("Public directory") : std::format("Public directory {}", i));
+				a.submit();
+			});
+		}
 		steps.emplace_back([&a] { a.activate(0); });
 	}
 	steps.emplace_back([&a, &o] {
@@ -196,6 +250,44 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 		});
 	}
 	const auto browser = [&a]() -> const Browser & { return a.window()->global<Browser>(); };
+	if (o.scene == "lost") {
+		// Connected; the server stops (outside, within 8 s), an entry is opened:
+		// the connection is found lost; the server comes back (within 25 s).
+		steps.emplace_back([] { scene_sleep(std::chrono::seconds(8)); });
+		steps.emplace_back([browser] { browser().invoke_open_dn("dc=example,dc=org"); });
+		steps.emplace_back([] { scene_sleep(std::chrono::seconds(25)); });
+	}
+	if (o.scene == "upgrade") {
+		// Connected over plain LDAP, then a click on "Not encrypted".
+		steps.emplace_back([browser] { browser().invoke_upgrade_tls(); });
+	}
+	if (o.scene == "settings" || o.scene == "delete-saved") {
+		// Saved, disconnected, then a click on its row: its settings. "settings"
+		// renames it and saves without connecting; "delete-saved" deletes it.
+		steps.emplace_back([browser] { browser().invoke_sidebar_closed(0); });
+		steps.emplace_back([browser] { browser().invoke_sidebar_selected(0); });
+		if (o.scene == "settings") {
+			steps.emplace_back([browser] {
+				browser().set_form_name("Renamed connection");
+				browser().invoke_profile_saved();
+			});
+		} else {
+			steps.emplace_back([browser] { browser().invoke_profile_delete_confirmed(); });
+		}
+	}
+	if (o.scene == "disconnected" || o.scene == "reconnect") {
+		// Saved with the password remembered, then disconnected: the sidebar
+		// keeps its row, offline; "reconnect" double-clicks it.
+		steps.front() = [&a, &o, browser] {
+			a.fill_form(o.params, o.name);
+			browser().set_form_remember_password(true);
+			a.submit();
+		};
+		steps.emplace_back([browser] { browser().invoke_sidebar_closed(0); });
+		if (o.scene == "reconnect") {
+			steps.emplace_back([browser] { browser().invoke_sidebar_activated(0); });
+		}
+	}
 	if (o.scene == "edit") {
 		steps.emplace_back([browser] { browser().invoke_edit_toggled(); });
 		steps.emplace_back([browser] {
@@ -222,19 +314,11 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 	return steps;
 }
 
-}// namespace
-
-auto main(int argc, char **argv) -> int
+// The window until it closes (or the screenshot is saved); the exit status.
+auto run_gui(const options &o) -> int
 {
-	const options o = parse_args(argc, argv);
-	if (o.dump) {
-		return browser::dump(o.params, std::cout, std::cerr);
-	}
-	if (!o.screenshot.empty() && !browser::headless::install(1280, 800)) {
-		std::cerr << "coro-ldap-browser: --screenshot needs Slint's software renderer\n";
-		return 1;
-	}
-
+	// Started now, so that the thread count does not depend on the scene.
+	(void)browser::runtime();
 	browser::app a(AppWindow::create(), o.profiles, browser::make_system_secret_store());
 	if (o.dark) {
 		a.window()->invoke_set_dark(true);
@@ -244,6 +328,14 @@ auto main(int argc, char **argv) -> int
 			a.fill_form(o.params, o.name);
 			a.submit();
 		}
+		// The window exists once the event loop runs: then its taskbar icon.
+		int tries = 0;
+		slint::Timer icons;
+		icons.start(slint::TimerMode::Repeated, std::chrono::milliseconds(50), [&icons, &tries] {
+			if (browser::win_shell::set_window_icons(L"LDAP Browser") || ++tries == 100) {
+				icons.stop();
+			}
+		});
 		a.window()->run();
 		return 0;
 	}
@@ -251,20 +343,82 @@ auto main(int argc, char **argv) -> int
 	int status = 1;
 	auto steps = screenshot_steps(a, o);
 	std::size_t next = 0;
+	// "lost": every status line shown, sampled while the steps wait on the server.
+	std::vector<std::string> seen_status;
+	slint::Timer sampler;
+	if (o.scene == "lost") {
+		sampler.start(slint::TimerMode::Repeated, std::chrono::milliseconds(200), [&] {
+			std::string now(std::string_view(a.window()->global<Browser>().get_status()));
+			if (const std::string error(std::string_view(a.window()->global<Browser>().get_error())); !error.empty()) {
+				now += " | error: " + error;
+			}
+			if (seen_status.empty() || seen_status.back() != now) {
+				seen_status.push_back(std::move(now));
+			}
+		});
+	}
 	slint::Timer timer;
 	timer.start(slint::TimerMode::Repeated, std::chrono::milliseconds(50), [&] {
-		if (!a.idle()) {
+		if (!a.idle() || std::chrono::steady_clock::now() < scene_resume_at) {
 			return;
 		}
 		if (next < steps.size()) {
 			steps[next++]();
 			return;
 		}
-		status = browser::headless::save_ppm(o.screenshot) && (o.scene != "browse" || a.tab_count() == 2) ? 0 : 1;
+		const std::size_t tabs = o.scene == "browse" ? static_cast<std::size_t>(o.tabs) : o.scene == "reconnect" ? 1 : 0;
+		const bool checked = o.scene != "browse" && o.scene != "disconnected" && o.scene != "reconnect"
+		  && o.scene != "settings" && o.scene != "delete-saved";
+		status = browser::headless::save_ppm(o.screenshot) && (checked || a.tab_count() == tabs) ? 0 : 1;
 		std::cout << std::string_view(a.window()->global<Browser>().get_status()) << '\n';
+		for (const auto &line : seen_status) {
+			std::cerr << "status: " << line << '\n';
+		}
+		// The LDAP I/O thread is one, however many tabs: the count stays put.
+		std::cerr << "tabs: " << a.tab_count() << ", threads: " << browser::headless::thread_count() << '\n';
 		slint::quit_event_loop();
 	});
 	a.window()->show();
 	slint::run_event_loop();
+	return status;
+}
+
+}// namespace
+
+auto main(int argc, char **argv) -> int
+{
+	browser::win_shell::attach_parent_console();
+	const options o = parse_args(argc, argv);
+	if (o.list_certificates) {
+		std::cout << "Trust stores:\n";
+		for (const auto &s : browser::trust_stores()) {
+			std::cout << std::format("  {:<20} {} ({} certificates)\n", s.name, s.label, s.count);
+		}
+		std::cout << "Personal certificates with a private key:\n";
+		for (const auto &c : browser::client_certificates()) {
+			std::cout << std::format("  {} {}  issuer: {}  expires: {}{}  key: {}\n",
+			  c.thumbprint,
+			  c.subject,
+			  c.issuer,
+			  c.expires,
+			  c.expired ? " (expired)" : "",
+			  c.exportable ? "exportable" : "protected");
+		}
+		return 0;
+	}
+	if (o.dump) {
+		const int dumped = browser::dump(o.params, std::cout, std::cerr);
+		browser::runtime().shutdown();
+		return dumped;
+	}
+	if (!o.screenshot.empty() && !browser::headless::install(o.width, o.height)) {
+		std::cerr << "coro-ldap-browser: --screenshot needs Slint's software renderer\n";
+		return 1;
+	}
+
+	const int status = run_gui(o);
+	// The app is gone: its sessions' last work on the I/O thread, before
+	// the libraries' exit handlers run.
+	browser::runtime().shutdown();
 	return status;
 }

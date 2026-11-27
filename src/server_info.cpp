@@ -171,7 +171,7 @@ auto describe_root_dse(const ldap::entry &root) -> server_info
 		}
 	}
 	for (const auto &a : root.attributes) {
-		const auto name = a.type.name();
+		const auto name = a.type.text();
 		if (std::ranges::any_of(shown, [name](std::string_view s) { return iequals(s, name); })) {
 			continue;
 		}

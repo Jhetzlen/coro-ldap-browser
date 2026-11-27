@@ -10,21 +10,24 @@ endif()
 
 option(BROWSER_BUILD_TESTS "Build the model/backend tests" ON)
 option(BROWSER_BUILD_GUI "Build the Slint GUI" ON)
-set(CORO_LDAP_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../coro-ldap" CACHE PATH
-    "A local coro-ldap checkout; fetched from GitHub when it does not exist")
-
 include(FetchContent)
 
-# coro-ldap: the local checkout, else the v0.1.0 release.
-set(JHETZ_LDAP_BUILD_TESTS OFF)
-set(JHETZ_LDAP_BUILD_EXAMPLES OFF)
-set(JHETZ_LDAP_INSTALL OFF)
-if(EXISTS "${CORO_LDAP_SOURCE_DIR}/CMakeLists.txt")
-    add_subdirectory("${CORO_LDAP_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/coro-ldap" EXCLUDE_FROM_ALL SYSTEM)
+# coro-ldap 0.3, an external library: an installed copy (find_package), else the
+# v0.3.0 release fetched from GitHub. To build against a local checkout instead,
+# set FetchContent's own override: -DFETCHCONTENT_SOURCE_DIR_CORO_LDAP=<path>.
+if(NOT FETCHCONTENT_SOURCE_DIR_CORO_LDAP)
+    find_package(jhetz_ldap 0.3 CONFIG QUIET COMPONENTS net ad OPTIONAL_COMPONENTS gssapi)
+endif()
+if(jhetz_ldap_FOUND)
+    set(JHETZ_LDAP_WITH_GSSAPI ${jhetz_ldap_gssapi_FOUND})
+    message(STATUS "coro-ldap ${jhetz_ldap_VERSION}: installed (${jhetz_ldap_DIR})")
 else()
+    set(JHETZ_LDAP_BUILD_TESTS OFF)
+    set(JHETZ_LDAP_BUILD_EXAMPLES OFF)
+    set(JHETZ_LDAP_INSTALL OFF)
     FetchContent_Declare(coro_ldap
         GIT_REPOSITORY https://github.com/Jhetzlen/coro-ldap.git
-        GIT_TAG v0.1.0
+        GIT_TAG v0.3.0
         EXCLUDE_FROM_ALL
         SYSTEM
     )
@@ -34,6 +37,7 @@ endif()
 # The LDAP and model layer: no UI, unit-testable without a display.
 add_library(browser_core STATIC
     src/compare.cpp
+    src/cert_store.cpp
     src/connect_params.cpp
     src/directory_schema.cpp
     src/dump.cpp
@@ -47,6 +51,7 @@ add_library(browser_core STATIC
     src/search.cpp
     src/secret_id.cpp
     src/session.cpp
+    src/runtime.cpp
     src/schema_catalog.cpp
     src/server_info.cpp
     src/session_groups.cpp
@@ -67,14 +72,14 @@ endif()
 # Saved passwords: Credential Manager on Windows, the Secret Service (libsecret) elsewhere.
 if(WIN32)
     target_sources(browser_core PRIVATE src/secret_store_wincred.cpp)
-    target_link_libraries(browser_core PRIVATE advapi32)
+    target_link_libraries(browser_core PRIVATE advapi32 crypt32 ncrypt)
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1)
     target_sources(browser_core PRIVATE src/secret_store_libsecret.cpp)
     target_link_libraries(browser_core PRIVATE PkgConfig::LIBSECRET)
 endif()
-target_compile_options(browser_core PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(browser_core PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra;-Wpedantic>")
 
 if(BROWSER_BUILD_GUI)
     # An installed Slint 1.19+ if found, else built from source with cargo.
@@ -85,13 +90,60 @@ if(BROWSER_BUILD_GUI)
         GIT_TAG v1.19.1
         GIT_SHALLOW TRUE
         SOURCE_SUBDIR api/cpp
+        SYSTEM
         FIND_PACKAGE_ARGS 1.19
     )
     FetchContent_MakeAvailable(Slint)
-    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/screenshot.cpp)
+    # A static CRT (CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded, scripts/package-windows.ps1
+    # -Flavor static): Slint's Rust code and the C it compiles must link it too.
+    if(MSVC AND TARGET slint_cpp AND NOT BUILD_SHARED_LIBS AND CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "^MultiThreaded(Debug)?$")
+        corrosion_add_target_rustflags(slint_cpp -Ctarget-feature=+crt-static)
+    endif()
+    # A static Slint on Windows: winit's IME calls need imm32, which Corrosion does not list.
+    if(WIN32 AND TARGET slint_cpp AND NOT BUILD_SHARED_LIBS)
+        target_link_libraries(slint_cpp INTERFACE imm32)
+    endif()
+    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/screenshot.cpp src/win_shell.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
-    target_compile_options(coro-ldap-browser PRIVATE -Wall -Wextra)
+    target_compile_options(coro-ldap-browser PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
+    # Icons and fonts inside the executable: Slint's default loads them at run time from
+    # their absolute paths in this source tree, which do not exist on another machine.
+    set_property(TARGET coro-ldap-browser PROPERTY SLINT_EMBED_RESOURCES embed-files)
     slint_target_sources(coro-ldap-browser ui/app.slint)
+    if(WIN32)
+        # UTF-8 process code page: non-ASCII DNs on the command line, non-ASCII file paths.
+        target_sources(coro-ldap-browser PRIVATE src/coro-ldap-browser.manifest)
+        # The executable's icon (Explorer, pinned taskbar shortcuts).
+        enable_language(RC)
+        target_sources(coro-ldap-browser PRIVATE src/coro-ldap-browser.rc)
+        # A GUI program: no console window of its own. main() stays the entry
+        # point; win_shell writes to the parent console when there is one.
+        set_target_properties(coro-ldap-browser PROPERTIES WIN32_EXECUTABLE ON)
+        if(MSVC)
+            target_link_options(coro-ldap-browser PRIVATE /ENTRY:mainCRTStartup)
+        endif()
+        # OpenSSL's legacy provider (older .pfx files: RC2, 40-bit), loaded at run
+        # time from the executable's directory; vcpkg puts it in bin/ or debug/bin/.
+        get_filename_component(openssl_prefix "${OPENSSL_INCLUDE_DIR}" DIRECTORY)
+        if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+            set(openssl_bins "${openssl_prefix}/debug/bin" "${openssl_prefix}/bin")
+        else()
+            set(openssl_bins "${openssl_prefix}/bin" "${openssl_prefix}/debug/bin")
+        endif()
+        find_file(BROWSER_OPENSSL_LEGACY legacy.dll HINTS ${openssl_bins} NO_DEFAULT_PATH NO_CACHE)
+        if(BROWSER_OPENSSL_LEGACY)
+            add_custom_command(TARGET coro-ldap-browser POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${BROWSER_OPENSSL_LEGACY}" $<TARGET_FILE_DIR:coro-ldap-browser>)
+        else()
+            message(STATUS "OpenSSL legacy.dll not found: old .pfx files (RC2) will not open")
+        endif()
+        # No rpath on Windows: slint_cpp.dll (and any other imported DLL) next to the executable.
+        # None in a fully static build, where copy_if_different would get no source.
+        set(browser_dlls "$<TARGET_RUNTIME_DLLS:coro-ldap-browser>")
+        add_custom_command(TARGET coro-ldap-browser POST_BUILD
+            COMMAND "$<IF:$<BOOL:${browser_dlls}>,${CMAKE_COMMAND};-E;copy_if_different;${browser_dlls};$<TARGET_FILE_DIR:coro-ldap-browser>,${CMAKE_COMMAND};-E;true>"
+            COMMAND_EXPAND_LISTS)
+    endif()
 endif()
 
 if(BROWSER_BUILD_TESTS)
@@ -104,8 +156,15 @@ if(BROWSER_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(Catch2)
     enable_testing()
-    add_executable(browser_tests tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp tests/compare_tests.cpp)
+    add_executable(browser_tests tests/runtime_tests.cpp tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp tests/compare_tests.cpp tests/cert_tests.cpp tests/dirsync_server_tests.cpp)
     target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain OpenSSL::Crypto)
-    target_compile_options(browser_tests PRIVATE -Wall -Wextra)
+    target_compile_options(browser_tests PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
     add_test(NAME browser_tests COMMAND browser_tests)
+    if(WIN32)
+        # Slint turns BUILD_SHARED_LIBS on, so Catch2 may be a DLL: next to the test executable.
+        add_custom_command(TARGET browser_tests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_RUNTIME_DLLS:browser_tests> $<TARGET_FILE_DIR:browser_tests>
+            COMMAND_EXPAND_LISTS)
+    endif()
 endif()

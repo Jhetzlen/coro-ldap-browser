@@ -96,12 +96,12 @@ TEST_CASE("describe_hit reports the matched attributes and highlights the first 
 	ldap::entry e;
 	e.dn = "cn=Anne Martin,ou=people,dc=example,dc=org";
 	e.attributes.emplace_back(
-	  ldap::attribute::unchecked("objectClass"), std::initializer_list<std::string_view>{ "inetOrgPerson" });
+	  ldap::attribute_description::unchecked("objectClass"), std::initializer_list<std::string_view>{ "inetOrgPerson" });
 	e.attributes.emplace_back(
-	  ldap::attribute::unchecked("cn"), std::initializer_list<std::string_view>{ "Anne Martin" });
+	  ldap::attribute_description::unchecked("cn"), std::initializer_list<std::string_view>{ "Anne Martin" });
 	e.attributes.emplace_back(
-	  ldap::attribute::unchecked("mail"), std::initializer_list<std::string_view>{ "anne.michel@example.org" });
-	e.attributes.emplace_back(ldap::attribute::unchecked("description"),
+	  ldap::attribute_description::unchecked("mail"), std::initializer_list<std::string_view>{ "anne.michel@example.org" });
+	e.attributes.emplace_back(ldap::attribute_description::unchecked("description"),
 	  std::initializer_list<std::string_view>{ "A very long description that mentions Michel only near its end" });
 	const std::vector<std::string> attrs{ "cn", "mail", "description" };
 	const std::vector<std::string> words{ "MICHEL" };

@@ -1,8 +1,6 @@
 // session's group lookups: members expanded, memberships found.
 #include "session.hpp"
 
-#include "jhetz/ldap/sync.hpp"
-
 #include <format>
 #include <unordered_map>
 #include <utility>
@@ -32,11 +30,11 @@ namespace {
 
 }// namespace
 
-auto session::find_groups(const std::string &filter) -> ldap::result<std::vector<group_ref>>
+auto session::find_groups(std::string filter) -> task<ldap::result<std::vector<group_ref>>>
 {
-	auto f = ldap::filter::raw(filter);
+	auto f = ldap::filter::parse(filter);
 	if (!f) {
-		return std::unexpected(std::move(f.error()));
+		co_return std::unexpected(std::move(f.error()));
 	}
 	std::vector<group_ref> out;
 	for (const auto &root : roots_) {
@@ -44,84 +42,89 @@ auto session::find_groups(const std::string &filter) -> ldap::result<std::vector
 		if (!base || base->empty()) {
 			continue;
 		}
-		auto found = ldap::sync::search_paged(conn_,
-		  { .base = std::move(*base), .filter = *f, .attributes = { "objectClass", "cn", "displayName" } },
-		  tree_page_size);
+		const ldap::search_params request{
+			.base = std::move(*base),
+			.filter = *f,
+			.attributes = { "objectClass", "cn", "displayName" },
+		};
+		auto found = co_await find_paged(request, tree_page_size);
 		if (!found) {
 			if (found.error().code == ldap::errc::no_such_object) {
 				continue;
 			}
-			return std::unexpected(std::move(found.error()));
+			co_return std::unexpected(std::move(found.error()));
 		}
 		for (const auto &e : found->entries) {
 			out.push_back({ .dn = std::string(e.dn), .title = title_of(e), .kind = kind_of(e.find("objectClass")) });
 		}
 	}
-	return out;
+	co_return out;
 }
 
-auto session::group_members(std::string_view dn, const group_limits &limits) -> ldap::result<group_listing>
+auto session::resolve_uids(const std::vector<std::string> &uids, member_info &info) -> task<ldap::result<void>>
 {
-	const auto resolve_uids = [this](const std::vector<std::string> &uids, member_info &info) -> ldap::result<void> {
-		std::unordered_map<std::string, std::string> found;
-		for (std::size_t i = 0; i < uids.size(); i += uid_batch) {
-			std::string filter = "(|";
-			for (std::size_t k = i; k < uids.size() && k < i + uid_batch; ++k) {
-				filter += std::format("(uid={})", escape_filter_value(uids[k]));
+	std::unordered_map<std::string, std::string> found;
+	for (std::size_t i = 0; i < uids.size(); i += uid_batch) {
+		std::string filter = "(|";
+		for (std::size_t k = i; k < uids.size() && k < i + uid_batch; ++k) {
+			filter += std::format("(uid={})", escape_filter_value(uids[k]));
+		}
+		filter += ')';
+		auto f = ldap::filter::parse(filter);
+		if (!f) {
+			co_return std::unexpected(std::move(f.error()));
+		}
+		for (const auto &root : roots_) {
+			auto base = ldap::dn::parse(root);
+			if (!base || base->empty()) {
+				continue;
 			}
-			filter += ')';
-			auto f = ldap::filter::raw(filter);
-			if (!f) {
-				return std::unexpected(std::move(f.error()));
-			}
-			for (const auto &root : roots_) {
-				auto base = ldap::dn::parse(root);
-				if (!base || base->empty()) {
+			const ldap::search_params request{ .base = std::move(*base), .filter = *f, .attributes = { "uid" } };
+			auto hits = co_await find_paged(request, tree_page_size);
+			if (!hits) {
+				if (unreadable(hits.error())) {
 					continue;
 				}
-				auto hits = ldap::sync::search_paged(
-				  conn_, { .base = std::move(*base), .filter = *f, .attributes = { "uid" } }, tree_page_size);
-				if (!hits) {
-					if (unreadable(hits.error())) {
-						continue;
-					}
-					return std::unexpected(std::move(hits.error()));
-				}
-				for (const auto &e : hits->entries) {
-					for (const auto &u : values_of(e, "uid")) {
-						found.emplace(u, std::string(e.dn));
-					}
+				co_return std::unexpected(std::move(hits.error()));
+			}
+			for (const auto &e : hits->entries) {
+				for (const auto &u : values_of(e, "uid")) {
+					found.emplace(u, std::string(e.dn));
 				}
 			}
 		}
-		for (const auto &u : uids) {
-			if (const auto it = found.find(u); it != found.end()) {
-				info.members.push_back(it->second);
-			} else {
-				info.unresolved.push_back(u);
-			}
+	}
+	for (const auto &u : uids) {
+		if (const auto it = found.find(u); it != found.end()) {
+			info.members.push_back(it->second);
+		} else {
+			info.unresolved.push_back(u);
 		}
-		return {};
-	};
-	const member_lookup lookup = [this, &resolve_uids](
-								   const std::string &m) -> ldap::result<std::optional<member_info>> {
+	}
+	co_return ldap::result<void>{};
+}
+
+auto session::group_members(std::string_view dn, const group_limits &limits) -> task<ldap::result<group_listing>>
+{
+	const member_lookup lookup = [this](const std::string &m) -> task<ldap::result<std::optional<member_info>>> {
 		auto base = ldap::dn::parse(m);
 		if (!base) {
-			return std::optional<member_info>{};
+			co_return std::optional<member_info>{};
 		}
-		auto found = conn_.search({
-		  .base = std::move(*base),
-		  .scope = ldap::search_scope::base_object,
-		  .attributes = { "objectClass", "cn", "displayName", "member", "uniqueMember", "memberUid" },
-		});
+		const ldap::search_params request{
+			.base = std::move(*base),
+			.scope = ldap::search_scope::base_object,
+			.attributes = { "objectClass", "cn", "displayName", "member", "uniqueMember", "memberUid" },
+		};
+		auto found = co_await find(request);
 		if (!found) {
 			if (unreadable(found.error())) {
-				return std::optional<member_info>{};
+				co_return std::optional<member_info>{};
 			}
-			return std::unexpected(std::move(found.error()));
+			co_return std::unexpected(std::move(found.error()));
 		}
 		if (found->entries.empty()) {
-			return std::optional<member_info>{};
+			co_return std::optional<member_info>{};
 		}
 		const auto &e = found->entries.front();
 		member_info info{
@@ -131,31 +134,34 @@ auto session::group_members(std::string_view dn, const group_limits &limits) -> 
 			.members = member_dns(e),
 		};
 		if (const auto uids = values_of(e, "memberUid"); !uids.empty()) {
-			if (auto done = resolve_uids(uids, info); !done) {
-				return std::unexpected(std::move(done.error()));
+			auto done = co_await resolve_uids(uids, info);
+			if (!done) {
+				co_return std::unexpected(std::move(done.error()));
 			}
 		}
-		return info;
+		co_return std::optional<member_info>(std::move(info));
 	};
-	return expand_members(dn, lookup, limits);
+	co_return co_await expand_members(std::string(dn), lookup, limits);
 }
 
-auto session::group_memberships(std::string_view dn, const group_limits &limits) -> ldap::result<group_listing>
+auto session::group_memberships(std::string_view dn, const group_limits &limits)
+  -> task<ldap::result<group_listing>>
 {
 	auto base = ldap::dn::parse(dn);
 	if (!base) {
-		return std::unexpected(std::move(base.error()));
+		co_return std::unexpected(std::move(base.error()));
 	}
-	auto start = conn_.search({
-	  .base = *base,
-	  .scope = ldap::search_scope::base_object,
-	  .attributes = { "memberOf", "uid" },
-	});
+	const ldap::search_params first{
+		.base = *base,
+		.scope = ldap::search_scope::base_object,
+		.attributes = { "memberOf", "uid" },
+	};
+	auto start = co_await find(first);
 	if (!start) {
-		return std::unexpected(std::move(start.error()));
+		co_return std::unexpected(std::move(start.error()));
 	}
 	if (start->entries.empty()) {
-		return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", dn));
+		co_return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", dn));
 	}
 	const auto uids = values_of(start->entries.front(), "uid");
 	const bool by_memberof = !active_directory_ && start->entries.front().find("memberOf") != nullptr;
@@ -163,13 +169,13 @@ auto session::group_memberships(std::string_view dn, const group_limits &limits)
 
 	if (active_directory_) {
 		const std::string value = escape_filter_value(dn);
-		auto direct = find_groups(std::format("(member={})", value));
+		auto direct = co_await find_groups(std::format("(member={})", value));
 		if (!direct) {
-			return std::unexpected(std::move(direct.error()));
+			co_return std::unexpected(std::move(direct.error()));
 		}
-		auto all = find_groups(std::format("(member:{}:={})", in_chain, value));
+		auto all = co_await find_groups(std::format("(member:{}:={})", in_chain, value));
 		if (!all) {
-			return std::unexpected(std::move(all.error()));
+			co_return std::unexpected(std::move(all.error()));
 		}
 		group_listing out;
 		std::unordered_map<std::string, bool> listed;
@@ -191,10 +197,10 @@ auto session::group_memberships(std::string_view dn, const group_limits &limits)
 			}
 		}
 		out.nested = out.rows.size() - out.direct;
-		return out;
+		co_return out;
 	}
 
-	const parent_lookup parents = [&](const std::string &node) -> ldap::result<std::vector<group_ref>> {
+	const parent_lookup parents = [&](const std::string &node) -> task<ldap::result<std::vector<group_ref>>> {
 		if (!by_memberof) {
 			const std::string value = escape_filter_value(node);
 			std::string filter = std::format("(|(member={0})(uniqueMember={0})", value);
@@ -203,24 +209,31 @@ auto session::group_memberships(std::string_view dn, const group_limits &limits)
 					filter += std::format("(memberUid={})", escape_filter_value(u));
 				}
 			}
-			return find_groups(filter + ')');
+			co_return co_await find_groups(filter + ')');
 		}
 		auto node_dn = ldap::dn::parse(node);
 		if (!node_dn) {
-			return std::vector<group_ref>{};
+			co_return std::vector<group_ref>{};
 		}
-		auto read = conn_.search(
-		  { .base = std::move(*node_dn), .scope = ldap::search_scope::base_object, .attributes = { "memberOf" } });
+		const ldap::search_params request{
+			.base = std::move(*node_dn),
+			.scope = ldap::search_scope::base_object,
+			.attributes = { "memberOf" },
+		};
+		auto read = co_await find(request);
 		if (!read || read->entries.empty()) {
-			return std::vector<group_ref>{};
+			co_return std::vector<group_ref>{};
 		}
 		std::vector<group_ref> out;
 		for (const auto &g : values_of(read->entries.front(), "memberOf")) {
 			group_ref ref{ .dn = g, .title = rdn_label(g) };
 			if (auto gdn = ldap::dn::parse(g)) {
-				auto info = conn_.search({ .base = std::move(*gdn),
-				  .scope = ldap::search_scope::base_object,
-				  .attributes = { "objectClass", "cn", "displayName" } });
+				const ldap::search_params about{
+					.base = std::move(*gdn),
+					.scope = ldap::search_scope::base_object,
+					.attributes = { "objectClass", "cn", "displayName" },
+				};
+				auto info = co_await find(about);
 				if (info && !info->entries.empty()) {
 					ref.title = title_of(info->entries.front());
 					ref.kind = kind_of(info->entries.front().find("objectClass"));
@@ -228,9 +241,9 @@ auto session::group_memberships(std::string_view dn, const group_limits &limits)
 			}
 			out.push_back(std::move(ref));
 		}
-		return out;
+		co_return out;
 	};
-	return expand_memberships(dn, parents, limits);
+	co_return co_await expand_memberships(std::string(dn), parents, limits);
 }
 
 }// namespace browser

@@ -1,13 +1,24 @@
 import { Theme } from "theme.slint";
 
+// A Dropdown entry: `key` identifies it; disabled ones are shown, not picked.
+export struct DropChoice {
+    key: string,
+    label: string,
+    detail: string,
+    enabled: bool,
+}
+
 export struct ConnectionInfo {
     busy: bool,
     error: bool,
     identity: string,
     initials: string,
+    offline: bool,// a saved connection that is not open: a click reconnects
+    profile: int,// sidebar rows: the saved connection, -1 for none
     security: int,// 0 plain, 1 TLS, 2 local socket
     server: string,
     slot: int,
+    tab: int,// sidebar rows: the open connection, -1 when offline
     title: string,
 }
 
@@ -205,6 +216,16 @@ export global Browser {
     in property <[ProfileCard]> profiles;
     callback connection-selected(int);
     callback connection-closed(int);
+    // The sidebar: every saved connection in order (open or offline), then
+    // the open ones that are not saved. Its rows are indexes into this list.
+    in property <[ConnectionInfo]> sidebar;
+    callback sidebar-selected(int);// a click: the open connection, or an offline one's settings
+    callback sidebar-activated(int);// a double-click: offline ones reconnect
+    callback sidebar-closed(int);
+    // The form of a saved connection (profile-index >= 0): save it without
+    // connecting, or delete it.
+    callback profile-saved();
+    callback profile-delete-confirmed();
     callback new-connection();
     callback profile-opened(int);
     callback profile-deleted(int);
@@ -225,6 +246,24 @@ export global Browser {
     in-out property <string> form-ca-file;
     in-out property <string> form-cert-file;
     in-out property <string> form-key-file;
+    // Where the trust anchors and the client certificate come from: the
+    // dropdowns' keys ("" default/none, "file:" a file, else a store name or
+    // a certificate thumbprint). The app sets them through ca-picked and
+    // cert-picked, with the labels shown.
+    in-out property <string> form-ca-key;
+    in-out property <string> form-cert-key;
+    in-out property <string> form-cert-password;// PKCS#12 files; never saved
+    in property <[DropChoice]> ca-choices;
+    in property <[DropChoice]> cert-choices;
+    in property <string> ca-label;
+    in property <string> ca-detail;
+    in property <string> cert-label;
+    in property <string> cert-detail;
+    callback ca-picked(string);
+    callback cert-picked(string);
+    // Whether a client certificate file is PKCS#12 (.pfx, .p12): it then has
+    // no key file but a password.
+    pure callback is-pkcs12(string) -> bool;
     in-out property <string> form-base-dn;
     in-out property <bool> form-save: true;
     in-out property <bool> form-remember-password;
@@ -233,6 +272,8 @@ export global Browser {
     in property <string> form-message;
     in property <string> form-details;
     in property <bool> gssapi-available;
+    // GSSAPI is then SSPI's Kerberos with the Windows sign-in: shown as "Windows".
+    in property <bool> windows;
     callback form-submit();
     callback form-cancel();
 
@@ -313,6 +354,9 @@ export global Browser {
     callback select-entry(string);
     callback tree-key(string);
     callback refresh();
+    // The active connection is not encrypted: try StartTLS, then LDAPS.
+    callback upgrade-tls();
+    in property <bool> upgrading;// the active connection is being encrypted
     callback reveal(string);
     // typed: from the debounce timer (ignored under two characters)
     callback run-search(bool);

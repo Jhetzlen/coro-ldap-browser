@@ -56,7 +56,7 @@ auto person() -> ldap::entry
 	ldap::entry e;
 	e.dn = "cn=John Doe,ou=people,dc=example,dc=org";
 	const auto add = [&e](const char *type, std::initializer_list<std::string_view> values) {
-		e.attributes.emplace_back(ldap::attribute::unchecked(type), values);
+		e.attributes.emplace_back(ldap::attribute_description::unchecked(type), values);
 	};
 	add("objectClass", { "top", "person", "organizationalPerson", "inetOrgPerson" });
 	add("cn", { "John Doe", "Johnny" });
@@ -201,7 +201,7 @@ TEST_CASE("a restored entry leaves operational attributes to the server")
 	ldap::entry copy;
 	copy.dn = "cn=x,dc=org";
 	for (const auto *name : { "objectClass", "cn", "entryUUID", "createTimestamp", "sn" }) {
-		copy.attributes.emplace_back(ldap::attribute::unchecked(name), std::initializer_list<std::string_view>{ "v" });
+		copy.attributes.emplace_back(ldap::attribute_description::unchecked(name), std::initializer_list<std::string_view>{ "v" });
 	}
 	const auto attrs = restore_attributes(copy, nullptr);
 	REQUIRE(attrs.size() == 3);

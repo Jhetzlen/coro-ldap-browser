@@ -138,8 +138,15 @@ class dirsync_tracker
 {
   public:
 	[[nodiscard]] auto apply(const ldap::entry &e) -> std::optional<live_event>;
+	// DirSync reads a whole naming context: only objects under `base` (and
+	// the ones already seen, wherever they go) are tracked.
+	void watch(std::string base) { base_ = std::move(base); }
 	// The poll's last round: later results are changes.
 	void finish_poll(std::string cookie, bool more_results);
+	// DirSync with object security does not return deleted objects: the
+	// cached ones missing from `present` (a listing of the base, with
+	// objectGUID) are reported deleted.
+	[[nodiscard]] auto vanished(std::span<const ldap::entry> present) -> std::vector<live_event>;
 
 	[[nodiscard]] auto cookie() const noexcept -> const std::string & { return cookie_; }
 	[[nodiscard]] auto loaded() const noexcept -> bool { return loaded_; }
@@ -148,6 +155,7 @@ class dirsync_tracker
   private:
 	std::unordered_map<std::string, cached_entry> cache_{};
 	std::string cookie_{};
+	std::string base_{};
 	bool loaded_ = false;
 };
 

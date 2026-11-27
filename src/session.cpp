@@ -1,10 +1,15 @@
 #include "session.hpp"
 
+#include "cert_store.hpp"
+
 #include "jhetz/ldap/cancel.hpp"
 #include "jhetz/ldap/controls.hpp"
+#include "jhetz/ldap/extended_operations.hpp"
+#include "jhetz/ldap/paged_search.hpp"
+#include "jhetz/ldap/sasl_ntlm.hpp"
 #include "jhetz/ldap/sasl_scram.hpp"
-#include "jhetz/ldap/sync_extended_operations.hpp"
 
+#include <array>
 #include <cctype>
 #include <format>
 #include <system_error>
@@ -52,59 +57,58 @@ namespace {
 		std::string cookie{};// empty: the last page
 	};
 
-	auto fetch_page(ldap::sync::connection &c,
+	auto fetch_page(ldap::connection &c,
 	  ldap::search_params params,
 	  std::int32_t size,
 	  std::string cookie,
-	  const std::stop_token &stop) -> ldap::result<one_page>
+	  std::stop_token stop) -> task<ldap::result<one_page>>
 	{
 		params.controls.emplace_back(ldap::paged{ .page_size = size, .cookie = std::move(cookie) });
-		auto found = ldap::sync::run(c,
-		  [&params, &stop](ldap::connection &conn) { return ldap::with_stop(stop, conn.search(std::move(params))); });
+		auto found = co_await ldap::with_stop(std::move(stop), c.search(std::move(params)));
 		if (!found) {
-			return std::unexpected(std::move(found.error()));
+			co_return std::unexpected(std::move(found.error()));
 		}
 		if (auto e = refused(*found)) {
-			return std::unexpected(std::move(*e));
+			co_return std::unexpected(std::move(*e));
 		}
 		auto paged = ldap::find_paged(found->controls);
 		std::string next = paged && *paged ? std::string((*paged)->cookie) : std::string();
-		return one_page{ .found = std::move(*found), .cookie = std::move(next) };
+		co_return one_page{ .found = std::move(*found), .cookie = std::move(next) };
 	}
 
 	// The page `from` points to; from the start, skipping what was loaded,
 	// when the server refuses its cookie.
-	auto page_from(ldap::sync::connection &c,
+	auto page_from(ldap::connection &c,
 	  const ldap::search_params &params,
 	  std::int32_t size,
 	  const page_token *from,
-	  const std::stop_token &stop) -> ldap::result<one_page>
+	  std::stop_token stop) -> task<ldap::result<one_page>>
 	{
 		if (from == nullptr || (from->cookie.empty() && from->loaded == 0)) {
-			return fetch_page(c, params, size, {}, stop);
+			co_return co_await fetch_page(c, params, size, {}, stop);
 		}
 		if (!from->cookie.empty()) {
-			auto page = fetch_page(c, params, size, from->cookie, stop);
+			auto page = co_await fetch_page(c, params, size, from->cookie, stop);
 			if (page || page.error().code.category() != ldap::result_category()) {
-				return page;
+				co_return page;
 			}
 		}
 		std::size_t skip = from->loaded;
 		std::string cookie;
 		for (;;) {
-			auto again = fetch_page(c, params, size, std::move(cookie), stop);
+			auto again = co_await fetch_page(c, params, size, std::move(cookie), stop);
 			if (!again) {
-				return again;
+				co_return again;
 			}
 			auto &entries = again->found.entries;
 			if (entries.size() > skip) {
 				entries.erase(entries.begin(), entries.begin() + static_cast<std::ptrdiff_t>(skip));
-				return again;
+				co_return again;
 			}
 			skip -= entries.size();
 			if (again->cookie.empty()) {
 				entries.clear();
-				return again;
+				co_return again;
 			}
 			cookie = std::move(again->cookie);
 		}
@@ -139,14 +143,14 @@ namespace {
 	}
 
 	// A sorted window of `size` entries from position `offset` (from 1).
-	auto vlv_page(ldap::sync::connection &c,
+	auto vlv_page(ldap::connection &c,
 	  const ldap::dn &base,
 	  std::int32_t offset,
 	  std::int32_t count,
-	  const std::string &context,
-	  const std::string &key,
+	  std::string context,
+	  std::string key,
 	  std::size_t loaded,
-	  std::int32_t size) -> ldap::result<children_page>
+	  std::int32_t size) -> task<ldap::result<children_page>>
 	{
 		auto params = one_level(base);
 		params.controls.emplace_back(sort_on(key, true));
@@ -157,19 +161,19 @@ namespace {
 		  .context_id = context.empty() ? std::nullopt : std::optional<std::string>(context),
 		  .critical = true,
 		});
-		auto found = c.search(std::move(params));
+		auto found = co_await c.search(std::move(params));
 		if (!found) {
-			return std::unexpected(std::move(found.error()));
+			co_return std::unexpected(std::move(found.error()));
 		}
 		if (auto e = refused(*found)) {
-			return std::unexpected(std::move(*e));
+			co_return std::unexpected(std::move(*e));
 		}
 		auto response = ldap::find_vlv_response(found->controls);
 		if (!response) {
-			return std::unexpected(std::move(response.error()));
+			co_return std::unexpected(std::move(response.error()));
 		}
 		if (!*response || (*response)->result_code != 0) {
-			return ldap::fail(ldap::errc::virtual_list_view_error, "the server answered without a VLV window");
+			co_return ldap::fail(ldap::errc::virtual_list_view_error, "the server answered without a VLV window");
 		}
 		const auto &r = **response;
 		children_page out{ .children = to_children(found->entries), .sorted = true };
@@ -183,81 +187,255 @@ namespace {
 				.total = r.content_count,
 			};
 		}
+		co_return out;
+	}
+
+	// One page of the children of `base`, sorted on `key` when not empty.
+	auto paged_children(ldap::connection &c,
+	  const ldap::dn &base,
+	  std::string key,
+	  const page_token *at,
+	  std::int32_t page_size) -> task<ldap::result<children_page>>
+	{
+		auto params = one_level(base);
+		if (!key.empty()) {
+			params.controls.emplace_back(sort_on(key, false));
+		}
+		auto page = co_await page_from(c, params, page_size, at, {});
+		if (!page) {
+			co_return std::unexpected(std::move(page.error()));
+		}
+		auto sorted = ldap::find_sort_result(page->found.controls);
+		const bool server_sorted = !key.empty() && sorted && *sorted && (*sorted)->result_code == 0;
+		children_page out{ .children = to_children(page->found.entries), .sorted = server_sorted };
+		if (!page->cookie.empty()) {
+			out.next = page_token{
+				.cookie = std::move(page->cookie),
+				.sort_key = server_sorted ? key : std::string(),
+				.loaded = (at != nullptr ? at->loaded : 0) + out.children.size(),
+			};
+		}
+		co_return out;
+	}
+
+	// The certificates that are not plain PEM files: a store's trust
+	// anchors, a store's client certificate, a PKCS#12 file. Read here, on
+	// the I/O thread, each time a connection opens; they reach coro-ldap as
+	// text.
+	auto add_certificates(const connect_params &p, ldap::net::tls_options &tls) -> std::expected<void, std::string>
+	{
+		if (!uses_tls(p.security)) {
+			return {};
+		}
+		if (!p.ca_store.empty()) {
+			auto pem = trust_store_pem(p.ca_store);
+			if (!pem) {
+				return std::unexpected(std::move(pem.error()));
+			}
+			tls.ca_file.clear();
+			tls.ca_pem = std::pmr::string(*pem);
+		}
+		std::expected<pem_credentials, std::string> client = pem_credentials{};
+		if (!p.cert_store.empty()) {
+			client = export_client_certificate(p.cert_store);
+		} else if (!p.cert_file.empty() && is_pkcs12(p.cert_file)) {
+			client = read_pkcs12(p.cert_file, p.cert_password);
+		} else {
+			return {};
+		}
+		if (!client) {
+			return std::unexpected(std::move(client.error()));
+		}
+		tls.cert_file.clear();
+		tls.key_file.clear();
+		tls.cert_pem = std::pmr::string(client->cert);
+		tls.key_pem = std::pmr::string(client->key);
+		return {};
+	}
+
+	// The SASL mechanism of `p`, new each time (a pool binds every connection);
+	// null for anonymous and simple binds, and for GSSAPI without support.
+	auto make_mechanism(const connect_params &p) -> std::unique_ptr<ldap::sasl_mechanism>
+	{
+		switch (p.auth) {
+		case auth_method::anonymous:
+		case auth_method::simple:
+			return nullptr;
+		case auth_method::external:
+			return std::make_unique<ldap::sasl_external>(p.authz_id);
+		case auth_method::scram:
+			return std::make_unique<ldap::sasl_scram_sha256>(p.username, p.password, p.authz_id);
+		case auth_method::ntlm: {
+			ldap::sasl_ntlm_options options;
+			if (!uses_tls(p.security) && p.security != transport::ldapi) {
+				// Plain ldap://: NTLM signs and seals instead (Active Directory requires signing).
+				options.require_tls = false;
+				options.security_layer = ldap::sasl_protection::confidentiality;
+			}
+			return std::make_unique<ldap::sasl_ntlm>(p.username, p.password, std::move(options));
+		}
+		case auth_method::gssapi:
+			return gssapi_mechanism(p);
+		}
+		return nullptr;
+	}
+
+	// What the pool runs on each new connection: the same bind.
+	auto session_setup_for(const connect_params &p) -> ldap::result<ldap::session_setup>
+	{
+		switch (p.auth) {
+		case auth_method::anonymous:
+			return ldap::session_setup{};
+		case auth_method::simple: {
+			auto name = parse_dn(p.bind_dn);
+			if (!name) {
+				return std::unexpected(std::move(name.error()));
+			}
+			return ldap::simple_bind_setup(std::move(*name), p.password);
+		}
+		default:
+			return ldap::sasl_bind_setup([p] { return make_mechanism(p); });
+		}
+	}
+
+	// The entries sorted by depth: parents first, or children first.
+	template<class T> auto by_depth(std::vector<std::pair<std::size_t, T>> depth, bool deepest_first) -> std::vector<T>
+	{
+		if (deepest_first) {
+			std::ranges::stable_sort(depth, std::ranges::greater{}, &std::pair<std::size_t, T>::first);
+		} else {
+			std::ranges::stable_sort(depth, {}, &std::pair<std::size_t, T>::first);
+		}
+		std::vector<T> out;
+		out.reserve(depth.size());
+		for (auto &d : depth) {
+			out.push_back(std::move(d.second));
+		}
 		return out;
 	}
 
 }// namespace
 
-auto open_connection(const connect_params &p, std::optional<std::chrono::milliseconds> connect_timeout)
-  -> ldap::result<ldap::sync::connection>
+// The pool's reconnections, as a sentence for the status line.
+class session::notices final : public ldap::client_observer
+{
+  public:
+	explicit notices(std::function<void(std::string)> out) : out_(std::move(out)) {}
+	void on_retry(const ldap::url &, const ldap::error &failure, std::chrono::milliseconds delay) override
+	{
+		if (!out_) {
+			return;
+		}
+		const auto why = explain(failure).summary;
+		const auto ms = delay.count();
+		out_(ms < 1000 ? std::format("Connection lost: reconnecting… ({})", why)
+					   : std::format("Connection lost: reconnecting in {} s ({})", (ms + 999) / 1000, why));
+	}
+
+  private:
+	std::function<void(std::string)> out_;
+};
+
+session::session() = default;
+session::session(session &&) noexcept = default;
+auto session::operator=(session &&) noexcept -> session & = default;
+session::~session() = default;
+
+auto session::find(const ldap::search_params &request) -> task<ldap::result<ldap::search_result>>
+{
+	return on_lease(true, [&request](ldap::connection &conn) { return conn.search(ldap::search_params(request)); });
+}
+
+auto session::find_paged(const ldap::search_params &request, std::int32_t page_size)
+  -> task<ldap::result<ldap::search_result>>
+{
+	return on_lease(true, [&request, page_size](ldap::connection &conn) {
+		return ldap::search_paged(conn, ldap::search_params(request), page_size);
+	});
+}
+
+auto open_connection(connect_params p, std::optional<std::chrono::milliseconds> connect_timeout)
+  -> task<ldap::result<ldap::connection>>
 {
 	const auto url = server_url(p);
 	if (url.empty()) {
-		return ldap::fail(ldap::client_errc::invalid_url, "no usable host, port or socket path");
+		co_return ldap::fail(ldap::client_errc::invalid_url, "no usable host, port or socket path");
 	}
 	auto options = connection_options(p);
+	if (auto material = add_certificates(p, options.tls); !material) {
+		co_return ldap::fail(std::make_error_code(std::errc::invalid_argument), material.error());
+	}
 	if (connect_timeout) {
 		options.timeout = std::min(options.timeout, *connect_timeout);
 	}
-	auto conn = ldap::sync::connect(url, options);
+	auto conn = co_await ldap::connect(runtime().context(), std::string_view(url), std::move(options));
 	if (!conn) {
-		return std::unexpected(std::move(conn.error()));
+		co_return std::unexpected(std::move(conn.error()));
 	}
-	ldap::result<void> bound;
+	// Binds return a new handle on the same session: this one is kept.
+	ldap::result<ldap::connection> bound = *conn;
 	switch (p.auth) {
 	case auth_method::anonymous:
 		break;
 	case auth_method::simple: {
 		auto name = parse_dn(p.bind_dn);
 		if (!name) {
-			return std::unexpected(std::move(name.error()));
+			co_return std::unexpected(std::move(name.error()));
 		}
-		bound = conn->simple_bind(std::move(*name), p.password);
+		bound = co_await conn->simple_bind(std::move(*name), p.password);
 		break;
 	}
-	case auth_method::external: {
-		ldap::sasl_external mechanism(p.authz_id);
-		bound = conn->sasl_bind(mechanism);
-		break;
-	}
-	case auth_method::scram: {
-		ldap::sasl_scram_sha256 mechanism(p.username, p.password, p.authz_id);
-		bound = conn->sasl_bind(mechanism);
-		break;
-	}
+	case auth_method::external:
+	case auth_method::scram:
+	case auth_method::ntlm:
 	case auth_method::gssapi: {
-		auto mechanism = gssapi_mechanism(p);
+		auto mechanism = make_mechanism(p);
 		if (!mechanism) {
-			return ldap::fail(ldap::client_errc::unsupported_operation, "built without SASL GSSAPI");
+			co_return ldap::fail(ldap::client_errc::unsupported_operation, "built without SASL GSSAPI");
 		}
-		bound = conn->sasl_bind(*mechanism);
+		bound = co_await conn->sasl_bind(*mechanism);
 		break;
 	}
 	}
 	if (!bound) {
-		return std::unexpected(std::move(bound.error()));
+		co_return std::unexpected(std::move(bound.error()));
 	}
-	return std::move(*conn);
+	co_return std::move(*conn);
 }
 
-auto session::open(const connect_params &p) -> ldap::result<session>
+auto session::open(connect_params p, std::function<void(std::string)> notice) -> task<ldap::result<session>>
 {
-	auto conn = open_connection(p);
+	auto conn = co_await open_connection(p);
 	if (!conn) {
-		return std::unexpected(std::move(conn.error()));
+		co_return std::unexpected(std::move(conn.error()));
 	}
+	auto setup = session_setup_for(p);
+	if (!setup) {
+		co_return std::unexpected(std::move(setup.error()));
+	}
+	ldap::client_options pool;
+	pool.server_urls = { server_url(p) };
+	pool.connection = connection_options(p);
+	if (auto material = add_certificates(p, pool.connection.tls); !material) {
+		co_return ldap::fail(std::make_error_code(std::errc::invalid_argument), material.error());
+	}
+	pool.setup = std::move(*setup);
+	pool.max_connections = 1;// paged and VLV cookies stay on it
+	pool.acquire_timeout = std::chrono::seconds(15);
 	session s;
-	s.conn_ = std::move(*conn);
-	auto dse = s.conn_.search(
+	s.observer_ = std::make_unique<notices>(std::move(notice));
+	pool.observer = s.observer_.get();
+	s.client_ = std::make_unique<ldap::client>(runtime().context(), std::move(pool));
+	auto dse = co_await conn->search(
 	  ldap::root_dse({ "namingContexts", "subschemaSubentry", "supportedCapabilities", "supportedControl" }));
 	if (!dse && p.base_dn.empty()) {
-		return std::unexpected(std::move(dse.error()));
+		co_return std::unexpected(std::move(dse.error()));
 	}
 	const ldap::entry *root = dse && !dse->entries.empty() ? &dse->entries.front() : nullptr;
 	if (!p.base_dn.empty()) {
 		auto base = parse_dn(p.base_dn);
 		if (!base) {
-			return std::unexpected(std::move(base.error()));
+			co_return std::unexpected(std::move(base.error()));
 		}
 		s.roots_.emplace_back(base->to_string());
 	} else if (root != nullptr) {
@@ -279,38 +457,42 @@ auto session::open(const connect_params &p) -> ldap::result<session>
 			.vlv = lists(ldap::vlv_request_oid),
 		};
 	}
-	s.load_schema(root);
-	return s;
+	co_await s.load_schema(*conn, root);
+	if (conn->is_open()) {
+		(void)co_await conn->unbind();
+	}
+	co_return ldap::result<session>(std::move(s));
 }
 
-void session::load_schema(const ldap::entry *root_dse)
+auto session::load_schema(ldap::connection &c, const ldap::entry *root_dse) -> task<void>
 {
 	search_attributes_ = default_search_attributes();
 	if (root_dse == nullptr) {
-		return;
+		co_return;
 	}
 	if (const auto *caps = root_dse->find("supportedCapabilities");
 	  caps != nullptr && std::ranges::find(*caps, active_directory_capability) != caps->end()) {
 		active_directory_ = true;
 		search_attributes_ = active_directory_attributes();
-		return;
+		co_return;
 	}
 	const auto *subentry = root_dse->find("subschemaSubentry");
 	if (subentry == nullptr || subentry->empty()) {
-		return;
+		co_return;
 	}
 	auto base = ldap::dn::parse(subentry->front());
 	if (!base) {
-		return;
+		co_return;
 	}
-	auto schema = conn_.search({
-	  .base = std::move(*base),
-	  .scope = ldap::search_scope::base_object,
-	  .filter = ldap::filters::attr("objectClass") == "subschema",
-	  .attributes = { "attributeTypes", "objectClasses" },
-	});
+	ldap::search_params request{
+		.base = std::move(*base),
+		.scope = ldap::search_scope::base_object,
+		.filter = ldap::filters::attr("objectClass") == "subschema",
+		.attributes = { "attributeTypes", "objectClasses" },
+	};
+	auto schema = co_await c.search(std::move(request));
 	if (!schema || schema->entries.empty()) {
-		return;
+		co_return;
 	}
 	const auto texts = [&schema](const char *type) {
 		const auto *v = schema->entries.front().find(type);
@@ -323,117 +505,104 @@ void session::load_schema(const ldap::entry *root_dse)
 	schema_ = std::make_shared<const directory_schema>(directory_schema::parse(types, texts("objectClasses")));
 }
 
-auto session::children(std::string_view dn) -> ldap::result<std::vector<tree_child>>
+auto session::children(std::string_view dn) -> task<ldap::result<std::vector<tree_child>>>
 {
 	std::vector<tree_child> out;
 	std::optional<page_token> next;
 	do {
-		auto page = children_page(dn, next ? &*next : nullptr);
+		auto page = co_await children_page(dn, next ? &*next : nullptr);
 		if (!page) {
-			return std::unexpected(std::move(page.error()));
+			co_return std::unexpected(std::move(page.error()));
 		}
 		out.insert(
 		  out.end(), std::make_move_iterator(page->children.begin()), std::make_move_iterator(page->children.end()));
 		next = std::move(page->next);
 	} while (next);
-	return out;
+	co_return out;
 }
 
 auto session::children_page(std::string_view dn, const page_token *from, std::int32_t page_size)
-  -> ldap::result<browser::children_page>
+  -> task<ldap::result<browser::children_page>>
 {
 	auto base = parse_dn(dn);
 	if (!base) {
-		return std::unexpected(std::move(base.error()));
+		co_return std::unexpected(std::move(base.error()));
 	}
-	const auto paged = [&](const std::string &key, const page_token *at) -> ldap::result<browser::children_page> {
-		auto params = one_level(*base);
-		if (!key.empty()) {
-			params.controls.emplace_back(sort_on(key, false));
+	co_return co_await on_lease(true, [&](ldap::connection &conn) -> task<ldap::result<browser::children_page>> {
+		if (from != nullptr && from->offset > 0) {
+			auto window = co_await vlv_page(
+			  conn, *base, from->offset, from->total, from->context, from->sort_key, from->loaded, page_size);
+			if (window || window.error().code.category() != ldap::result_category()) {
+				co_return window;
+			}
+			// The window failed: paged, from where it got to.
+			const page_token restart{ .sort_key = from->sort_key, .loaded = from->loaded };
+			co_return co_await paged_children(conn, *base, restart.sort_key, &restart, page_size);
 		}
-		auto page = page_from(conn_, params, page_size, at, {});
-		if (!page) {
-			return std::unexpected(std::move(page.error()));
+		if (from != nullptr) {
+			co_return co_await paged_children(conn, *base, from->sort_key, from, page_size);
 		}
-		auto sorted = ldap::find_sort_result(page->found.controls);
-		const bool server_sorted = !key.empty() && sorted && *sorted && (*sorted)->result_code == 0;
-		browser::children_page out{ .children = to_children(page->found.entries), .sorted = server_sorted };
-		if (!page->cookie.empty()) {
-			out.next = page_token{
-				.cookie = std::move(page->cookie),
-				.sort_key = server_sorted ? key : std::string(),
-				.loaded = (at != nullptr ? at->loaded : 0) + out.children.size(),
-			};
+		auto first = co_await paged_children(conn, *base, {}, nullptr, page_size);
+		if (!first || !first->next || first->children.empty() || !support_.sort) {
+			co_return first;
 		}
-		return out;
-	};
-	if (from != nullptr && from->offset > 0) {
-		auto window =
-		  vlv_page(conn_, *base, from->offset, from->total, from->context, from->sort_key, from->loaded, page_size);
-		if (window || window.error().code.category() != ldap::result_category()) {
-			return window;
+		std::string key;
+		if (auto d = ldap::dn::parse(first->children.front().dn); d && !d->empty() && !d->rdns().front().avas.empty()) {
+			key = std::string(d->rdns().front().avas.front().type.name());
 		}
-		// The window failed: paged, from where it got to.
-		const page_token restart{ .sort_key = from->sort_key, .loaded = from->loaded };
-		return paged(restart.sort_key, &restart);
-	}
-	if (from != nullptr) {
-		return paged(from->sort_key, from);
-	}
-	auto first = paged({}, nullptr);
-	if (!first || !first->next || first->children.empty() || !support_.sort) {
-		return first;
-	}
-	std::string key;
-	if (auto d = ldap::dn::parse(first->children.front().dn); d && !d->empty() && !d->rdns().front().avas.empty()) {
-		key = std::string(d->rdns().front().avas.front().type.name());
-	}
-	if (key.empty()) {
-		return first;
-	}
-	// Ends the unsorted paged search (a page size of 0, RFC 2696 section 3).
-	(void)fetch_page(conn_, one_level(*base), 0, first->next->cookie, {});
-	if (support_.vlv) {
-		if (auto window = vlv_page(conn_, *base, 1, 0, {}, key, 0, page_size)) {
-			return window;
+		if (key.empty()) {
+			co_return first;
 		}
-	}
-	if (auto sorted = paged(key, nullptr)) {
-		return sorted;
-	}
-	// The first page's cookie may be gone: the next page restarts and skips.
-	first->next = page_token{ .loaded = first->children.size() };
-	return first;
+		// Ends the unsorted paged search (a page size of 0, RFC 2696 section 3).
+		(void)co_await fetch_page(conn, one_level(*base), 0, first->next->cookie, {});
+		if (support_.vlv) {
+			auto window = co_await vlv_page(conn, *base, 1, 0, {}, key, 0, page_size);
+			if (window) {
+				co_return window;
+			}
+		}
+		auto sorted = co_await paged_children(conn, *base, key, nullptr, page_size);
+		if (sorted) {
+			co_return sorted;
+		}
+		// The first page's cookie may be gone: the next page restarts and skips.
+		first->next = page_token{ .loaded = first->children.size() };
+		co_return first;
+	});
 }
 
-auto session::read(std::string_view dn) -> ldap::result<entry_data>
+auto session::read(std::string_view dn) -> task<ldap::result<entry_data>>
 {
 	auto base = parse_dn(dn);
 	if (!base) {
-		return std::unexpected(std::move(base.error()));
+		co_return std::unexpected(std::move(base.error()));
 	}
-	entry_data out;
-	for (const auto *attributes : { "*", "+" }) {
-		auto found = conn_.search({
-		  .base = *base,
-		  .scope = ldap::search_scope::base_object,
-		  .attributes = { attributes },
-		});
-		if (!found) {
-			return std::unexpected(std::move(found.error()));
+	co_return co_await on_lease(true, [&](ldap::connection &conn) -> task<ldap::result<entry_data>> {
+		static constexpr std::array<const char *, 2> kinds{ "*", "+" };
+		entry_data out;
+		for (const auto *attributes : kinds) {
+			ldap::search_params request{
+				.base = *base,
+				.scope = ldap::search_scope::base_object,
+				.attributes = { attributes },
+			};
+			auto found = co_await conn.search(std::move(request));
+			if (!found) {
+				co_return std::unexpected(std::move(found.error()));
+			}
+			if (found->entries.empty()) {
+				co_return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", dn));
+			}
+			(std::string_view(attributes) == "*" ? out.user : out.operational) = std::move(found->entries.front());
 		}
-		if (found->entries.empty()) {
-			return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", dn));
-		}
-		(std::string_view(attributes) == "*" ? out.user : out.operational) = std::move(found->entries.front());
-	}
-	return out;
+		co_return out;
+	});
 }
 
 auto session::search(std::string_view base, ldap::search_scope scope, std::string_view filter)
-  -> ldap::result<search_hits>
+  -> task<ldap::result<search_hits>>
 {
-	return run_search(base, scope, filter, {}, match_mode::contains, {}, search_size_limit, nullptr);
+	co_return co_await run_search(base, scope, filter, {}, match_mode::contains, {}, search_size_limit, nullptr);
 }
 
 auto session::quick_search(std::string_view base,
@@ -442,19 +611,13 @@ auto session::quick_search(std::string_view base,
   match_mode mode,
   std::stop_token stop,
   int size_limit,
-  const page_token *from) -> ldap::result<search_hits>
+  const page_token *from) -> task<ldap::result<search_hits>>
 {
 	const std::string filter = build_quick_filter(text, search_attributes_, mode, active_directory_);
 	const auto start = text.find_first_not_of(" \t");
 	const bool raw = start != std::string_view::npos && text[start] == '(';
-	return run_search(base,
-	  scope,
-	  filter,
-	  raw ? std::vector<std::string>{} : split_words(text),
-	  mode,
-	  std::move(stop),
-	  size_limit,
-	  from);
+	const auto words = raw ? std::vector<std::string>{} : split_words(text);
+	co_return co_await run_search(base, scope, filter, words, mode, std::move(stop), size_limit, from);
 }
 
 auto session::run_search(std::string_view base,
@@ -464,15 +627,15 @@ auto session::run_search(std::string_view base,
   match_mode mode,
   std::stop_token stop,
   int size_limit,
-  const page_token *from) -> ldap::result<search_hits>
+  const page_token *from) -> task<ldap::result<search_hits>>
 {
 	auto b = parse_dn(base);
 	if (!b) {
-		return std::unexpected(std::move(b.error()));
+		co_return std::unexpected(std::move(b.error()));
 	}
-	auto f = ldap::filter::raw(filter.empty() ? std::string_view("(objectClass=*)") : filter);
+	auto f = ldap::filter::parse(filter.empty() ? std::string_view("(objectClass=*)") : filter);
 	if (!f) {
-		return std::unexpected(std::move(f.error()));
+		co_return std::unexpected(std::move(f.error()));
 	}
 	ldap::string_list attributes{ "objectClass", "cn", "displayName" };
 	if (!words.empty()) {
@@ -480,7 +643,7 @@ auto session::run_search(std::string_view base,
 			attributes.emplace_back(a);
 		}
 	}
-	ldap::search_params params{
+	const ldap::search_params params{
 		.base = std::move(*b),
 		.scope = scope,
 		.filter = std::move(*f),
@@ -488,9 +651,10 @@ auto session::run_search(std::string_view base,
 		.size_limit = support_.paged ? 0 : size_limit,
 		.time_limit = search_time_limit,
 	};
-	auto page = page_from(conn_, params, size_limit, from, stop);
+	auto page = co_await on_lease(
+	  true, [&](ldap::connection &conn) { return page_from(conn, params, size_limit, from, stop); });
 	if (!page) {
-		return std::unexpected(std::move(page.error()));
+		co_return std::unexpected(std::move(page.error()));
 	}
 	const auto &found = page->found;
 	search_hits hits;
@@ -512,7 +676,7 @@ auto session::run_search(std::string_view base,
 	} else if (!found.references.empty()) {
 		hits.note = std::format("{} search references not followed", found.references.size());
 	}
-	return hits;
+	co_return hits;
 }
 
 auto change_guard(const entry_data &e) -> std::optional<std::pair<std::string, std::string>>
@@ -527,166 +691,170 @@ auto change_guard(const entry_data &e) -> std::optional<std::pair<std::string, s
 
 auto session::modify(std::string_view dn,
   std::vector<ldap::modify_change> changes,
-  const std::optional<std::pair<std::string, std::string>> &guard) -> ldap::result<void>
+  const std::optional<std::pair<std::string, std::string>> &guard) -> task<ldap::result<void>>
 {
 	auto entry = parse_dn(dn);
 	if (!entry) {
-		return std::unexpected(std::move(entry.error()));
+		co_return std::unexpected(std::move(entry.error()));
 	}
 	ldap::modify_params request{ .object = std::move(*entry) };
 	request.changes.assign(std::make_move_iterator(changes.begin()), std::make_move_iterator(changes.end()));
 	if (guard) {
-		request.controls.push_back(
-		  ldap::assertion{ .filter = ldap::filters::attr(ldap::attribute::unchecked(guard->first)) == guard->second });
+		request.controls.push_back(ldap::assertion{
+		  .filter = ldap::filters::attr(ldap::attribute_description::unchecked(guard->first)) == guard->second });
 	}
-	auto done = conn_.modify(std::move(request));
+	auto done = co_await on_lease(
+	  false, [&request](ldap::connection &conn) { return conn.modify(ldap::modify_params(request)); });
 	if (!done) {
-		return std::unexpected(std::move(done.error()));
+		co_return std::unexpected(std::move(done.error()));
 	}
-	return {};
+	co_return ldap::result<void>{};
 }
 
-auto session::add(std::string_view dn, const std::vector<edit_attribute> &attributes) -> ldap::result<void>
+auto session::add(std::string_view dn, const std::vector<edit_attribute> &attributes) -> task<ldap::result<void>>
 {
 	auto entry = parse_dn(dn);
 	if (!entry) {
-		return std::unexpected(std::move(entry.error()));
+		co_return std::unexpected(std::move(entry.error()));
 	}
 	ldap::add_params request{ .entry = std::move(*entry) };
 	for (const auto &a : attributes) {
 		request.attributes.emplace_back(a.name, a.values);
 	}
-	auto done = conn_.add(std::move(request));
+	auto done =
+	  co_await on_lease(false, [&request](ldap::connection &conn) { return conn.add(ldap::add_params(request)); });
 	if (!done) {
-		return std::unexpected(std::move(done.error()));
+		co_return std::unexpected(std::move(done.error()));
 	}
-	return {};
+	co_return ldap::result<void>{};
 }
 
 auto session::rename(std::string_view dn, std::string_view new_rdn, bool delete_old_rdn, std::string_view new_superior)
-  -> ldap::result<std::string>
+  -> task<ldap::result<std::string>>
 {
 	auto entry = parse_dn(dn);
 	if (!entry) {
-		return std::unexpected(std::move(entry.error()));
+		co_return std::unexpected(std::move(entry.error()));
 	}
 	auto rdn = ldap::rdn::parse(new_rdn);
 	if (!rdn) {
-		return std::unexpected(ldap::detail::with_context(std::move(rdn.error()), std::format("RDN \"{}\"", new_rdn)));
+		co_return std::unexpected(
+		  ldap::detail::with_context(std::move(rdn.error()), std::format("RDN \"{}\"", new_rdn)));
 	}
 	ldap::modify_dn_params request{ .entry = *entry, .new_rdn = *rdn, .delete_old_rdn = delete_old_rdn };
 	ldap::dn parent = entry->parent();
 	if (!new_superior.empty()) {
 		auto superior = parse_dn(new_superior);
 		if (!superior) {
-			return std::unexpected(std::move(superior.error()));
+			co_return std::unexpected(std::move(superior.error()));
 		}
 		parent = *superior;
 		request.new_superior = std::move(*superior);
 	}
 	auto moved = parent.child(std::move(*rdn));
 	if (!moved) {
-		return std::unexpected(std::move(moved.error()));
+		co_return std::unexpected(std::move(moved.error()));
 	}
-	if (auto done = conn_.modify_dn(std::move(request)); !done) {
-		return std::unexpected(std::move(done.error()));
+	auto done = co_await on_lease(
+	  false, [&request](ldap::connection &conn) { return conn.modify_dn(ldap::modify_dn_params(request)); });
+	if (!done) {
+		co_return std::unexpected(std::move(done.error()));
 	}
-	return std::string(moved->to_string());
+	co_return std::string(moved->to_string());
 }
 
-auto session::set_password(std::string_view dn, std::string new_password) -> ldap::result<std::optional<std::string>>
+auto session::set_password(std::string_view dn, std::string new_password)
+  -> task<ldap::result<std::optional<std::string>>>
 {
 	ldap::password_modify_params request{ .user = std::string(dn) };
 	if (!new_password.empty()) {
 		request.new_password = std::move(new_password);
 	}
-	return ldap::sync::password_modify(conn_, std::move(request));
+	co_return co_await on_lease(false, [&request](ldap::connection &conn) {
+		return ldap::password_modify(conn, ldap::password_modify_params(request));
+	});
 }
 
-auto session::subtree(std::string_view dn) -> ldap::result<std::vector<std::string>>
+auto session::subtree(std::string_view dn) -> task<ldap::result<std::vector<std::string>>>
 {
 	auto base = parse_dn(dn);
 	if (!base) {
-		return std::unexpected(std::move(base.error()));
+		co_return std::unexpected(std::move(base.error()));
 	}
-	auto found = ldap::sync::search_paged(conn_, { .base = std::move(*base), .attributes = { "1.1" } }, tree_page_size);
+	const ldap::search_params request{ .base = std::move(*base), .attributes = { "1.1" } };
+	auto found = co_await find_paged(request, tree_page_size);
 	if (!found) {
-		return std::unexpected(std::move(found.error()));
+		co_return std::unexpected(std::move(found.error()));
 	}
 	if (!found->is_success()) {
-		return ldap::fail(found->code(), "listing the entries to delete");
+		co_return ldap::fail(found->code(), "listing the entries to delete");
 	}
 	std::vector<std::pair<std::size_t, std::string>> depth;
 	for (const auto &e : found->entries) {
 		auto parsed = ldap::dn::parse(e.dn);
 		depth.emplace_back(parsed ? parsed->rdns().size() : 0, std::string(e.dn));
 	}
-	std::ranges::stable_sort(depth, std::ranges::greater{}, &std::pair<std::size_t, std::string>::first);
-	std::vector<std::string> out;
-	for (auto &d : depth) {
-		out.push_back(std::move(d.second));
-	}
-	return out;
+	co_return by_depth(std::move(depth), true);
 }
 
 auto session::remove(const std::vector<std::string> &dns, const std::function<void(std::size_t)> &progress)
-  -> delete_report
+  -> task<delete_report>
 {
 	delete_report report{ .total = dns.size() };
 	for (const auto &dn : dns) {
 		auto entry = parse_dn(dn);
-		auto done = entry ? conn_.del({ .entry = std::move(*entry) })
-						  : ldap::result<ldap::response>(std::unexpected(entry.error()));
+		if (!entry) {
+			report.failure = std::move(entry.error());
+			report.failed_dn = dn;
+			co_return report;
+		}
+		auto done = co_await on_lease(false, [&entry](ldap::connection &conn) {
+			return conn.del(ldap::del_params{ .entry = *entry });
+		});
 		if (!done) {
 			report.failure = std::move(done.error());
 			report.failed_dn = dn;
-			return report;
+			co_return report;
 		}
 		++report.deleted;
 		if (progress) {
 			progress(report.deleted);
 		}
 	}
-	return report;
+	co_return report;
 }
 
-auto session::entries(std::string_view base, ldap::search_scope scope) -> ldap::result<std::vector<ldap::entry>>
+auto session::entries(std::string_view base, ldap::search_scope scope) -> task<ldap::result<std::vector<ldap::entry>>>
 {
 	auto b = parse_dn(base);
 	if (!b) {
-		return std::unexpected(std::move(b.error()));
+		co_return std::unexpected(std::move(b.error()));
 	}
-	auto found =
-	  ldap::sync::search_paged(conn_, { .base = std::move(*b), .scope = scope, .attributes = { "*" } }, tree_page_size);
+	const ldap::search_params request{ .base = std::move(*b), .scope = scope, .attributes = { "*" } };
+	auto found = co_await find_paged(request, tree_page_size);
 	if (!found) {
-		return std::unexpected(std::move(found.error()));
+		co_return std::unexpected(std::move(found.error()));
 	}
 	if (auto e = refused(*found)) {
-		return std::unexpected(std::move(*e));
+		co_return std::unexpected(std::move(*e));
 	}
 	std::vector<std::pair<std::size_t, ldap::entry>> depth;
 	for (auto &e : found->entries) {
 		auto parsed = ldap::dn::parse(e.dn);
 		depth.emplace_back(parsed ? parsed->rdns().size() : 0, std::move(e));
 	}
-	std::ranges::stable_sort(depth, {}, &std::pair<std::size_t, ldap::entry>::first);
-	std::vector<ldap::entry> out;
-	out.reserve(depth.size());
-	for (auto &d : depth) {
-		out.push_back(std::move(d.second));
-	}
-	return out;
+	co_return by_depth(std::move(depth), false);
 }
 
 auto session::entries_page(std::string_view base,
   ldap::search_scope scope,
   const page_token *from,
   std::int32_t page_size,
-  std::stop_token stop) -> ldap::result<entry_page>
+  std::stop_token stop) -> task<ldap::result<entry_page>>
 {
 	auto b = parse_dn(base);
 	if (!b) {
-		return std::unexpected(std::move(b.error()));
+		co_return std::unexpected(std::move(b.error()));
 	}
 	const ldap::search_params params{
 		.base = std::move(*b),
@@ -694,9 +862,10 @@ auto session::entries_page(std::string_view base,
 		.attributes = { "*" },
 		.size_limit = support_.paged ? 0 : page_size,
 	};
-	auto page = page_from(conn_, params, page_size, from, stop);
+	auto page = co_await on_lease(
+	  true, [&](ldap::connection &conn) { return page_from(conn, params, page_size, from, stop); });
 	if (!page) {
-		return std::unexpected(std::move(page.error()));
+		co_return std::unexpected(std::move(page.error()));
 	}
 	entry_page out{ .limited = limit_code(page->found.result_code) };
 	out.entries.reserve(page->found.entries.size());
@@ -707,49 +876,53 @@ auto session::entries_page(std::string_view base,
 	if (support_.paged && !page->cookie.empty() && !out.entries.empty()) {
 		out.next = page_token{ .cookie = std::move(page->cookie), .loaded = before + out.entries.size() };
 	}
-	return out;
+	co_return out;
 }
 
-auto session::entries(std::span<const std::string> dns) -> ldap::result<std::vector<ldap::entry>>
+auto session::entries(std::span<const std::string> dns) -> task<ldap::result<std::vector<ldap::entry>>>
 {
 	std::vector<ldap::entry> out;
 	out.reserve(dns.size());
 	for (const auto &dn : dns) {
-		auto one = entries(dn, ldap::search_scope::base_object);
+		auto one = co_await entries(dn, ldap::search_scope::base_object);
 		if (!one) {
-			return std::unexpected(std::move(one.error()));
+			co_return std::unexpected(std::move(one.error()));
 		}
 		for (auto &e : *one) {
 			out.push_back(std::move(e));
 		}
 	}
-	return out;
+	co_return out;
 }
 
-auto session::exists(std::string_view dn) -> ldap::result<bool>
+auto session::exists(std::string_view dn) -> task<ldap::result<bool>>
 {
 	auto base = parse_dn(dn);
 	if (!base) {
-		return std::unexpected(std::move(base.error()));
+		co_return std::unexpected(std::move(base.error()));
 	}
-	auto found =
-	  conn_.search({ .base = std::move(*base), .scope = ldap::search_scope::base_object, .attributes = { "1.1" } });
+	const ldap::search_params request{
+		.base = std::move(*base),
+		.scope = ldap::search_scope::base_object,
+		.attributes = { "1.1" },
+	};
+	auto found = co_await find(request);
 	if (!found) {
 		if (found.error().code == ldap::errc::no_such_object) {
-			return false;
+			co_return false;
 		}
-		return std::unexpected(std::move(found.error()));
+		co_return std::unexpected(std::move(found.error()));
 	}
 	if (static_cast<ldap::errc>(found->result_code) == ldap::errc::no_such_object) {
-		return false;
+		co_return false;
 	}
 	if (auto e = refused(*found)) {
-		return std::unexpected(std::move(*e));
+		co_return std::unexpected(std::move(*e));
 	}
-	return !found->entries.empty();
+	co_return !found->entries.empty();
 }
 
-auto session::check(const ldif_record &r, dry_run &state) -> std::string
+auto session::check(const ldif_record &r, dry_run &state) -> task<std::string>
 {
 	const auto key = [](std::string_view dn) {
 		auto parsed = ldap::dn::parse(dn);
@@ -762,101 +935,114 @@ auto session::check(const ldif_record &r, dry_run &state) -> std::string
 		return out;
 	};
 	std::string problem;
-	const auto present = [&](std::string_view dn) -> bool {
+	// Whether `dn` is there after the earlier records; a failed read sets `problem`.
+	const auto present = [&](std::string dn) -> task<bool> {
 		const auto k = key(dn);
 		if (state.added.contains(k)) {
-			return true;
+			co_return true;
 		}
 		if (state.removed.contains(k)) {
-			return false;
+			co_return false;
 		}
-		auto there = exists(dn);
+		auto there = co_await exists(dn);
 		if (!there) {
 			problem = explain(there.error()).summary;
-			return false;
+			co_return false;
 		}
-		return *there;
+		co_return *there;
 	};
 	auto dn = ldap::dn::parse(r.dn);
 	if (!dn) {
-		return std::format("Not a valid DN: {}", r.dn);
+		co_return std::format("Not a valid DN: {}", r.dn);
 	}
 	const std::string parent(dn->parent().to_string());
 	switch (r.change) {
-	case ldif_change::add:
-		if (present(r.dn)) {
-			return "An entry with this name already exists";
+	case ldif_change::add: {
+		if (co_await present(r.dn)) {
+			co_return "An entry with this name already exists";
 		}
 		if (!problem.empty()) {
-			return problem;
+			co_return problem;
 		}
-		if (!parent.empty() && !present(parent)) {
-			return problem.empty() ? std::format("Its parent {} does not exist", parent) : problem;
+		if (!parent.empty()) {
+			const bool parent_there = co_await present(parent);
+			if (!parent_there) {
+				co_return problem.empty() ? std::format("Its parent {} does not exist", parent) : problem;
+			}
 		}
 		state.removed.erase(key(r.dn));
 		state.added.insert(key(r.dn));
-		return {};
+		co_return std::string();
+	}
 	case ldif_change::modify:
 	case ldif_change::remove:
 	case ldif_change::modrdn:
 		break;
 	}
-	if (!present(r.dn)) {
-		return problem.empty() ? std::string("No such entry") : problem;
+	const bool there = co_await present(r.dn);
+	if (!there) {
+		co_return problem.empty() ? std::string("No such entry") : problem;
 	}
 	if (r.change == ldif_change::remove) {
 		state.added.erase(key(r.dn));
 		state.removed.insert(key(r.dn));
-		return {};
+		co_return std::string();
 	}
 	if (r.change == ldif_change::modify) {
-		return {};
+		co_return std::string();
 	}
 	auto rdn = ldap::rdn::parse(r.new_rdn);
 	if (!rdn) {
-		return std::format("Not a valid RDN: {}", r.new_rdn);
+		co_return std::format("Not a valid RDN: {}", r.new_rdn);
 	}
 	const std::string superior = r.new_superior.empty() ? parent : r.new_superior;
 	auto under = ldap::dn::parse(superior);
 	if (!under) {
-		return std::format("Not a valid DN: {}", superior);
+		co_return std::format("Not a valid DN: {}", superior);
 	}
-	if (!r.new_superior.empty() && !present(superior)) {
-		return problem.empty() ? std::format("The new parent {} does not exist", superior) : problem;
+	if (!r.new_superior.empty()) {
+		const bool superior_there = co_await present(superior);
+		if (!superior_there) {
+			co_return problem.empty() ? std::format("The new parent {} does not exist", superior) : problem;
+		}
 	}
 	auto moved = under->child(std::move(*rdn));
 	if (!moved) {
-		return explain(moved.error()).summary;
+		co_return explain(moved.error()).summary;
 	}
 	const std::string target(moved->to_string());
-	if (key(target) != key(r.dn) && present(target)) {
-		return "An entry with the new name already exists";
+	if (key(target) != key(r.dn)) {
+		const bool taken = co_await present(target);
+		if (taken) {
+			co_return "An entry with the new name already exists";
+		}
 	}
 	state.added.erase(key(r.dn));
 	state.removed.insert(key(r.dn));
 	state.removed.erase(key(target));
 	state.added.insert(key(target));
-	return problem;
+	co_return problem;
 }
 
-auto session::apply(const ldif_record &r) -> ldap::result<void>
+auto session::apply(const ldif_record &r) -> task<ldap::result<void>>
 {
 	switch (r.change) {
 	case ldif_change::add:
-		return add(r.dn, r.attributes);
+		co_return co_await add(r.dn, r.attributes);
 	case ldif_change::remove: {
-		auto report = remove({ r.dn });
+		const std::vector<std::string> one{ r.dn };
+		auto report = co_await remove(one);
 		if (report.failure) {
-			return std::unexpected(std::move(*report.failure));
+			co_return std::unexpected(std::move(*report.failure));
 		}
-		return {};
+		co_return ldap::result<void>{};
 	}
 	case ldif_change::modrdn: {
-		auto moved = rename(r.dn, r.new_rdn, r.delete_old_rdn, r.new_superior);
+		auto moved = co_await rename(r.dn, r.new_rdn, r.delete_old_rdn, r.new_superior);
 		if (!moved) {
-			return std::unexpected(std::move(moved.error()));
+			co_return std::unexpected(std::move(moved.error()));
 		}
-		return {};
+		co_return ldap::result<void>{};
 	}
 	case ldif_change::modify:
 		break;
@@ -878,15 +1064,25 @@ auto session::apply(const ldif_record &r) -> ldap::result<void>
 			break;
 		}
 	}
-	return modify(r.dn, std::move(changes), std::nullopt);
+	co_return co_await modify(r.dn, std::move(changes), std::nullopt);
 }
 
 void session::close()
 {
-	if (conn_.is_open()) {
-		(void)conn_.unbind();
+	if (client_) {
+		client_->close();
 	}
-	conn_ = {};
+}
+
+auto session::ping() -> task<ldap::result<void>>
+{
+	co_return co_await on_lease(true, [](ldap::connection &conn) -> task<ldap::result<void>> {
+		auto found = co_await conn.search(ldap::root_dse({ "1.1" }));
+		if (!found) {
+			co_return std::unexpected(std::move(found.error()));
+		}
+		co_return ldap::result<void>{};
+	});
 }
 
 auto explain(const ldap::error &e) -> friendly_error
@@ -983,6 +1179,9 @@ auto explain(const ldap::error &e) -> friendly_error
 		out.summary = "The server did not answer in time";
 	} else if (e.code == ldap::cond::connection_lost) {
 		out.summary = "The connection to the server was lost";
+	} else if (e.code == std::errc::invalid_argument && !e.context.empty()) {
+		// The certificates set up before connecting: a store, a PKCS#12 file.
+		out.summary = std::string(e.context);
 	} else {
 		out.summary = e.code.message();
 		if (!out.summary.empty()) {

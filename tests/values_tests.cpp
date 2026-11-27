@@ -250,11 +250,11 @@ TEST_CASE("the describer fills attribute rows from the raw values")
 {
 	ldap::entry e;
 	e.dn = "cn=admins,ou=groups,dc=example,dc=org";
-	e.attributes.emplace_back(ldap::attribute::unchecked("member"),
+	e.attributes.emplace_back(ldap::attribute_description::unchecked("member"),
 	  std::initializer_list<std::string_view>{ "cn=Zoë\\, the second,ou=people,dc=example,dc=org" });
 	e.attributes.emplace_back(
-	  ldap::attribute::unchecked("modifyTimestamp"), std::initializer_list<std::string_view>{ "20261124100000Z" });
-	e.attributes.emplace_back(ldap::attribute::unchecked("cn"), std::initializer_list<std::string_view>{ "admins" });
+	  ldap::attribute_description::unchecked("modifyTimestamp"), std::initializer_list<std::string_view>{ "20261124100000Z" });
+	e.attributes.emplace_back(ldap::attribute_description::unchecked("cn"), std::initializer_list<std::string_view>{ "admins" });
 	const auto rows =
 	  attribute_rows(e, nullptr, value_describer(nullptr, chrono::system_clock::time_point(wednesday), paris));
 	const auto row = [&rows](std::string_view name) { return *std::ranges::find(rows, name, &attribute_row::name); };

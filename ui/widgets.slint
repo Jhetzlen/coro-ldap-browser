@@ -1,4 +1,5 @@
 import { Theme, Icons } from "theme.slint";
+import { DropChoice } from "state.slint";
 
 export component Icon inherits Image {
     in property <color> tint: Theme.text-secondary;
@@ -109,6 +110,7 @@ export component TextField inherits Rectangle {
     in property <length> font-size: Theme.text-md;
     out property <bool> has-focus: input.has-focus;
     in property <string> chip;
+    in property <length> chip-max-width: 220px;
     property <bool> revealed;
     callback accepted();
     callback edited();
@@ -154,7 +156,7 @@ export component TextField inherits Rectangle {
                     color: Theme.accent;
                     vertical-alignment: center;
                     overflow: elide;
-                    max-width: 220px;
+                    max-width: root.chip-max-width;
                 }
                 Rectangle {
                     width: 18px;
@@ -535,4 +537,106 @@ export component Card inherits Rectangle {
     drop-shadow-blur: Theme.dark ? 0px : 12px;
     drop-shadow-offset-y: 2px;
     drop-shadow-color: #10182808;
+}
+
+// A field-styled button showing the current choice; a click lists the
+// choices in a popup. The owner keeps the selection (picked(key) asks for it).
+export component Dropdown inherits Rectangle {
+    in property <[DropChoice]> items;
+    in property <string> selected;// the current key, marked in the list
+    in property <string> label;// what is shown for the current choice
+    in property <string> detail;
+    in property <bool> invalid;
+    callback picked(string);
+    height: root.detail != "" ? 46px : 36px;
+    border-radius: Theme.radius-md;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: invalid ? Theme.danger : area.has-hover ? Theme.border-strong.darker(0.05) : Theme.border-strong;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.label;
+                font-size: Theme.text-md;
+                color: Theme.text;
+                overflow: elide;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: Theme.text-xs;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+        Icon {
+            y: (parent.height - self.height) / 2;
+            width: 14px;
+            height: 14px;
+            source: Icons.chevron-down;
+            tint: Theme.text-muted;
+        }
+    }
+    popup := PopupWindow {
+        x: 0px;
+        y: root.height + 4px;
+        width: root.width;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            border-radius: Theme.radius-md;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #10182828;
+            VerticalLayout {
+                padding: 4px;
+                spacing: 1px;
+                for c in root.items: Rectangle {
+                    height: c.detail != "" ? 42px : 30px;
+                    border-radius: Theme.radius-sm;
+                    background: c.key == root.selected ? Theme.accent-soft : item-area.has-hover && c.enabled ? Theme.hover : transparent;
+                    item-area := TouchArea {
+                        mouse-cursor: c.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
+                        clicked => {
+                            if c.enabled {
+                                root.picked(c.key);
+                                popup.close();
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: c.label;
+                                font-size: Theme.text-md;
+                                color: !c.enabled ? Theme.text-muted : c.key == root.selected ? Theme.accent : Theme.text;
+                                overflow: elide;
+                            }
+                            if c.detail != "": Text {
+                                text: c.detail;
+                                font-size: Theme.text-xs;
+                                color: Theme.text-muted;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

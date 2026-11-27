@@ -95,7 +95,7 @@ auto directory_schema::attribute(std::string_view name) const -> const schema_at
 	return it == attribute_index_.end() ? nullptr : &attributes_[it->second];
 }
 
-auto directory_schema::object_class(std::string_view name) const -> const ldap::object_class_type *
+auto directory_schema::object_class(std::string_view name) const -> const ldap::object_class_description *
 {
 	const auto it = class_index_.find(lower(name));
 	return it == class_index_.end() ? nullptr : &classes_[it->second];

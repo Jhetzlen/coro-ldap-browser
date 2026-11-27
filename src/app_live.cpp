@@ -245,7 +245,8 @@ void app::start_live(const std::shared_ptr<tab> &t)
 	push_live(*t, true);
 }
 
-// Its thread may be connecting: join it on a thread of its own.
+// It may be connecting: it ends on its own on the I/O thread, its last
+// statuses dropped by the live view's generation once restarted.
 void app::stop_live(tab &t)
 {
 	if (!t.live.feed) {
@@ -255,7 +256,8 @@ void app::stop_live(tab &t)
 	if (t.live.running) {
 		t.live.status.message = "Stopping…";
 	}
-	closers_.emplace_back([feed = std::move(t.live.feed)]() mutable { feed.reset(); });
+	t.live.feed->detach();
+	t.live.feed.reset();
 }
 
 void app::live_status(const std::shared_ptr<tab> &t, feed_status s)
@@ -477,21 +479,23 @@ void app::restore_entry(const std::shared_ptr<tab> &t)
 	};
 	run(
 	  t,
-	  [dn, attributes = std::move(attributes), groups = std::move(groups)](std::unique_ptr<session> &s) {
-		  restored out{ .added = s->add(dn, attributes) };
+	  [dn, attributes = std::move(attributes), groups = std::move(groups)](
+		std::unique_ptr<session> &s) -> task<restored> {
+		  restored out;
+		  out.added = co_await s->add(dn, attributes);
 		  if (!out.added) {
-			  return out;
+			  co_return out;
 		  }
 		  for (const auto &g : groups) {
-			  auto done =
-				s->modify(g.group, { ldap::mod::add(g.attribute, std::vector<std::string>{ g.value }) }, std::nullopt);
+			  std::vector<ldap::modify_change> change{ ldap::mod::add(g.attribute, std::vector<std::string>{ g.value }) };
+			  auto done = co_await s->modify(g.group, std::move(change), std::nullopt);
 			  if (done || done.error().code == ldap::errc::attribute_or_value_exists) {
 				  ++out.regrouped;
 			  } else {
 				  out.failures.push_back(std::format("{}: {}", rdn_label(g.group), explain(done.error()).summary));
 			  }
 		  }
-		  return out;
+		  co_return out;
 	  },
 	  [this, dn](const std::shared_ptr<tab> &t, restored r) {
 		  if (!r.added) {

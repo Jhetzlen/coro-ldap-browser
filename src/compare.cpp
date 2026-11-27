@@ -116,11 +116,11 @@ auto make_compared(const ldap::entry &e,
 		out.order = key + (out.order.empty() ? "" : "\x01") + out.order;
 	}
 	for (const auto &a : e.attributes) {
-		const std::string name = schema != nullptr ? schema->canonical(a.type.name()) : std::string(a.type.name());
-		if (ignored.contains(lower(name)) || ignored.contains(lower(a.type.name()))) {
+		const std::string name = schema != nullptr ? schema->canonical(a.type.text()) : std::string(a.type.text());
+		if (ignored.contains(lower(name)) || ignored.contains(lower(a.type.text()))) {
 			continue;
 		}
-		const std::string rule = schema != nullptr ? schema->equality(a.type.name()) : std::string();
+		const std::string rule = schema != nullptr ? schema->equality(a.type.text()) : std::string();
 		auto it = std::ranges::find_if(
 		  out.attributes, [&name](const compared_attribute &x) { return lower(x.name) == lower(name); });
 		if (it == out.attributes.end()) {

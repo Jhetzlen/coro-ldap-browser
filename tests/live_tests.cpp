@@ -45,11 +45,11 @@ auto ad_object(std::string_view dn, char guid, std::vector<std::pair<std::string
 {
 	ldap::entry e;
 	e.dn = dn;
-	ldap::attribute_values g(ldap::attribute::unchecked("objectGUID"), {});
+	ldap::attribute g(ldap::attribute_description::unchecked("objectGUID"), {});
 	g.values.emplace_back(std::string(16, guid));
 	e.attributes.push_back(std::move(g));
 	for (auto &[name, values] : attrs) {
-		ldap::attribute_values a(ldap::attribute::unchecked(name), {});
+		ldap::attribute a(ldap::attribute_description::unchecked(name), {});
 		for (auto &v : values) {
 			a.values.emplace_back(v);
 		}
@@ -222,6 +222,31 @@ TEST_CASE("dirsync_tracker: the first poll fills the cache, later results hold o
 	CHECK(deleted->kind == change_kind::deleted);
 	CHECK(deleted->dn == "CN=Bo,CN=Users,DC=ad,DC=example");
 	CHECK(t.size() == 1);
+}
+
+TEST_CASE("dirsync_tracker: a watched base under the naming context, and deletions found by listing")
+{
+	dirsync_tracker t;
+	t.watch("OU=Sales,DC=ad,DC=example");
+	// DirSync reads the whole naming context: only what is under the base counts.
+	CHECK_FALSE(t.apply(ad_object("CN=Ana,OU=Sales,DC=ad,DC=example", 'a', { { "cn", { "Ana" } } })));
+	CHECK_FALSE(t.apply(ad_object("CN=Bo,OU=Sales,DC=ad,DC=example", 'b', { { "cn", { "Bo" } } })));
+	CHECK_FALSE(t.apply(ad_object("CN=Out,CN=Users,DC=ad,DC=example", 'o', { { "cn", { "Out" } } })));
+	t.finish_poll("cookie-1", false);
+	CHECK(t.size() == 2);
+	CHECK_FALSE(t.apply(ad_object("CN=Other,CN=Users,DC=ad,DC=example", 'x', { { "cn", { "Other" } } })));
+	// Known objects are followed out of the base.
+	auto moved = t.apply(ad_object("CN=Bo,CN=Users,DC=ad,DC=example", 'b', { { "name", { "Bo" } } }));
+	REQUIRE(moved);
+	CHECK(moved->kind == change_kind::renamed);
+
+	// Object security: no deleted objects in the results; a listing of the base
+	// without Ana (Bo moved away) reports both gone.
+	const std::vector<ldap::entry> listed;
+	const auto gone = t.vanished(listed);
+	REQUIRE(gone.size() == 2);
+	CHECK(std::ranges::all_of(gone, [](const live_event &e) { return e.kind == change_kind::deleted && e.snapshot; }));
+	CHECK(t.size() == 0);
 }
 
 TEST_CASE("DirSync's missing right, retries and backoff")

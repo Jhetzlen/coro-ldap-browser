@@ -1,5 +1,6 @@
 // LDIF export and import against the slapd of tests/run_test_server.sh, in
 // a sandbox OU removed afterwards; skipped without the server.
+#include "blocking_session.hpp"
 #include "ldif.hpp"
 #include "session.hpp"
 
@@ -34,7 +35,7 @@ auto admin() -> connect_params
 	return p;
 }
 
-void clear(session &s, const std::string &dn)
+void clear(blocking_session &s, const std::string &dn)
 {
 	if (auto all = s.subtree(dn)) {
 		(void)s.remove(*all);
@@ -60,7 +61,7 @@ auto values(const ldap::entry &e, std::string_view name) -> std::vector<std::str
 
 TEST_CASE("a subtree exported as LDIF comes back the same once imported")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	const std::string base = "ou=sandbox-ldif,dc=example,dc=org";
 	clear(*s, base);
@@ -105,7 +106,7 @@ TEST_CASE("a subtree exported as LDIF comes back the same once imported")
 
 TEST_CASE("a dry run follows the file's own records and writes nothing")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	const std::string base = "ou=sandbox-dry,dc=example,dc=org";
 	clear(*s, base);
@@ -138,7 +139,7 @@ TEST_CASE("a dry run follows the file's own records and writes nothing")
 
 TEST_CASE("applying records reports each failure")
 {
-	auto s = session::open(admin());
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	const std::string base = "ou=sandbox-apply,dc=example,dc=org";
 	clear(*s, base);

@@ -1,7 +1,9 @@
 #include "secret_store.hpp"
 
-#include <wincred.h>
+// windows.h first: wincred.h needs its types.
 #include <windows.h>
+
+#include <wincred.h>
 
 #include <format>
 #include <vector>
