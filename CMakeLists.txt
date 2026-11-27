@@ -95,6 +95,10 @@ if(BROWSER_BUILD_GUI)
     if(MSVC AND TARGET slint_cpp AND NOT BUILD_SHARED_LIBS AND CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "^MultiThreaded(Debug)?$")
         corrosion_add_target_rustflags(slint_cpp -Ctarget-feature=+crt-static)
     endif()
+    # A static Slint on Windows: winit's IME calls need imm32, which Corrosion does not list.
+    if(WIN32 AND TARGET slint_cpp AND NOT BUILD_SHARED_LIBS)
+        target_link_libraries(slint_cpp INTERFACE imm32)
+    endif()
     add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/screenshot.cpp src/win_shell.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
     target_compile_options(coro-ldap-browser PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor,-Wall;-Wextra>")
@@ -130,9 +134,10 @@ if(BROWSER_BUILD_GUI)
             message(STATUS "OpenSSL legacy.dll not found: old .pfx files (RC2) will not open")
         endif()
         # No rpath on Windows: slint_cpp.dll (and any other imported DLL) next to the executable.
+        # None in a fully static build, where copy_if_different would get no source.
+        set(browser_dlls "$<TARGET_RUNTIME_DLLS:coro-ldap-browser>")
         add_custom_command(TARGET coro-ldap-browser POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_RUNTIME_DLLS:coro-ldap-browser> $<TARGET_FILE_DIR:coro-ldap-browser>
+            COMMAND "$<IF:$<BOOL:${browser_dlls}>,${CMAKE_COMMAND};-E;copy_if_different;${browser_dlls};$<TARGET_FILE_DIR:coro-ldap-browser>,${CMAKE_COMMAND};-E;true>"
             COMMAND_EXPAND_LISTS)
     endif()
 endif()
