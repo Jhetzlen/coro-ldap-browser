@@ -1,8 +1,6 @@
 // session's server description: root DSE, cn=Monitor and the schema.
 #include "session.hpp"
 
-#include "jhetz/ldap/sync.hpp"
-
 #include <format>
 #include <utility>
 
@@ -21,14 +19,15 @@ namespace {
 
 }// namespace
 
-auto session::read_server_info() -> ldap::result<server_info>
+auto session::read_server_info() -> task<ldap::result<server_info>>
 {
-	auto dse = find(ldap::root_dse({ "*", "+" }));
+	const auto dse_request = ldap::root_dse({ "*", "+" });
+	auto dse = co_await find(dse_request);
 	if (!dse) {
-		return std::unexpected(std::move(dse.error()));
+		co_return std::unexpected(std::move(dse.error()));
 	}
 	if (dse->entries.empty()) {
-		return ldap::fail(ldap::errc::no_such_object, "the root DSE was not returned");
+		co_return ldap::fail(ldap::errc::no_such_object, "the root DSE was not returned");
 	}
 	const auto &root = dse->entries.front();
 	auto info = describe_root_dse(root);
@@ -37,62 +36,61 @@ auto session::read_server_info() -> ldap::result<server_info>
 	auto monitor_dn = ldap::dn::parse(base);
 	if (!monitor_dn) {
 		info.monitor_note = std::format("The monitor context \"{}\" is not a valid DN", base);
-		return info;
+		co_return std::move(info);
 	}
-	auto found = find({
-	  .base = std::move(*monitor_dn),
-	  .attributes = { "monitorCounter",
-		"monitoredInfo",
-		"monitorOpInitiated",
-		"monitorOpCompleted",
-		"monitorTimestamp" },
-	  .size_limit = monitor_limit,
-	});
+	const ldap::search_params monitor{
+		.base = std::move(*monitor_dn),
+		.attributes = { "monitorCounter", "monitoredInfo", "monitorOpInitiated", "monitorOpCompleted", "monitorTimestamp" },
+		.size_limit = monitor_limit,
+	};
+	auto found = co_await find(monitor);
 	if (!found) {
 		info.monitor_note = std::format("{} cannot be read: {}", base, explain(found.error()).summary);
-		return info;
+		co_return std::move(info);
 	}
 	if (found->entries.empty()) {
 		info.monitor_note =
 		  std::format("{} cannot be read with this identity, or the server has no monitor backend", base);
-		return info;
+		co_return std::move(info);
 	}
 	info.monitor = monitor_values(base, std::span<const ldap::entry>(found->entries.data(), found->entries.size()));
 	if (info.monitor.empty()) {
 		info.monitor_note = std::format("{} holds no counters this identity can read", base);
 	}
-	return info;
+	co_return std::move(info);
 }
 
-auto session::read_schema() -> ldap::result<schema_catalog>
+auto session::read_schema() -> task<ldap::result<schema_catalog>>
 {
-	auto dse = find(ldap::root_dse({ "subschemaSubentry" }));
+	const auto dse_request = ldap::root_dse({ "subschemaSubentry" });
+	auto dse = co_await find(dse_request);
 	if (!dse) {
-		return std::unexpected(std::move(dse.error()));
+		co_return std::unexpected(std::move(dse.error()));
 	}
 	const auto subentry =
 	  dse->entries.empty() ? std::vector<std::string>{} : strings(dse->entries.front(), "subschemaSubentry");
 	if (subentry.empty()) {
-		return ldap::fail(ldap::errc::no_such_object, "the root DSE names no subschema subentry");
+		co_return ldap::fail(ldap::errc::no_such_object, "the root DSE names no subschema subentry");
 	}
 	auto base = ldap::dn::parse(subentry.front());
 	if (!base) {
-		return std::unexpected(std::move(base.error()));
+		co_return std::unexpected(std::move(base.error()));
 	}
-	auto schema = find({
-	  .base = std::move(*base),
-	  .scope = ldap::search_scope::base_object,
-	  .filter = ldap::filters::attr("objectClass") == "subschema",
-	  .attributes = { "attributeTypes", "objectClasses", "matchingRules", "ldapSyntaxes" },
-	});
+	const ldap::search_params request{
+		.base = std::move(*base),
+		.scope = ldap::search_scope::base_object,
+		.filter = ldap::filters::attr("objectClass") == "subschema",
+		.attributes = { "attributeTypes", "objectClasses", "matchingRules", "ldapSyntaxes" },
+	};
+	auto schema = co_await find(request);
 	if (!schema) {
-		return std::unexpected(std::move(schema.error()));
+		co_return std::unexpected(std::move(schema.error()));
 	}
 	if (schema->entries.empty()) {
-		return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", subentry.front()));
+		co_return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", subentry.front()));
 	}
 	const auto &e = schema->entries.front();
-	return schema_catalog::parse(strings(e, "attributeTypes"),
+	co_return schema_catalog::parse(strings(e, "attributeTypes"),
 	  strings(e, "objectClasses"),
 	  strings(e, "matchingRules"),
 	  strings(e, "ldapSyntaxes"));

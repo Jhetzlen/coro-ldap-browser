@@ -757,10 +757,11 @@ void app::delete_entry(const std::shared_ptr<tab> &t)
 	b.set_delete_done(0);
 	run(
 	  t,
-	  [this, list = delete_list_](std::unique_ptr<session> &s) {
-		  return s->remove(list, [this](std::size_t n) {
+	  [this, list = delete_list_](std::unique_ptr<session> &s) -> task<delete_report> {
+		  const std::function<void(std::size_t)> progress = [this](std::size_t n) {
 			  slint::invoke_from_event_loop([this, n] { ui_->global<Browser>().set_delete_done(static_cast<int>(n)); });
-		  });
+		  };
+		  co_return co_await s->remove(list, progress);
 	  },
 	  [this, dn = dialog_dn_](const std::shared_ptr<tab> &t, delete_report report) {
 		  const auto &b = ui_->global<Browser>();

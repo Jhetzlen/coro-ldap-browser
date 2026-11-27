@@ -1,3 +1,4 @@
+#include "blocking_session.hpp"
 #include "schema_catalog.hpp"
 #include "server_info.hpp"
 #include "session.hpp"
@@ -112,7 +113,7 @@ TEST_CASE("root DSE OIDs get friendly names")
 
 	ldap::entry root;
 	const auto add = [&root](std::string_view type, std::initializer_list<std::string_view> values) {
-		root.attributes.emplace_back(ldap::attribute::unchecked(type), values);
+		root.attributes.emplace_back(ldap::attribute_description::unchecked(type), values);
 	};
 	add("objectClass", { "top", "OpenLDAProotDSE" });
 	add("supportedControl", { "1.2.3.4", "1.2.840.113556.1.4.319" });
@@ -129,7 +130,7 @@ TEST_CASE("root DSE OIDs get friendly names")
 	std::vector<ldap::entry> monitor(1);
 	monitor[0].dn = "cn=Total,cn=Connections,cn=Monitor";
 	monitor[0].attributes.emplace_back(
-	  ldap::attribute::unchecked("monitorCounter"), std::initializer_list<std::string_view>{ "42" });
+	  ldap::attribute_description::unchecked("monitorCounter"), std::initializer_list<std::string_view>{ "42" });
 	const auto values = monitor_values("cn=Monitor", monitor);
 	REQUIRE(values.size() == 1);
 	CHECK(values.front().name == "Connections › Total");
@@ -148,7 +149,7 @@ TEST_CASE("session reads the server's schema and root DSE")
 		.bind_dn = std::getenv("BROWSER_TEST_BIND_DN"),// NOLINT(concurrency-mt-unsafe): read-only
 		.password = std::getenv("BROWSER_TEST_PASSWORD"),// NOLINT(concurrency-mt-unsafe): read-only
 		.allow_cleartext_passwords = true };
-	auto s = session::open(p);
+	auto s = blocking_session::open(p);
 	REQUIRE(s);
 	auto schema = s->read_schema();
 	REQUIRE(schema);

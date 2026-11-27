@@ -1,9 +1,11 @@
 // Group membership: a group's members with nested groups expanded, and the
 // groups an entry belongs to, directly or through other groups. Cycle-safe,
-// with caps on depth, rows and lookups. No I/O: the lookups are given.
+// with caps on depth, rows and lookups. No I/O: the lookups are given, as
+// coroutines.
 #pragma once
 
 #include "model.hpp"
+#include "runtime.hpp"
 
 #include "jhetz/ldap/error.hpp"
 
@@ -61,17 +63,16 @@ struct group_limits
 };
 
 // nullopt: no such entry, or not readable.
-using member_lookup = std::function<ldap::result<std::optional<member_info>>(const std::string &dn)>;
+using member_lookup = std::function<task<ldap::result<std::optional<member_info>>>(const std::string &dn)>;
 // The groups that list `dn` as a member.
-using parent_lookup = std::function<ldap::result<std::vector<group_ref>>(const std::string &dn)>;
+using parent_lookup = std::function<task<ldap::result<std::vector<group_ref>>>(const std::string &dn)>;
 
 // Depth first, a nested group's members right under it.
-[[nodiscard]] auto expand_members(std::string_view group, const member_lookup &lookup, const group_limits &limits = {})
-  -> ldap::result<group_listing>;
+[[nodiscard]] auto expand_members(std::string group, member_lookup lookup, group_limits limits = {})
+  -> task<ldap::result<group_listing>>;
 // Breadth first: the direct groups, then the groups those are in...
-[[nodiscard]] auto expand_memberships(std::string_view dn,
-  const parent_lookup &parents,
-  const group_limits &limits = {}) -> ldap::result<group_listing>;
+[[nodiscard]] auto expand_memberships(std::string dn, parent_lookup parents, group_limits limits = {})
+  -> task<ldap::result<group_listing>>;
 
 // A uniqueMember value without its optional #'bits'B UID.
 [[nodiscard]] auto strip_unique_id(std::string_view value) -> std::string_view;

@@ -5,6 +5,7 @@
 // BROWSER_TEST_AD_ADMIN_PASSWORD (a domain admin, "CORP\\Administrator"),
 // BROWSER_TEST_AD_USER and BROWSER_TEST_AD_USER_PASSWORD (an ordinary user).
 // Binds with NTLM; writes contacts in OU=sandbox-dirsync-* under the base.
+#include "blocking_session.hpp"
 #include "edit.hpp"
 #include "live_feed.hpp"
 #include "model.hpp"
@@ -152,7 +153,7 @@ auto change(const live_event &e, std::string_view name) -> const attribute_chang
 }
 
 // A fresh OU for one test, emptied first.
-auto sandbox(session &s, std::string_view name) -> std::string
+auto sandbox(blocking_session &s, std::string_view name) -> std::string
 {
 	const auto dn = std::format("OU={},{}", name, ad_base());
 	if (auto all = s.subtree(dn)) {
@@ -163,7 +164,7 @@ auto sandbox(session &s, std::string_view name) -> std::string
 	return dn;
 }
 
-auto add_contact(session &s, std::string_view cn, std::string_view parent) -> std::string
+auto add_contact(blocking_session &s, std::string_view cn, std::string_view parent) -> std::string
 {
 	const auto dn = child_dn("CN", cn, parent);
 	REQUIRE(s.add(dn,
@@ -172,7 +173,7 @@ auto add_contact(session &s, std::string_view cn, std::string_view parent) -> st
 	return dn;
 }
 
-void set_mail(session &s, const std::string &dn, std::string_view mail)
+void set_mail(blocking_session &s, const std::string &dn, std::string_view mail)
 {
 	auto read = s.read(dn);
 	REQUIRE(read);
@@ -185,7 +186,7 @@ void set_mail(session &s, const std::string &dn, std::string_view mail)
 	REQUIRE(s.modify(dn, e.changes(), std::nullopt));
 }
 
-void clean(session &s, const std::string &base)
+void clean(blocking_session &s, const std::string &base)
 {
 	if (auto all = s.subtree(base)) {
 		(void)s.remove(*all);
@@ -197,7 +198,7 @@ void clean(session &s, const std::string &base)
 TEST_CASE("DirSync: adds, modifies, renames and deletes, as a domain admin")
 {
 	const auto admin = as("BROWSER_TEST_AD_ADMIN", "BROWSER_TEST_AD_ADMIN_PASSWORD");
-	auto writer = session::open(admin);
+	auto writer = blocking_session::open(admin);
 	REQUIRE(writer);
 	const auto base = sandbox(*writer, "sandbox-dirsync-admin");
 
@@ -249,7 +250,7 @@ TEST_CASE("DirSync: an ordinary user falls back to object security and still see
 	if (user.username.empty()) {
 		SKIP("BROWSER_TEST_AD_USER not set");
 	}
-	auto writer = session::open(admin);
+	auto writer = blocking_session::open(admin);
 	REQUIRE(writer);
 	const auto base = sandbox(*writer, "sandbox-dirsync-user");
 
@@ -279,7 +280,7 @@ TEST_CASE("DirSync: an ordinary user falls back to object security and still see
 TEST_CASE("DirSync: a restarted feed resumes from its cookie with what changed meanwhile")
 {
 	const auto admin = as("BROWSER_TEST_AD_ADMIN", "BROWSER_TEST_AD_ADMIN_PASSWORD");
-	auto writer = session::open(admin);
+	auto writer = blocking_session::open(admin);
 	REQUIRE(writer);
 	const auto base = sandbox(*writer, "sandbox-dirsync-resume");
 	const auto kept = add_contact(*writer, "Kept", base);

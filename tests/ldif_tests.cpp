@@ -18,7 +18,7 @@ auto entry(std::string dn, std::initializer_list<std::pair<const char *, std::ve
 	ldap::entry e;
 	e.dn = dn;
 	for (const auto &[name, values] : attributes) {
-		auto &a = e.attributes.emplace_back(ldap::attribute::unchecked(name), std::initializer_list<std::string_view>{});
+		auto &a = e.attributes.emplace_back(ldap::attribute_description::unchecked(name), std::initializer_list<std::string_view>{});
 		for (const auto &v : values) {
 			a.values.emplace_back(std::string_view(v));
 		}
@@ -120,7 +120,7 @@ TEST_CASE("entries round-trip through LDIF with UTF-8 and binary values")
 		CHECK(r.dn == std::string(entries[i].dn));
 		REQUIRE(r.attributes.size() == entries[i].attributes.size());
 		for (std::size_t a = 0; a < r.attributes.size(); ++a) {
-			CHECK(r.attributes[a].name == std::string(entries[i].attributes[a].type.name()));
+			CHECK(r.attributes[a].name == std::string(entries[i].attributes[a].type.text()));
 			CHECK(std::ranges::equal(r.attributes[a].values,
 			  entries[i].attributes[a].values,
 			  [](std::string_view x, std::string_view y) { return x == y; }));

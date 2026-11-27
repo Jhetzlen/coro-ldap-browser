@@ -2,6 +2,12 @@
 
 #include <slint-platform.h>
 
+#ifdef _WIN32
+#include <windows.h>
+// After windows.h.
+#include <tlhelp32.h>
+#endif
+
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -140,5 +146,31 @@ auto install(int, int) -> bool { return false; }
 auto save_ppm(const std::filesystem::path &) -> bool { return false; }
 
 #endif
+
+auto thread_count() -> std::size_t
+{
+#ifdef _WIN32
+	const HANDLE snapshot = ::CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+	if (snapshot == INVALID_HANDLE_VALUE) {
+		return 0;
+	}
+	const DWORD self = ::GetCurrentProcessId();
+	std::size_t n = 0;
+	THREADENTRY32 t{};
+	t.dwSize = sizeof(t);
+	for (BOOL more = ::Thread32First(snapshot, &t); more != FALSE; more = ::Thread32Next(snapshot, &t)) {
+		n += t.th32OwnerProcessID == self ? 1 : 0;
+	}
+	::CloseHandle(snapshot);
+	return n;
+#else
+	std::error_code ec;
+	std::size_t n = 0;
+	for (std::filesystem::directory_iterator it("/proc/self/task", ec), end; !ec && it != end; it.increment(ec)) {
+		++n;
+	}
+	return n;
+#endif
+}
 
 }// namespace browser::headless

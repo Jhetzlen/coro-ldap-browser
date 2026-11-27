@@ -1,7 +1,8 @@
 // The UI thread's side of the browser: one tab per connection, each with its
-// own session and worker thread, plus the connect form and saved profiles.
-// LDAP and secret-store calls run on worker threads; their results come back
-// through slint::invoke_from_event_loop.
+// own session, plus the connect form and saved profiles. Every tab's LDAP
+// calls are coroutines on the app's one I/O thread (runtime.hpp), the
+// secret-store calls on a worker thread of their own; their results come
+// back through slint::invoke_from_event_loop.
 #pragma once
 
 #include "app.h"
@@ -261,8 +262,6 @@ class app
 	std::vector<ldif_record> import_records_{};
 	std::shared_ptr<slint::VectorModel<ImportRow>> import_model_ = std::make_shared<slint::VectorModel<ImportRow>>();
 	int import_generation_ = 0;
-	// Closed tabs' backends, released off the UI thread.
-	std::vector<std::jthread> closers_;
 	// Touched only on secrets_worker_.
 	std::unique_ptr<secret_store> secrets_;
 	int secret_jobs_ = 0;

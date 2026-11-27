@@ -36,6 +36,7 @@ struct options
 	std::string screenshot{};
 	std::string select{};
 	std::string scene{ "browse" };
+	int tabs = 2;// the browse scene's tabs, the given connection first
 	std::string search{};
 	int width = 1280;
 	int height = 800;
@@ -53,7 +54,7 @@ struct options
 				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
 				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|edit|new-entry|delete] "
-				 "[--select dn] [--search text] [--size WxH]]\n";
+				 "[--select dn] [--search text] [--tabs N] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
 
@@ -160,6 +161,16 @@ auto parse_args(int argc, char **argv) -> options
 			}
 		} else if (a == "--select") {
 			o.select = value();
+		} else if (a == "--tabs") {
+			const auto n = value();
+			try {
+				o.tabs = std::stoi(n);
+			} catch (const std::exception &) {
+				o.tabs = 0;
+			}
+			if (o.tabs < 1 || o.tabs > 50) {
+				usage(std::format("--tabs {}: 1 to 50", n));
+			}
 		} else if (a == "-h" || a == "--help") {
 			usage({});
 		} else if (a.starts_with('-')) {
@@ -214,15 +225,17 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 		},
 	};
 	if (o.scene == "browse") {
-		steps.emplace_back([&a, &o] {
-			a.new_connection();
-			auto anonymous = o.params;
-			anonymous.auth = auth_method::anonymous;
-			anonymous.bind_dn.clear();
-			anonymous.password.clear();
-			a.fill_form(anonymous, "Public directory");
-			a.submit();
-		});
+		for (int i = 1; i < o.tabs; ++i) {
+			steps.emplace_back([&a, &o, i] {
+				a.new_connection();
+				auto anonymous = o.params;
+				anonymous.auth = auth_method::anonymous;
+				anonymous.bind_dn.clear();
+				anonymous.password.clear();
+				a.fill_form(anonymous, i == 1 ? std::string("Public directory") : std::format("Public directory {}", i));
+				a.submit();
+			});
+		}
 		steps.emplace_back([&a] { a.activate(0); });
 	}
 	steps.emplace_back([&a, &o] {
@@ -301,37 +314,11 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 	return steps;
 }
 
-}// namespace
-
-auto main(int argc, char **argv) -> int
+// The window until it closes (or the screenshot is saved); the exit status.
+auto run_gui(const options &o) -> int
 {
-	browser::win_shell::attach_parent_console();
-	const options o = parse_args(argc, argv);
-	if (o.list_certificates) {
-		std::cout << "Trust stores:\n";
-		for (const auto &s : browser::trust_stores()) {
-			std::cout << std::format("  {:<20} {} ({} certificates)\n", s.name, s.label, s.count);
-		}
-		std::cout << "Personal certificates with a private key:\n";
-		for (const auto &c : browser::client_certificates()) {
-			std::cout << std::format("  {} {}  issuer: {}  expires: {}{}  key: {}\n",
-			  c.thumbprint,
-			  c.subject,
-			  c.issuer,
-			  c.expires,
-			  c.expired ? " (expired)" : "",
-			  c.exportable ? "exportable" : "protected");
-		}
-		return 0;
-	}
-	if (o.dump) {
-		return browser::dump(o.params, std::cout, std::cerr);
-	}
-	if (!o.screenshot.empty() && !browser::headless::install(o.width, o.height)) {
-		std::cerr << "coro-ldap-browser: --screenshot needs Slint's software renderer\n";
-		return 1;
-	}
-
+	// Started now, so that the thread count does not depend on the scene.
+	(void)browser::runtime();
 	browser::app a(AppWindow::create(), o.profiles, browser::make_system_secret_store());
 	if (o.dark) {
 		a.window()->invoke_set_dark(true);
@@ -379,7 +366,7 @@ auto main(int argc, char **argv) -> int
 			steps[next++]();
 			return;
 		}
-		const std::size_t tabs = o.scene == "browse" ? 2 : o.scene == "reconnect" ? 1 : 0;
+		const std::size_t tabs = o.scene == "browse" ? static_cast<std::size_t>(o.tabs) : o.scene == "reconnect" ? 1 : 0;
 		const bool checked = o.scene != "browse" && o.scene != "disconnected" && o.scene != "reconnect"
 		  && o.scene != "settings" && o.scene != "delete-saved";
 		status = browser::headless::save_ppm(o.screenshot) && (checked || a.tab_count() == tabs) ? 0 : 1;
@@ -387,9 +374,51 @@ auto main(int argc, char **argv) -> int
 		for (const auto &line : seen_status) {
 			std::cerr << "status: " << line << '\n';
 		}
+		// The LDAP I/O thread is one, however many tabs: the count stays put.
+		std::cerr << "tabs: " << a.tab_count() << ", threads: " << browser::headless::thread_count() << '\n';
 		slint::quit_event_loop();
 	});
 	a.window()->show();
 	slint::run_event_loop();
+	return status;
+}
+
+}// namespace
+
+auto main(int argc, char **argv) -> int
+{
+	browser::win_shell::attach_parent_console();
+	const options o = parse_args(argc, argv);
+	if (o.list_certificates) {
+		std::cout << "Trust stores:\n";
+		for (const auto &s : browser::trust_stores()) {
+			std::cout << std::format("  {:<20} {} ({} certificates)\n", s.name, s.label, s.count);
+		}
+		std::cout << "Personal certificates with a private key:\n";
+		for (const auto &c : browser::client_certificates()) {
+			std::cout << std::format("  {} {}  issuer: {}  expires: {}{}  key: {}\n",
+			  c.thumbprint,
+			  c.subject,
+			  c.issuer,
+			  c.expires,
+			  c.expired ? " (expired)" : "",
+			  c.exportable ? "exportable" : "protected");
+		}
+		return 0;
+	}
+	if (o.dump) {
+		const int dumped = browser::dump(o.params, std::cout, std::cerr);
+		browser::runtime().shutdown();
+		return dumped;
+	}
+	if (!o.screenshot.empty() && !browser::headless::install(o.width, o.height)) {
+		std::cerr << "coro-ldap-browser: --screenshot needs Slint's software renderer\n";
+		return 1;
+	}
+
+	const int status = run_gui(o);
+	// The app is gone: its sessions' last work on the I/O thread, before
+	// the libraries' exit handlers run.
+	browser::runtime().shutdown();
 	return status;
 }

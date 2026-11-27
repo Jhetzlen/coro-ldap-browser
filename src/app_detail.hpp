@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdlib>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -85,12 +86,38 @@ template<class T> void patch(slint::VectorModel<T> &model, std::vector<T> rows, 
 
 namespace browser {
 
+// A tab's session and its jobs, which run one at a time, in order, as
+// coroutines on the I/O thread; shared with them, so that it ends there.
 struct app::backend
 {
-	// Touched only on the worker thread.
+	using job = std::move_only_function<task<void>()>;
+
+	// Touched only on the I/O thread.
 	std::unique_ptr<session> conn{};
-	// Last: joined before the session goes.
-	worker thread{};
+	std::deque<job> jobs{};
+	bool draining = false;
+	// Stops the tab's operations when it closes.
+	std::stop_source stop{};
+
+	// From the UI thread: queues `j`, run after the jobs before it.
+	static void post(const std::shared_ptr<backend> &io, job j)
+	{
+		runtime().spawn(
+		  [io, j = std::move(j)]() mutable -> task<void> {
+			  io->jobs.push_back(std::move(j));
+			  if (io->draining) {
+				  co_return;
+			  }
+			  io->draining = true;
+			  while (!io->jobs.empty()) {
+				  auto next = std::move(io->jobs.front());
+				  io->jobs.pop_front();
+				  co_await next();
+			  }
+			  io->draining = false;
+		  },
+		  io->stop.get_token());
+	}
 };
 
 // A tab's live feed and timeline.
@@ -119,7 +146,7 @@ struct app::tab
 	std::string title{};
 	connect_params params{};
 	std::string password{};// kept for the live feed's own bind
-	std::unique_ptr<backend> io = std::make_unique<backend>();
+	std::shared_ptr<backend> io = std::make_shared<backend>();
 	int generation = 0;
 	int pending = 0;
 	// The connection was lost: reconnecting, attempt by attempt (backoff).
@@ -246,34 +273,60 @@ struct app::tab
 
 inline auto app::unsaved(const tab &t) -> bool { return t.editing && t.edit && !t.applying && t.edit->dirty(); }
 
-// Runs work(session) on the tab's worker, then done(tab, result) on the UI
-// thread if the tab still exists and was not reconnected in between.
+namespace detail {
+	// What a tab's work returns, a task's value when it is a coroutine.
+	template<class Work, class Made = std::invoke_result_t<Work &, std::unique_ptr<session> &>> struct work_value
+	{
+		using type = Made;
+	};
+	template<class Work, class T> struct work_value<Work, task<T>>
+	{
+		using type = T;
+	};
+	template<class Work> using work_value_t = work_value<Work>::type;
+
+	template<class Work> auto run_work(Work &work, std::unique_ptr<session> &s) -> task<work_value_t<Work>>
+	{
+		if constexpr (is_task<std::invoke_result_t<Work &, std::unique_ptr<session> &>>) {
+			co_return co_await work(s);
+		} else {
+			co_return work(s);
+		}
+	}
+}// namespace detail
+
+// Runs work(session) after the tab's earlier jobs, on the I/O thread (a
+// coroutine when it returns a task, awaited there), then done(tab, result)
+// on the UI thread if the tab still exists and was not reconnected in
+// between.
 template<class Work, class Done> void app::run(const std::shared_ptr<tab> &t, Work work, Done done)
 {
 	++t->pending;
 	refresh_tabs();
 	push_status(*t);
 	backend *io = t->io.get();
-	t->io->thread.post([this,
-						 io,
-						 weak = std::weak_ptr<tab>(t),
-						 work = std::move(work),
-						 done = std::move(done),
-						 generation = t->generation]() mutable {
-		auto r = work(io->conn);
-		slint::invoke_from_event_loop([this, weak, r = std::move(r), done = std::move(done), generation]() mutable {
-			const auto t = weak.lock();
-			if (!t) {
-				return;
-			}
-			--t->pending;
-			if (generation == t->generation) {
-				done(t, std::move(r));
-			}
-			refresh_tabs();
-			push_status(*t);
-		});
-	});
+	backend::post(t->io,
+	  [this,
+		io,
+		weak = std::weak_ptr<tab>(t),
+		work = std::move(work),
+		done = std::move(done),
+		generation = t->generation]() mutable -> task<void> {
+		  auto r = co_await detail::run_work(work, io->conn);
+		  slint::invoke_from_event_loop([this, weak, r = std::move(r), done = std::move(done), generation]() mutable {
+			  const auto t = weak.lock();
+			  if (!t) {
+				  return;
+			  }
+			  --t->pending;
+			  if (generation == t->generation) {
+				  done(t, std::move(r));
+			  }
+			  refresh_tabs();
+			  push_status(*t);
+		  });
+	  });
 }
+
 
 }// namespace browser

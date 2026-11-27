@@ -45,11 +45,11 @@ auto ad_object(std::string_view dn, char guid, std::vector<std::pair<std::string
 {
 	ldap::entry e;
 	e.dn = dn;
-	ldap::attribute_values g(ldap::attribute::unchecked("objectGUID"), {});
+	ldap::attribute g(ldap::attribute_description::unchecked("objectGUID"), {});
 	g.values.emplace_back(std::string(16, guid));
 	e.attributes.push_back(std::move(g));
 	for (auto &[name, values] : attrs) {
-		ldap::attribute_values a(ldap::attribute::unchecked(name), {});
+		ldap::attribute a(ldap::attribute_description::unchecked(name), {});
 		for (auto &v : values) {
 			a.values.emplace_back(v);
 		}
