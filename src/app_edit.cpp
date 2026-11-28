@@ -1,8 +1,8 @@
 // The editing half of app: edit mode, pending changes and the dialogs.
 #include "app_detail.hpp"
 #include "file_io.hpp"
+#include "text.hpp"
 
-#include <cctype>
 #include <filesystem>
 #include <format>
 #include <unordered_set>
@@ -15,19 +15,9 @@ namespace {
 	using detail::assign;
 	using detail::to_string;
 
-	auto lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		for (char &c : out) {
-			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-		}
-		return out;
-	}
-
-	auto contains_ci(std::string_view text, std::string_view needle) -> bool
-	{
-		return lower(text).find(lower(needle)) != std::string::npos;
-	}
+	using text::ascii_lower;
+	using text::contains_ci;
+	using text::iequals;
 
 	// Replaces the whole model, so repeated text fields start from the new data.
 	template<class T> void replace(slint::VectorModel<T> &model, std::vector<T> rows)
@@ -148,8 +138,8 @@ void app::push_edit(const tab &t)
 	bool password = t.has_current && t.current.user.find("userPassword") != nullptr;
 	if (!password && t.has_current && t.schema) {
 		const auto allowed = t.schema->allowed(names);
-		password = std::ranges::any_of(allowed.may, [](const auto &n) { return lower(n) == "userpassword"; })
-				   || std::ranges::any_of(allowed.must, [](const auto &n) { return lower(n) == "userpassword"; });
+		password = std::ranges::any_of(allowed.may, [](const auto &n) { return iequals(n, "userpassword"); })
+				   || std::ranges::any_of(allowed.must, [](const auto &n) { return iequals(n, "userpassword"); });
 	}
 	if (ad_family(t.server_type)) {
 		password = t.has_current && (password || route.route == password_route::unicode_pwd);
@@ -578,7 +568,7 @@ void app::push_addable(const tab &t)
 		std::erase_if(names, [&filter](const std::string &n) { return !filter.empty() && !contains_ci(n, filter); });
 		// Those starting with the filter first ("mail" before "altSecurityIdentities"...).
 		std::ranges::stable_partition(
-		  names, [&filter](const std::string &n) { return lower(n).starts_with(lower(filter)); });
+		  names, [&filter](const std::string &n) { return ascii_lower(n).starts_with(ascii_lower(filter)); });
 		for (const auto &name : names) {
 			std::string detail = t.edit->syntax_hint(name);
 			if (t.edit->required(name)) {
@@ -619,11 +609,11 @@ void app::build_new_entry(const tab &t, bool reset)
 		std::vector<new_field> fields;
 		const auto keep = [this](std::string_view name) {
 			const auto old =
-			  std::ranges::find_if(new_fields_, [&](const new_field &f) { return lower(f.name) == lower(name); });
+			  std::ranges::find_if(new_fields_, [&](const new_field &f) { return iequals(f.name, name); });
 			return old == new_fields_.end() ? std::string() : old->value;
 		};
 		const auto add = [&](const std::string &name, bool required) {
-			if (std::ranges::none_of(fields, [&](const new_field &f) { return lower(f.name) == lower(name); })) {
+			if (std::ranges::none_of(fields, [&](const new_field &f) { return iequals(f.name, name); })) {
 				fields.push_back({ .name = canonical(name), .value = keep(name), .required = required });
 			}
 		};
@@ -632,7 +622,7 @@ void app::build_new_entry(const tab &t, bool reset)
 			add(m, true);
 		}
 		for (const auto &s : template_suggested(kind)) {
-			if (lower(s) != lower(rdn)) {
+			if (!iequals(s, rdn)) {
 				add(s, false);
 			}
 		}
@@ -663,8 +653,8 @@ void app::build_new_entry(const tab &t, bool reset)
 				break;
 			}
 			if ((wanted.empty() || contains_ci(m, wanted))
-				&& std::ranges::none_of(new_fields_, [&m](const new_field &f) { return lower(f.name) == lower(m); })
-				&& lower(m) != "userpassword") {
+				&& std::ranges::none_of(new_fields_, [&m](const new_field &f) { return iequals(f.name, m); })
+				&& !iequals(m, "userpassword")) {
 				optional.push_back({ .checked = false, .detail = {}, .name = slint::SharedString(m) });
 			}
 		}
@@ -685,7 +675,7 @@ void app::build_new_entry(const tab &t, bool reset)
 		b.set_new_auxiliary(class_list(ldap::object_class_kind::auxiliary));
 	}
 	const auto value =
-	  std::ranges::find_if(new_fields_, [&rdn](const new_field &f) { return lower(f.name) == lower(rdn); });
+	  std::ranges::find_if(new_fields_, [&rdn](const new_field &f) { return iequals(f.name, rdn); });
 	b.set_new_dn(
 	  slint::SharedString(child_dn(rdn, value == new_fields_.end() ? std::string() : value->value, dialog_dn_)));
 	check_new_entry_rights(t, classes);
@@ -872,7 +862,7 @@ void app::use_file(const std::shared_ptr<tab> &t)
 		return;
 	}
 	const bool present = std::ranges::any_of(
-	  t->edit->attributes(), [this](const edit_attribute &x) { return lower(x.name) == lower(file_attribute_); });
+	  t->edit->attributes(), [this](const edit_attribute &x) { return iequals(x.name, file_attribute_); });
 	const std::string error = present && file_index_ >= 0
 								? t->edit->set_value(file_attribute_, static_cast<std::size_t>(file_index_), *bytes)
 								: t->edit->add_value(file_attribute_, *bytes);

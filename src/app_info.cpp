@@ -1,5 +1,6 @@
 // The schema browser and the server page of a tab.
 #include "app_detail.hpp"
+#include "text.hpp"
 
 #include <format>
 #include <utility>
@@ -58,14 +59,7 @@ namespace {
 		return std::make_shared<slint::VectorModel<int>>(std::move(counts));
 	}
 
-	auto joined(const std::vector<std::string> &values) -> std::string
-	{
-		std::string out;
-		for (const auto &v : values) {
-			out += (out.empty() ? "" : ", ") + v;
-		}
-		return out;
-	}
+	using text::joined;
 
 }// namespace
 

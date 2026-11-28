@@ -4,9 +4,9 @@
 #include "app_detail.hpp"
 #include "file_io.hpp"
 #include "ldif.hpp"
+#include "text.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <format>
 #include <utility>
@@ -27,22 +27,10 @@ namespace {
 	// What a new connection's table shows until the user picks.
 	const std::vector<std::string> default_columns{ "mail", "telephoneNumber" };
 
-	auto lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		return out;
-	}
-
 	auto index_of(const std::vector<std::string> &names, std::string_view name) -> int
 	{
-		const auto key = lower(name);
-		for (std::size_t i = 0; i < names.size(); ++i) {
-			if (lower(names[i]) == key) {
-				return static_cast<int>(i);
-			}
-		}
-		return -1;
+		const auto it = std::ranges::find_if(names, [name](const std::string &n) { return text::iequals(n, name); });
+		return it != names.end() ? static_cast<int>(it - names.begin()) : -1;
 	}
 
 	auto collator() -> const text_collator &
