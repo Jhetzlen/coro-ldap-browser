@@ -118,8 +118,10 @@ connection has its own tree, search and entry view. C++23 with the
   full count of direct members). A click opens the entry.
 - **Editing**, off until "Edit" is pressed in the header (an accent bar and an
   "Editing" badge show it): change, add and remove values in place, add the attributes
-  the entry's object classes allow (schema MUST/MAY through SUP chains and auxiliary
-  classes), with SINGLE-VALUE, required attributes and the naming value enforced and
+  the entry's object classes allow (schema MUST/MAY through SUP chains, auxiliary
+  classes and DIT content rules, as Active Directory publishes them; without a schema,
+  AD's allowedAttributes) from a picker filtered as you type, each with its syntax (Enter
+  adds the first match), with SINGLE-VALUE, required attributes and the naming value enforced and
   each attribute's syntax as a hint. Changes collect as a diff (+ / − / ~) and "Apply"
   sends one modify request asserting the entry's entryCSN (or modifyTimestamp) as read:
   if someone else changed it, the edits stay and "Reload" lets you apply them again.
@@ -136,7 +138,7 @@ connection has its own tree, search and entry view. C++23 with the
   critical) when the root DSE lists it: entryLevelRights and attributeLevelRights for the
   entry's attributes and those its classes allow (389-DS). Edit mode then locks what you
   can't write ("You can't change this attribute"), "Add attribute" offers only writable
-  ones (on AD, without a schema read, the writable ones themselves), New entry offers only
+  ones (without a schema read, the writable ones themselves), New entry offers only
   the allowed child classes, and Delete, Rename and Move are disabled with the reason when
   refused. Without either source: "Rights unknown", and editing works as before.
 - **Group membership**, in edit mode, from the Members / Member of view: "Add to group…" on
@@ -370,7 +372,7 @@ Options: `URL`, `-D binddn`, `-w password`, `-Y EXTERNAL|SCRAM-SHA-256|GSSAPI`,
 `-U user`, `-b base`, `-Z` (StartTLS), `--allow-cleartext`, `--insecure`,
 `--ca file`, `--cert file`, `--key file`, `--name tab`, `--profiles file`,
 `--connect`, `--dump`, `--dark`, and `--screenshot file.ppm [--scene
-welcome|connect|browse|disconnect|home|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|ad-rights|palette|results-table|reports|report] [--select dn] [--search text]` (renders offscreen;
+welcome|connect|browse|disconnect|home|search|search-tree|edit|add-attribute|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|ad-rights|palette|results-table|reports|report] [--select dn] [--search text]` (renders offscreen;
 `palette`: --select and its parent bookmarked, then Ctrl+K with --search typed;
 `ad-account`, `ad-password` and `ad-rights` show a made-up Active Directory user, without a server,
 `ad-rights` with a helpdesk's rights on it: attributes locked in edit mode, the rights popover open;

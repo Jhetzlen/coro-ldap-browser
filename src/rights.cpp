@@ -109,6 +109,8 @@ auto ad_rights(const ldap::entry &e) -> entry_rights
 	r.source = rights_source::active_directory;
 	r.dn = std::string(e.dn);
 	r.writable = values(e, "allowedAttributesEffective");
+	r.class_allowed_known = e.find("allowedAttributes") != nullptr;
+	r.class_allowed = values(e, "allowedAttributes");
 	r.child_classes = values(e, "allowedChildClassesEffective");
 	r.child_classes_known = true;
 	r.create_children = r.child_classes.empty() ? allowance::refused : allowance::allowed;
@@ -229,7 +231,7 @@ auto addable_with_rights(const entry_rights &r,
 		}
 		return out;
 	}
-	// No schema (Active Directory's is not read): what the server rates writable.
+	// No schema read: what the server rates writable.
 	for (const auto &name : r.writable) {
 		const auto key = lower(name);
 		if (key != "objectclass" && std::ranges::none_of(present, [&](const std::string &p) { return lower(p) == key; })) {

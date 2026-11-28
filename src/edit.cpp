@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
+#include <unordered_set>
 #include <utility>
 
 namespace browser {
@@ -123,28 +124,55 @@ auto entry_edit::syntax_hint(std::string_view attribute) const -> std::string
 
 auto entry_edit::addable() const -> std::vector<std::string>
 {
-	std::vector<std::string> out;
-	for (const auto *list : { &allowed_.must, &allowed_.may }) {
-		for (const auto &name : *list) {
-			const auto key = lower(name);
-			const bool present = std::ranges::any_of(current_,
-			  [&](const edit_attribute &a) { return lower(schema_ ? schema_->canonical(a.name) : a.name) == key; });
-			if (!present && editable(name)) {
-				out.push_back(name);
-			}
+	// What the object classes allow: the schema's MUST/MAY (MUST first),
+	// else Active Directory's allowedAttributes, else what the rights make
+	// writable. Then without the attributes present, those not editable and
+	// those the rights refuse.
+	const bool by_schema = schema_ && !schema_->empty() && !(allowed_.must.empty() && allowed_.may.empty());
+	std::vector<std::string> candidates;
+	if (by_schema) {
+		candidates = allowed_.must;
+		candidates.insert(candidates.end(), allowed_.may.begin(), allowed_.may.end());
+	} else if (rights_ && rights_->class_allowed_known) {
+		candidates = rights_->class_allowed;
+	} else if (rights_ && rights_->known()) {
+		candidates = rights_->writable;
+	}
+	const auto key_of = [this](std::string_view name) {
+		return lower(schema_ ? schema_->canonical(name) : std::string(name));
+	};
+	// entry_rights::write() for each candidate, without rescanning its lists
+	// (an Active Directory user allows hundreds of attributes).
+	std::unordered_set<std::string> writable;
+	std::unordered_set<std::string> read_only;
+	if (rights_ && rights_->known()) {
+		for (const auto &w : rights_->writable) {
+			writable.insert(key_of(w));
+		}
+		for (const auto &r : rights_->read_only) {
+			read_only.insert(key_of(r));
 		}
 	}
-	if (rights_ && rights_->known() && (!schema_ || schema_->empty())) {
-		// No schema to say what the classes allow: what the rights make writable.
-		std::vector<std::string> present;
-		for (const auto &a : current_) {
-			present.push_back(a.name);
+	const bool refuse_unlisted = rights_ && rights_->source == rights_source::active_directory;
+	std::unordered_set<std::string> seen{ "objectclass" };
+	for (const auto &a : current_) {
+		seen.insert(key_of(a.name));
+	}
+	std::vector<std::string> out;
+	for (const auto &name : candidates) {
+		const auto key = key_of(name);
+		if (!seen.insert(key).second) {
+			continue;
 		}
-		for (auto &name : addable_with_rights(*rights_, out, present, schema_.get())) {
-			if (editable(name) && std::ranges::find(out, name) == out.end()) {
-				out.push_back(std::move(name));
-			}
+		const bool refused = !writable.contains(key) && (refuse_unlisted || read_only.contains(key));
+		const auto *a = schema_ ? schema_->attribute(name) : nullptr;
+		const bool user_writable = a == nullptr || (!a->no_user_modification && a->user_application);
+		if (!refused && user_writable && key != "userpassword" && key != "authpassword") {
+			out.push_back(schema_ ? schema_->canonical(name) : name);
 		}
+	}
+	if (!by_schema) {
+		std::ranges::sort(out, [](const std::string &x, const std::string &y) { return lower(x) < lower(y); });
 	}
 	return out;
 }
@@ -173,7 +201,8 @@ auto entry_edit::add_value(std::string_view attribute, std::string value) -> std
 	auto *a = find(attribute);
 	if (a == nullptr) {
 		const auto key = lower(schema_ ? schema_->canonical(attribute) : std::string(attribute));
-		const bool allowed = !schema_ || schema_->empty()
+		// Classes the schema does not know: the server decides.
+		const bool allowed = !schema_ || schema_->empty() || (allowed_.must.empty() && allowed_.may.empty())
 							 || std::ranges::any_of(allowed_.must, [&key](const auto &m) { return lower(m) == key; })
 							 || std::ranges::any_of(allowed_.may, [&key](const auto &m) { return lower(m) == key; });
 		if (!allowed) {

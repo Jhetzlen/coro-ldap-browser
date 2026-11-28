@@ -121,7 +121,7 @@ auto app::new_entry_classes(const tab &t, const std::string &parent, ldap::objec
 	}
 	const auto creatable = creatable_classes(*t.rights, t.schema.get());
 	if (names.empty()) {
-		return creatable;// no schema (Active Directory's is not read): the server's list
+		return creatable;// no schema read: the server's list
 	}
 	std::erase_if(names, [&creatable](const std::string &n) {
 		return std::ranges::none_of(creatable, [&n](const std::string &c) { return lower(c) == lower(n); });

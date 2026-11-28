@@ -47,6 +47,16 @@ namespace {
 		{ .oid = "1.3.6.1.4.1.1466.115.121.1.9", .hint = "Certificate list (DER)", .binary = true },
 		{ .oid = "1.3.6.1.4.1.1466.115.121.1.10", .hint = "Certificate pair (DER)", .binary = true },
 		{ .oid = "1.3.6.1.4.1.1466.115.121.1.5", .hint = "Binary", .binary = true },
+		{ .oid = "1.3.6.1.4.1.1466.115.121.1.53", .hint = "UTC time, YYMMDDHHMMSSZ" },
+		{ .oid = "1.3.6.1.4.1.1466.115.121.1.43", .hint = "Presentation address" },
+		// Active Directory's own syntaxes.
+		{ .oid = "1.2.840.113556.1.4.906", .hint = "Large integer" },
+		{ .oid = "1.2.840.113556.1.4.905", .hint = "Text (Teletex)" },
+		{ .oid = "1.2.840.113556.1.4.1362", .hint = "Text, case-sensitive" },
+		{ .oid = "1.2.840.113556.1.4.903", .hint = "DN with binary, B:count:hex:DN" },
+		{ .oid = "1.2.840.113556.1.4.904", .hint = "DN with string, S:count:text:DN" },
+		{ .oid = "1.2.840.113556.1.4.1221", .hint = "OR name" },
+		{ .oid = "1.2.840.113556.1.4.907", .hint = "Security descriptor", .binary = true },
 	};
 
 	auto syntax_of(std::string_view oid) -> const syntax_name *
@@ -62,8 +72,9 @@ namespace {
 
 }// namespace
 
-auto directory_schema::parse(std::span<const std::string> attribute_types, std::span<const std::string> object_classes)
-  -> directory_schema
+auto directory_schema::parse(std::span<const std::string> attribute_types,
+  std::span<const std::string> object_classes,
+  std::span<const std::string> dit_content_rules) -> directory_schema
 {
 	directory_schema s;
 	for (const auto &text : attribute_types) {
@@ -84,6 +95,12 @@ auto directory_schema::parse(std::span<const std::string> attribute_types, std::
 				s.class_index_.emplace(lower(name), n);
 			}
 			s.classes_.push_back(std::move(*c));
+		}
+	}
+	for (const auto &text : dit_content_rules) {
+		if (auto r = ldap::parse_dit_content_rule(text); r && !r->obsolete) {
+			s.rule_index_.emplace(lower(r->oid), s.rules_.size());
+			s.rules_.push_back(std::move(*r));
 		}
 	}
 	return s;
@@ -124,8 +141,18 @@ auto directory_schema::allowed(std::span<const std::string> object_classes) cons
 	std::unordered_set<std::string> visited;
 	std::unordered_set<std::string> must_seen;
 	std::unordered_set<std::string> may_seen;
+	std::unordered_set<std::string> precluded;
 	std::vector<std::string> pending(object_classes.begin(), object_classes.end());
 	std::vector<std::string> may;
+	const auto take =
+	  [this](const std::vector<std::string> &names, std::unordered_set<std::string> &seen, std::vector<std::string> &into) {
+		  for (const auto &m : names) {
+			  auto n = canonical(m);
+			  if (lower(n) != "objectclass" && seen.insert(lower(n)).second) {
+				  into.push_back(std::move(n));
+			  }
+		  }
+	  };
 	while (!pending.empty()) {
 		const std::string name = std::move(pending.back());
 		pending.pop_back();
@@ -133,22 +160,24 @@ auto directory_schema::allowed(std::span<const std::string> object_classes) cons
 		if (c == nullptr || !visited.insert(lower(c->oid)).second) {
 			continue;
 		}
-		for (const auto &m : c->must) {
-			auto n = canonical(m);
-			if (lower(n) != "objectclass" && must_seen.insert(lower(n)).second) {
-				out.must.push_back(std::move(n));
-			}
-		}
-		for (const auto &m : c->may) {
-			auto n = canonical(m);
-			if (lower(n) != "objectclass" && may_seen.insert(lower(n)).second) {
-				may.push_back(std::move(n));
-			}
-		}
+		take(c->must, must_seen, out.must);
+		take(c->may, may_seen, may);
 		pending.insert(pending.end(), c->sup.begin(), c->sup.end());
+		// The class's DIT content rule: its auxiliary classes (on Active
+		// Directory auxiliaryClass and systemAuxiliaryClass, which entries do
+		// not list in objectClass), what it adds and what it precludes.
+		if (const auto rule = rule_index_.find(lower(c->oid)); rule != rule_index_.end()) {
+			const auto &r = rules_[rule->second];
+			take(r.must, must_seen, out.must);
+			take(r.may, may_seen, may);
+			for (const auto &p : r.precluded) {
+				precluded.insert(lower(canonical(p)));
+			}
+			pending.insert(pending.end(), r.aux.begin(), r.aux.end());
+		}
 	}
 	for (auto &m : may) {
-		if (!must_seen.contains(lower(m))) {
+		if (!must_seen.contains(lower(m)) && !precluded.contains(lower(m))) {
 			out.may.push_back(std::move(m));
 		}
 	}

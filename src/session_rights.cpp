@@ -25,7 +25,10 @@ auto session::read_rights(std::string_view dn, std::vector<std::string> attribut
 		};
 		if (ad) {
 			// Constructed: returned only when asked for by name.
-			for (const auto *a : { "allowedAttributesEffective", "allowedChildClassesEffective", "sDRightsEffective" }) {
+			for (const auto *a : { "allowedAttributesEffective",
+				   "allowedChildClassesEffective",
+				   "sDRightsEffective",
+				   "allowedAttributes" }) {
 				request.attributes.emplace_back(a);
 			}
 		} else {

@@ -503,7 +503,6 @@ auto session::load_schema(ldap::connection &c, const ldap::entry *root_dse) -> t
 	}
 	if (domain_controller(kind_)) {
 		search_attributes_ = active_directory_attributes();
-		co_return;
 	}
 	const auto *subentry = root_dse->find("subschemaSubentry");
 	if (subentry == nullptr || subentry->empty()) {
@@ -517,7 +516,9 @@ auto session::load_schema(ldap::connection &c, const ldap::entry *root_dse) -> t
 		.base = std::move(*base),
 		.scope = ldap::search_scope::base_object,
 		.filter = ldap::filters::attr("objectClass") == "subschema",
-		.attributes = { "attributeTypes", "objectClasses" },
+		// Active Directory (CN=Aggregate): ~1500 types, its classes' auxiliary
+		// classes in dITContentRules. One entry, parsed in milliseconds.
+		.attributes = { "attributeTypes", "objectClasses", "dITContentRules" },
 	};
 	auto schema = co_await c.search(std::move(request));
 	if (!schema || schema->entries.empty()) {
@@ -528,10 +529,12 @@ auto session::load_schema(ldap::connection &c, const ldap::entry *root_dse) -> t
 		return v == nullptr ? std::vector<std::string>{} : std::vector<std::string>(v->begin(), v->end());
 	};
 	const auto types = texts("attributeTypes");
-	if (auto picked = searchable_attributes(types); !picked.empty()) {
+	if (auto picked = domain_controller(kind_) ? std::vector<std::string>{} : searchable_attributes(types);
+	  !picked.empty()) {
 		search_attributes_ = std::move(picked);
 	}
-	schema_ = std::make_shared<const directory_schema>(directory_schema::parse(types, texts("objectClasses")));
+	schema_ = std::make_shared<const directory_schema>(
+	  directory_schema::parse(types, texts("objectClasses"), texts("dITContentRules")));
 }
 
 auto session::children(std::string_view dn) -> task<ldap::result<std::vector<tree_child>>>
