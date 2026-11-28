@@ -262,7 +262,7 @@ cmake --build build -j6
 ```
 
 coro-ldap 0.3 is an external library: an installed copy when `find_package(jhetz_ldap 0.3)`
-finds one (`-DCMAKE_PREFIX_PATH=...`), else the v0.3.0 release fetched from GitHub. To build
+finds one (`-DCMAKE_PREFIX_PATH=...`), else the v0.3.1 release fetched from GitHub. To build
 against a local checkout instead, use FetchContent's override:
 `-DFETCHCONTENT_SOURCE_DIR_CORO_LDAP=/path/to/coro-ldap`.
 `-DBROWSER_BUILD_GUI=OFF` builds only the model layer and its tests, without Slint.
@@ -293,7 +293,7 @@ and its `.zip`.
 The script checks every import with `dumpbin`, refuses Debug builds and Debug runtimes,
 and starts the packaged exe once headless (`--screenshot`). `-Test` also builds the
 tests and runs ctest first; `-CoroLdapSourceDir <path>` builds a local coro-ldap
-(`FETCHCONTENT_SOURCE_DIR_CORO_LDAP`) instead of fetching v0.3.0; `-SkipSmokeTest`,
+(`FETCHCONTENT_SOURCE_DIR_CORO_LDAP`) instead of fetching v0.3.1; `-SkipSmokeTest`,
 `-Clean`, `-VsInstallDir` and `-BuildDir` adjust the rest.
 
 #### Code signing

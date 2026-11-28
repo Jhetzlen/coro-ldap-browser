@@ -11,7 +11,7 @@
                     source as a static library (needs cargo / rustup, stable MSVC toolchain).
 
     ICU and OpenSSL come from vcpkg in manifest mode (packaging/windows/vcpkg.json),
-    installed under build/vcpkg_installed/<triplet>. coro-ldap (v0.3.0) and Slint are fetched
+    installed under build/vcpkg_installed/<triplet>. coro-ldap (v0.3.1) and Slint are fetched
     at the versions CMakeLists.txt pins, never an installed copy; -CoroLdapSourceDir builds
     a local coro-ldap checkout instead (FETCHCONTENT_SOURCE_DIR_CORO_LDAP).
 
