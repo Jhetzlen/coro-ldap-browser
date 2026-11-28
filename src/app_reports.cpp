@@ -45,13 +45,6 @@ namespace {
 void app::connect_report_callbacks()
 {
 	const auto &r = ui_->global<Reports>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	r.on_opened(with_active([this](const auto &t) {
 		if (!t->table.kind_known) {
 			read_server_kind(t);

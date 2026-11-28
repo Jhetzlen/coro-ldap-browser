@@ -358,5 +358,13 @@ template<class Work, class Done> void app::run(const std::shared_ptr<tab> &t, Wo
 	  });
 }
 
+template<class F, class When> auto app::with_active(F f, When when)
+{
+	return [this, f = std::move(f), when = std::move(when)](auto... args) {
+		if (auto t = active(); t && when(*t)) {
+			f(t, args...);
+		}
+	};
+}
 
 }// namespace browser

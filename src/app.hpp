@@ -73,6 +73,14 @@ class app
 
 	template<class Work, class Done> void run(const std::shared_ptr<tab> &t, Work work, Done done);
 
+	struct always
+	{
+		auto operator()(const tab & /*unused*/) const noexcept -> bool { return true; }
+	};
+	// A UI callback's handler: f(active tab, args...) when a tab is active
+	// and `when(tab)` holds, else nothing.
+	template<class F, class When = always> auto with_active(F f, When when = {});
+
 	[[nodiscard]] auto active() const -> std::shared_ptr<tab>;
 	[[nodiscard]] auto shown(const tab &t) const -> bool;
 	void set_page(int page);

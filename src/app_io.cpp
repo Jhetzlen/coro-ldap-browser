@@ -95,13 +95,6 @@ namespace {
 void app::connect_io_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	b.set_import_records(import_model_);
 	b.on_export_format_changed([this] {
 		const auto &b = ui_->global<Browser>();

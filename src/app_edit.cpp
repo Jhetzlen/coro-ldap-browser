@@ -151,13 +151,6 @@ void app::push_edit(const tab &t)
 void app::connect_edit_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	b.on_edit_toggled(with_active([this](const auto &t) {
 		if (t->editing) {
 			leave_entry(t, [this](const std::shared_ptr<tab> &t) { toggle_editing(t); });

@@ -94,13 +94,6 @@ namespace {
 void app::connect_live_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	b.on_live_start(with_active([this](const auto &t) { start_live(t); }));
 	b.on_live_stop(with_active([this](const auto &t) {
 		stop_live(*t);

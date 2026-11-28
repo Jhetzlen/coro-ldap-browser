@@ -66,13 +66,6 @@ namespace {
 void app::connect_info_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	b.on_view_changed(with_active([this](const auto &t) {
 		t->view = std::clamp(ui_->global<Browser>().get_view(), view_browse, view_reports);
 		load_view(t);

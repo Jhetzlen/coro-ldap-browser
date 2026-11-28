@@ -49,13 +49,6 @@ namespace {
 void app::connect_table_callbacks()
 {
 	const auto &rt = ui_->global<ResultsTable>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	rt.on_view_toggled(with_active([this](const auto &t) {
 		t->table.table = ui_->global<ResultsTable>().get_view() == 1;
 		t->table.picker_open = false;

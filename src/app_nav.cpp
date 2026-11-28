@@ -24,16 +24,13 @@ void app::connect_nav_callbacks()
 	const auto &nav = ui_->global<Nav>();
 	nav.set_bookmarks(bookmark_model_);
 	nav.set_matches(palette_model_);
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active(); t && ui_->global<Browser>().get_page() == page_browse) {
-				f(t, args...);
-			}
-		};
+	// Only while a connection's page is shown (not over the form or the welcome page).
+	const auto with_browsing = [this](auto f) {
+		return with_active(std::move(f), [this](const tab &) { return ui_->global<Browser>().get_page() == page_browse; });
 	};
-	nav.on_back(with_active([this](const auto &t) { step_history(t, -1); }));
-	nav.on_forward(with_active([this](const auto &t) { step_history(t, 1); }));
-	nav.on_bookmark_toggled(with_active([this](const auto &t) {
+	nav.on_back(with_browsing([this](const auto &t) { step_history(t, -1); }));
+	nav.on_forward(with_browsing([this](const auto &t) { step_history(t, 1); }));
+	nav.on_bookmark_toggled(with_browsing([this](const auto &t) {
 		if (t->selected.empty() || t->deleted) {
 			return;
 		}
@@ -42,13 +39,13 @@ void app::connect_nav_callbacks()
 		ui_->global<Browser>().set_toast(pinned ? "Bookmarked" : "Bookmark removed");
 	}));
 	nav.on_bookmark_opened(
-	  with_active([this](const auto &t, const slint::SharedString &dn) { go_to(t, to_string(dn)); }));
-	nav.on_bookmark_removed(with_active([this](const auto &t, const slint::SharedString &dn) {
+	  with_browsing([this](const auto &t, const slint::SharedString &dn) { go_to(t, to_string(dn)); }));
+	nav.on_bookmark_removed(with_browsing([this](const auto &t, const slint::SharedString &dn) {
 		if (remove_bookmark(bookmarks_of(*t), std::string_view(dn))) {
 			save_bookmarks(*t);
 		}
 	}));
-	nav.on_palette_requested(with_active([this](const auto &t) {
+	nav.on_palette_requested(with_browsing([this](const auto &t) {
 		if (ui_->global<Nav>().get_palette_open()) {
 			ui_->global<Nav>().set_palette_open(false);
 		} else if (std::string_view(ui_->global<Browser>().get_dialog()).empty()) {
@@ -56,7 +53,7 @@ void app::connect_nav_callbacks()
 		}
 	}));
 	nav.on_query_changed([this] { match_palette(); });
-	nav.on_palette_accepted(with_active([this](const auto &t, const slint::SharedString &dn) {
+	nav.on_palette_accepted(with_browsing([this](const auto &t, const slint::SharedString &dn) {
 		ui_->global<Nav>().set_palette_open(false);
 		const std::string target = to_string(dn);
 		if (!target.empty()) {

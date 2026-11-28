@@ -160,13 +160,6 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	b.on_profile_opened([this](int i) { open_profile(i); });
 	b.on_profile_deleted([this](int i) { delete_profile(i); });
 
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	b.on_toggle_node(with_active([this](const auto &t, const slint::SharedString &dn) { toggle(t, to_string(dn)); }));
 	b.on_load_more(with_active([this](const auto &t, const slint::SharedString &dn) { load_more(t, to_string(dn)); }));
 	b.on_more_results(with_active([this](const auto &t) { more_results(t); }));

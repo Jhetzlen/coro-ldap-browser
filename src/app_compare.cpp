@@ -76,13 +76,6 @@ namespace {
 void app::connect_compare_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	b.on_compare_edited(with_active([this](const auto &t) { stash_compare(*t); }));
 	b.on_compare_start(with_active([this](const auto &t) {
 		stash_compare(*t);

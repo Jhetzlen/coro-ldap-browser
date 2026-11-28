@@ -46,11 +46,8 @@ void app::connect_account_callbacks()
 {
 	const auto &a = ui_->global<Account>();
 	const auto with_account = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active(); t && t->account && t->account->state.applies && !t->account_busy) {
-				f(t, args...);
-			}
-		};
+		return with_active(
+		  std::move(f), [](const tab &t) { return t.account && t.account->state.applies && !t.account_busy; });
 	};
 	a.on_unlock(with_account([this](const auto &t) { run_account_change(t, account_action::unlock, unlock_change()); }));
 	a.on_set_disabled(with_account([this](const auto &t, bool disabled) {
