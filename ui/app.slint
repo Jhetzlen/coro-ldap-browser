@@ -502,14 +502,18 @@ component ConnectPage inherits Rectangle {
     property <bool> authz-auth: Browser.form-auth == 2 || Browser.form-auth == 3 || Browser.form-auth == 5;
     // The advanced options: CA file, client certificate, authorization identity.
     property <bool> has-advanced: root.tls || root.authz-auth;
+    // NTLM over TLS: the channel binding choice.
+    property <bool> ntlm-tls: root.tls && Browser.form-auth == 4;
     // Set away from the default: always shown, no toggle.
     property <bool> advanced-set: (root.tls && (Browser.form-ca-key != ""
         || (Browser.form-auth != 2 && Browser.form-cert-key != "")))
+        || (root.ntlm-tls && Browser.form-ntlm-binding != 0)
         || (root.authz-auth && Browser.form-authz-id != "") || Browser.form-errors.tls != "";
     property <bool> advanced-open;
     property <bool> deleting;// the delete confirmation is shown
     property <bool> show-advanced: root.advanced-set || root.advanced-open;
     property <string> advanced-summary: root.tls && root.authz-auth ? "certificates, authorization identity"
+        : root.ntlm-tls ? "trusted CAs, client certificate, channel binding"
         : root.tls ? "trusted CAs, client certificate" : "authorization identity";
     background: Theme.background;
 
@@ -763,6 +767,16 @@ component ConnectPage inherits Rectangle {
                                 if root.tls: CaPicker { }
                                 if root.tls && Browser.form-auth != 2: ClientCertPicker {
                                     title: "Client certificate (optional)";
+                                }
+                                if root.ntlm-tls: Field {
+                                    label: "Channel binding";
+                                    hint: Browser.form-ntlm-binding == 0
+                                        ? "Ties the NTLM sign-in to this TLS connection (tls-server-end-point), as domain controllers that enforce LDAP channel binding require."
+                                        : "No channel binding: for testing a domain controller that refuses it; one that enforces it refuses this.";
+                                    Segmented {
+                                        options: ["Automatic", "None"];
+                                        current <=> Browser.form-ntlm-binding;
+                                    }
                                 }
                                 if root.authz-auth: Field {
                                     label: "Authorization identity (optional)";
