@@ -206,6 +206,10 @@ struct app::tab
 
 	// Editing
 	std::shared_ptr<const directory_schema> schema{};
+	// The server, as connecting read it: on AD (ad_family()) its errors in ldap::ad::explain()'s
+	// words; whether the root DSE lists Password Modify.
+	server_kind server_type = server_kind::unknown;
+	bool password_modify = false;
 	entry_data current{};// the selected entry as last read
 	bool has_current = false;
 	bool editing = false;

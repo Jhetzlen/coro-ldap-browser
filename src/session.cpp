@@ -2,6 +2,8 @@
 
 #include "cert_store.hpp"
 
+#include "jhetz/ldap/ad/diagnostic.hpp"
+#include "jhetz/ldap/ad/ranged_values.hpp"
 #include "jhetz/ldap/cancel.hpp"
 #include "jhetz/ldap/controls.hpp"
 #include "jhetz/ldap/extended_operations.hpp"
@@ -448,8 +450,9 @@ auto session::open(connect_params p, std::function<void(std::string)> notice) ->
 	s.observer_ = std::make_unique<notices>(std::move(notice));
 	pool.observer = s.observer_.get();
 	s.client_ = std::make_unique<ldap::client>(runtime().context(), std::move(pool));
-	auto dse = co_await conn->search(
-	  ldap::root_dse({ "namingContexts", "subschemaSubentry", "supportedCapabilities", "supportedControl" }));
+	ldap::string_list wanted{ "namingContexts", "subschemaSubentry", "supportedControl", "supportedExtension" };
+	wanted.insert(wanted.end(), server_kind_attributes.begin(), server_kind_attributes.end());
+	auto dse = co_await conn->search(ldap::root_dse(std::move(wanted)));
 	if (!dse && p.base_dn.empty()) {
 		co_return std::unexpected(std::move(dse.error()));
 	}
@@ -480,6 +483,11 @@ auto session::open(connect_params p, std::function<void(std::string)> notice) ->
 			.effective_rights = lists(effective_rights_oid),
 		};
 	}
+	if (root != nullptr) {
+		s.kind_ = detect_server(*root);
+		const auto *extensions = root->find("supportedExtension");
+		s.password_modify_ = extensions != nullptr && std::ranges::find(*extensions, ldap::password_modify_oid) != extensions->end();
+	}
 	co_await s.load_schema(*conn, root);
 	if (conn->is_open()) {
 		(void)co_await conn->unbind();
@@ -493,9 +501,7 @@ auto session::load_schema(ldap::connection &c, const ldap::entry *root_dse) -> t
 	if (root_dse == nullptr) {
 		co_return;
 	}
-	if (const auto *caps = root_dse->find("supportedCapabilities");
-	  caps != nullptr && std::ranges::find(*caps, active_directory_capability) != caps->end()) {
-		active_directory_ = true;
+	if (domain_controller(kind_)) {
 		search_attributes_ = active_directory_attributes();
 		co_return;
 	}
@@ -600,7 +606,7 @@ auto session::read(std::string_view dn) -> task<ldap::result<entry_data>>
 	if (!base) {
 		co_return std::unexpected(std::move(base.error()));
 	}
-	co_return co_await on_lease(true, [&](ldap::connection &conn) -> task<ldap::result<entry_data>> {
+	auto read = co_await on_lease(true, [&](ldap::connection &conn) -> task<ldap::result<entry_data>> {
 		static constexpr std::array<const char *, 2> kinds{ "*", "+" };
 		entry_data out;
 		for (const auto *attributes : kinds) {
@@ -620,6 +626,36 @@ auto session::read(std::string_view dn) -> task<ldap::result<entry_data>>
 		}
 		co_return out;
 	});
+	if (!read) {
+		co_return std::move(read);
+	}
+	for (auto *e : { &read->user, &read->operational }) {
+		if (auto done = co_await complete_ranges(*e); !done) {
+			co_return std::unexpected(std::move(done.error()));
+		}
+	}
+	co_return std::move(read);
+}
+
+auto session::complete_ranges(ldap::entry &e) -> task<ldap::result<void>>
+{
+	merge_complete(e);
+	const auto ranged = ranged_attributes(e);
+	if (ranged.empty()) {
+		co_return ldap::result<void>{};
+	}
+	auto object = parse_dn(e.dn);
+	if (!object) {
+		co_return std::unexpected(std::move(object.error()));
+	}
+	for (const auto &r : ranged) {
+		auto all = co_await ldap::ad::read_all_values(*client_, *object, r.type);
+		if (!all) {
+			co_return std::unexpected(std::move(all.error()));
+		}
+		merge_values(e, r.type, std::move(*all));
+	}
+	co_return ldap::result<void>{};
 }
 
 auto session::search(std::string_view base, ldap::search_scope scope, std::string_view filter)
@@ -637,7 +673,7 @@ auto session::quick_search(std::string_view base,
   const page_token *from,
   std::vector<std::string> columns) -> task<ldap::result<search_hits>>
 {
-	const std::string filter = build_quick_filter(text, search_attributes_, mode, active_directory_);
+	const std::string filter = build_quick_filter(text, search_attributes_, mode, active_directory());
 	const auto start = text.find_first_not_of(" \t");
 	const bool raw = start != std::string_view::npos && text[start] == '(';
 	const auto words = raw ? std::vector<std::string>{} : split_words(text);
@@ -876,6 +912,9 @@ auto session::entries(std::string_view base, ldap::search_scope scope) -> task<l
 	}
 	std::vector<std::pair<std::size_t, ldap::entry>> depth;
 	for (auto &e : found->entries) {
+		if (auto done = co_await complete_ranges(e); !done) {
+			co_return std::unexpected(std::move(done.error()));
+		}
 		auto parsed = ldap::dn::parse(e.dn);
 		depth.emplace_back(parsed ? parsed->rdns().size() : 0, std::move(e));
 	}
@@ -906,6 +945,9 @@ auto session::entries_page(std::string_view base,
 	entry_page out{ .limited = limit_code(page->found.result_code) };
 	out.entries.reserve(page->found.entries.size());
 	for (auto &e : page->found.entries) {
+		if (auto done = co_await complete_ranges(e); !done) {
+			co_return std::unexpected(std::move(done.error()));
+		}
 		out.entries.emplace_back(std::move(e));
 	}
 	const std::size_t before = from != nullptr ? from->loaded : 0;
@@ -1121,7 +1163,7 @@ auto session::ping() -> task<ldap::result<void>>
 	});
 }
 
-auto explain(const ldap::error &e) -> friendly_error
+auto explain(const ldap::error &e, bool active_directory) -> friendly_error
 {
 	friendly_error out{ .details = std::string(e.message()) };
 	const auto with_diagnostic = [&e](std::string text) {
@@ -1131,6 +1173,13 @@ auto explain(const ldap::error &e) -> friendly_error
 		return text;
 	};
 	if (e.code.category() == ldap::result_category()) {
+		// 00000005 is left to the access rights' sentence: ldap::ad::explain() words it for passwords.
+		constexpr std::uint32_t access_denied = 0x5;
+		if (const auto text = active_directory ? ldap::ad::explain(e) : std::string_view();
+			!text.empty() && ad_error_code(e.diagnostic_message) != access_denied) {
+			out.summary = with_diagnostic(sentence(text));
+			return out;
+		}
 		switch (static_cast<ldap::errc>(e.code.value())) {
 		case ldap::errc::invalid_credentials:
 			out.summary = "Invalid credentials: check the bind DN and password";

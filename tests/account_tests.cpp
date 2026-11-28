@@ -1,4 +1,5 @@
 #include "ad_account.hpp"
+#include "session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -23,15 +24,6 @@ constexpr std::int64_t day = 86'400 * ticks_per_second;
 auto filetime(chrono::sys_seconds t) -> std::string
 {
 	return std::to_string((t.time_since_epoch().count() + 11'644'473'600LL) * ticks_per_second);
-}
-
-auto bytes(std::initializer_list<unsigned> list) -> std::string
-{
-	std::string out;
-	for (const unsigned b : list) {
-		out.push_back(static_cast<char>(b));
-	}
-	return out;
 }
 
 auto entry(std::initializer_list<std::pair<std::string_view, std::string>> attributes) -> ldap::entry
@@ -199,43 +191,50 @@ TEST_CASE("unlock and must change password at next logon")
 	CHECK(must_change_change(false).changes[0].modification.type == "pwdLastSet");
 }
 
-TEST_CASE("unicodePwd: the quoted password as UTF-16LE")
+TEST_CASE("the password dialog asks for what is missing before sending")
 {
-	CHECK(unicode_password("new").value()
-		  == bytes({ 0x22, 0x00, 0x6E, 0x00, 0x65, 0x00, 0x77, 0x00, 0x22, 0x00 }));
-	// é (U+00E9) and 𝄞 (U+1D11E, a surrogate pair)
-	CHECK(unicode_password("\xC3\xA9\xF0\x9D\x84\x9E").value()
-		  == bytes({ 0x22, 0x00, 0xE9, 0x00, 0x34, 0xD8, 0x1E, 0xDD, 0x22, 0x00 }));
-	CHECK_FALSE(unicode_password("\xC3").has_value());
-
-	const auto reset = reset_password_change("Secret1!");
-	REQUIRE(reset);
-	REQUIRE(reset->changes.size() == 1);
-	CHECK(reset->changes[0].operation == ldap::modify_operation::replace);
-	CHECK(reset->changes[0].modification.type == "unicodePwd");
-	CHECK(values_of(reset->changes[0])
-		  == std::vector<std::string>{ bytes({ 0x22, 0, 'S', 0, 'e', 0, 'c', 0, 'r', 0, 'e', 0, 't', 0, '1', 0, '!', 0, 0x22, 0 }) });
-	CHECK_FALSE(reset_password_change("").has_value());
+	CHECK(password_input_error(std::nullopt, "Secret1!").empty());
+	CHECK(password_input_error(std::nullopt, "") == "Type a new password");
+	CHECK(password_input_error(std::string_view("old"), "new").empty());
+	CHECK(password_input_error(std::string_view(""), "new") == "Type the current password");
+	CHECK(password_input_error(std::string_view("old"), "") == "Type a new password");
 }
 
-TEST_CASE("a user's own change: delete the old unicodePwd, add the new one, in one request")
+TEST_CASE("the password path follows what the server advertises")
 {
-	const auto change = change_password_change("old", "new");
-	REQUIRE(change);
-	REQUIRE(change->changes.size() == 2);
-	CHECK(change->changes[0].operation == ldap::modify_operation::delete_);
-	CHECK(change->changes[0].modification.type == "unicodePwd");
-	CHECK(values_of(change->changes[0])
-		  == std::vector<std::string>{ bytes({ 0x22, 0x00, 0x6F, 0x00, 0x6C, 0x00, 0x64, 0x00, 0x22, 0x00 }) });
-	CHECK(change->changes[1].operation == ldap::modify_operation::add);
-	CHECK(change->changes[1].modification.type == "unicodePwd");
-	CHECK(values_of(change->changes[1])
-		  == std::vector<std::string>{ bytes({ 0x22, 0x00, 0x6E, 0x00, 0x65, 0x00, 0x77, 0x00, 0x22, 0x00 }) });
-	CHECK_FALSE(change->guard);
-	CHECK_FALSE(change_password_change("", "new").has_value());
-	CHECK_FALSE(change_password_change("old", "").has_value());
-}
+	const std::vector<std::string> user{ "top", "person", "organizationalPerson", "user" };
+	const std::vector<std::string> computer{ "top", "person", "organizationalPerson", "user", "computer" };
+	const std::vector<std::string> lds_user{ "top", "person", "organizationalPerson", "user", "inetOrgPerson" };
+	const std::vector<std::string> contact{ "top", "person", "organizationalPerson", "contact" };
+	const std::vector<std::string> person{ "top", "person", "inetOrgPerson" };
 
+	// AD DS, Samba AD, AD LDS: unicodePwd on accounts, whatever the extensions say.
+	for (const auto kind : { server_kind::active_directory, server_kind::samba_ad, server_kind::ad_lds }) {
+		const auto on_user = choose_password_route(kind, false, user, true);
+		CHECK(on_user.route == password_route::unicode_pwd);
+		CHECK(on_user.reason.empty());
+		CHECK(on_user.note.empty());
+		CHECK(choose_password_route(kind, true, computer, true).route == password_route::unicode_pwd);
+		const auto on_contact = choose_password_route(kind, true, contact, true);
+		CHECK(on_contact.route == password_route::refused);// never Password Modify on AD
+		CHECK(on_contact.reason == "Active Directory sets passwords only on user and computer accounts");
+	}
+	CHECK(choose_password_route(server_kind::ad_lds, false, lds_user, true).route == password_route::unicode_pwd);
+	const auto cleartext = choose_password_route(server_kind::active_directory, false, user, false);
+	CHECK(cleartext.route == password_route::unicode_pwd);// the dialog says why first
+	CHECK(cleartext.note.contains("encrypted connection"));
+
+	// Others: Password Modify only when the root DSE lists it; never userPassword written.
+	CHECK(choose_password_route(server_kind::openldap, true, person, false).route == password_route::password_modify);
+	CHECK(choose_password_route(server_kind::unknown, true, person, true).route == password_route::password_modify);
+	const auto none = choose_password_route(server_kind::ds389, false, person, true);
+	CHECK(none.route == password_route::refused);
+	CHECK(none.reason == "This server doesn't offer the Password Modify operation");
+	CHECK(choose_password_route(server_kind::openldap, false, user, true).route == password_route::refused);
+
+	CHECK(is_account_class(std::vector<std::string>{ "top", "USER" }));
+	CHECK_FALSE(is_account_class(contact));
+}
 TEST_CASE("generated passwords have every class and no look-alikes")
 {
 	std::mt19937 random(7);
@@ -297,7 +296,7 @@ TEST_CASE("AD's errors in words")
 			.starts_with("The account cannot be enabled"));
 	CHECK(explain_account_error(ad_error(ldap::errc::constraint_violation, "00000056: AtrErr: DSID-03191083"),
 	  account_action::change_password)
-		  == "The current password is wrong");
+		  == "The old password is wrong");// ldap::ad::explain()'s words
 	CHECK(explain_account_error(ad_error(ldap::errc::constraint_violation, "0000056B: something"),
 	  account_action::change_password)
 			.starts_with("Not accepted: the current password is wrong"));
@@ -314,4 +313,25 @@ TEST_CASE("AD's errors in words")
 			.starts_with("Someone else changed"));
 	CHECK(explain_account_error(ad_error(ldap::client_errc::tls_required, ""), account_action::change_password)
 			.contains("encrypted"));
+	CHECK(explain_account_error(ad_error(ldap::errc::constraint_violation, "00000775: SecErr"), account_action::unlock)
+		  == "The account is locked out");
+	CHECK(explain_account_error(ad_error(ldap::client_errc::encode_error, ""), account_action::reset_password)
+		  == "The password is not valid UTF-8");
+	// The action's right, not ldap::ad::explain()'s password wording, for 00000005.
+	CHECK(explain_account_error(ad_error(ldap::errc::insufficient_access_rights, "00000005: SecErr"),
+	  account_action::disable)
+			.contains("userAccountControl"));
+	CHECK(explain_account_error(ad_error(ldap::errc::busy, "no code"), account_action::unlock) == explain(ad_error(ldap::errc::busy, "no code")).summary);
+}
+
+TEST_CASE("on Active Directory, any error's Win32 code in ldap::ad::explain()'s words")
+{
+	const auto refused = ad_error(ldap::errc::unwilling_to_perform, "0000052D: SvcErr: DSID-031A1254, problem 5003");
+	CHECK(explain(refused, true).summary.starts_with("The new password does not meet the password policy"));
+	CHECK(explain(refused, true).summary.contains("(server: 0000052D"));
+	CHECK(explain(refused).summary.starts_with("The server is busy or unwilling to answer"));// not AD: as before
+	const auto denied = ad_error(ldap::errc::insufficient_access_rights, "00000005: SecErr: DSID-03152E29");
+	CHECK(explain(denied, true).summary.starts_with("Your bind identity is not allowed to do this"));
+	const auto other = ad_error(ldap::errc::constraint_violation, "00002082: AtrErr");
+	CHECK(explain(other, true).summary == explain(other).summary);
 }

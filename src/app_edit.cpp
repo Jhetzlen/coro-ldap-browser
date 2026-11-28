@@ -123,6 +123,8 @@ void app::push_attributes(tab &t)
 		AttrRow v{};
 		v.binary = r.binary;
 		v.first = r.first;
+		v.index = static_cast<int>(r.index);
+		v.count = static_cast<int>(r.count);
 		v.full = slint::SharedString(r.full);
 		v.name = slint::SharedString(r.name);
 		v.value = slint::SharedString(r.value);
@@ -154,16 +156,22 @@ void app::push_edit(const tab &t)
 		}
 	}
 	b.set_pending(std::make_shared<slint::VectorModel<DiffRow>>(std::move(lines)));
+	const auto *classes = t.has_current ? t.current.user.find("objectClass") : nullptr;
+	const std::vector<std::string> names =
+	  classes ? std::vector<std::string>(classes->begin(), classes->end()) : std::vector<std::string>{};
+	const auto route = choose_password_route(t.server_type, t.password_modify, names, t.account && t.account->encrypted);
+	// Offered where a password belongs: an AD account, else an entry with or allowing userPassword.
 	bool password = t.has_current && t.current.user.find("userPassword") != nullptr;
 	if (!password && t.has_current && t.schema) {
-		const auto *classes = t.current.user.find("objectClass");
-		const std::vector<std::string> names =
-		  classes ? std::vector<std::string>(classes->begin(), classes->end()) : std::vector<std::string>{};
 		const auto allowed = t.schema->allowed(names);
 		password = std::ranges::any_of(allowed.may, [](const auto &n) { return lower(n) == "userpassword"; })
 				   || std::ranges::any_of(allowed.must, [](const auto &n) { return lower(n) == "userpassword"; });
 	}
-	b.set_has_password(password || t.account.has_value());
+	if (ad_family(t.server_type)) {
+		password = t.has_current && (password || route.route == password_route::unicode_pwd);
+	}
+	b.set_has_password(password);
+	b.set_password_refused(slint::SharedString(password ? route.reason : std::string()));
 }
 
 void app::connect_edit_callbacks()
@@ -369,7 +377,7 @@ void app::apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then)
 		  t->applying = false;
 		  if (!done) {
 			  t->conflict = done.error().code == ldap::errc::assertion_failed;
-			  t->edit_error = t->conflict ? std::string() : explain(done.error()).summary;
+			  t->edit_error = t->conflict ? std::string() : explain(done.error(), ad_family(t->server_type)).summary;
 			  push_edit(*t);
 			  if (then) {
 				  const auto &b = ui_->global<Browser>();
@@ -405,7 +413,7 @@ void app::reload_entry(const std::shared_ptr<tab> &t)
 	  [dn = t->selected](std::unique_ptr<session> &s) { return s->read(dn); },
 	  [this](const std::shared_ptr<tab> &t, ldap::result<entry_data> e) {
 		  if (!e) {
-			  t->edit_error = explain(e.error()).summary;
+			  t->edit_error = explain(e.error(), ad_family(t->server_type)).summary;
 			  push_edit(*t);
 			  return;
 		  }
@@ -426,8 +434,23 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 		return;
 	}
 	const auto &b = ui_->global<Browser>();
-	if (kind == "password" && t->account) {
-		kind = "ad-password";// Active Directory has no Password Modify: unicodePwd
+	if (kind == "password") {
+		const auto *classes = t->has_current ? t->current.user.find("objectClass") : nullptr;
+		const std::vector<std::string> names =
+		  classes ? std::vector<std::string>(classes->begin(), classes->end()) : std::vector<std::string>{};
+		const auto route =
+		  choose_password_route(t->server_type, t->password_modify, names, t->account && t->account->encrypted);
+		if (route.route == password_route::refused) {
+			set_status(*t, route.reason, true);
+			return;
+		}
+		if (route.route == password_route::unicode_pwd) {
+			if (!t->account) {
+				set_status(*t, "The account is still being read: try again in a moment", true);
+				return;
+			}
+			kind = "ad-password";// Active Directory has no Password Modify: unicodePwd
+		}
 	}
 	if (kind == "file") {
 		const auto nl = dn.find('\n');
@@ -557,7 +580,8 @@ void app::dialog_failed(const ldap::error &e)
 {
 	const auto &b = ui_->global<Browser>();
 	b.set_dialog_busy(false);
-	const auto why = explain(e);
+	const auto t = active();
+	const auto why = explain(e, t && ad_family(t->server_type));
 	b.set_dialog_error(slint::SharedString(why.summary));
 }
 

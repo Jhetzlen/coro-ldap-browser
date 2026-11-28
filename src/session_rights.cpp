@@ -10,14 +10,14 @@ namespace browser {
 
 auto session::read_rights(std::string_view dn, std::vector<std::string> attributes) -> task<ldap::result<entry_rights>>
 {
-	if (!active_directory_ && !support_.effective_rights) {
+	if (!active_directory() && !support_.effective_rights) {
 		co_return entry_rights{};
 	}
 	auto base = ldap::dn::parse(dn);
 	if (!base) {
 		co_return std::unexpected(std::move(base.error()));
 	}
-	const bool ad = active_directory_;
+	const bool ad = active_directory();
 	co_return co_await on_lease(true, [&](ldap::connection &conn) -> task<ldap::result<entry_rights>> {
 		ldap::search_params request{
 			.base = *base,

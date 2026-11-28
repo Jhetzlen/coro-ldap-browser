@@ -126,7 +126,10 @@ auto session::group_members(std::string_view dn, const group_limits &limits) -> 
 		if (found->entries.empty()) {
 			co_return std::optional<member_info>{};
 		}
-		const auto &e = found->entries.front();
+		auto &e = found->entries.front();
+		if (auto done = co_await complete_ranges(e); !done) {
+			co_return std::unexpected(std::move(done.error()));
+		}
 		member_info info{
 			.title = title_of(e),
 			.kind = kind_of(e.find("objectClass")),
@@ -164,10 +167,10 @@ auto session::group_memberships(std::string_view dn, const group_limits &limits)
 		co_return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", dn));
 	}
 	const auto uids = values_of(start->entries.front(), "uid");
-	const bool by_memberof = !active_directory_ && start->entries.front().find("memberOf") != nullptr;
+	const bool by_memberof = !active_directory() && start->entries.front().find("memberOf") != nullptr;
 	const std::string self_key = dn_key(dn);
 
-	if (active_directory_) {
+	if (active_directory()) {
 		const std::string value = escape_filter_value(dn);
 		auto direct = co_await find_groups(std::format("(member={})", value));
 		if (!direct) {

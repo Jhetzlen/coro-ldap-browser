@@ -136,6 +136,9 @@ auto expand_members(std::string group, member_lookup lookup, group_limits limits
 	}
 	walk.out.note = note_for(walk.rows_cut, walk.lookups_cut, walk.depth_cut, limits);
 	count(walk.out);
+	if (const auto all = (*root)->members.size() + (*root)->unresolved.size(); walk.rows_cut && all > walk.out.direct) {
+		walk.out.note = std::format("Showing the first {} rows of {} direct members — the rest is not listed", limits.rows, all);
+	}
 	co_return std::move(walk.out);
 }
 

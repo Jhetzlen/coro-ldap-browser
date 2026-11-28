@@ -5,6 +5,8 @@
 
 #include "model.hpp"
 
+#include <array>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
@@ -29,9 +31,20 @@ struct monitor_value
 	std::string value{};
 };
 
+// What kind of server answers, as far as its root DSE tells reliably.
+enum class server_kind : std::uint8_t {
+	unknown,
+	active_directory,// AD DS: supportedCapabilities LDAP_CAP_ACTIVE_DIRECTORY_OID
+	ad_lds,// AD LDS (ADAM): LDAP_CAP_ACTIVE_DIRECTORY_ADAM_OID without the AD DS one
+	samba_ad,// Samba's AD DC: the AD DS capability, and a vendorName or version naming Samba
+	openldap,// objectClass OpenLDAProotDSE, or a vendorName naming it
+	ds389,// 389 Directory Server / Red Hat Directory Server: vendorName
+};
+
 struct server_info
 {
-	std::string vendor{};// vendorName, or what the root DSE suggests
+	std::string vendor{};// vendorName, or server_kind_name(kind)
+	server_kind kind{};
 	std::string version{};
 	std::vector<std::string> naming_contexts{};
 	std::vector<std::string> ldap_versions{};
@@ -46,6 +59,34 @@ struct server_info
 	std::vector<monitor_value> monitor{};
 	std::string monitor_note{};// why there are no counters
 };
+
+// supportedCapabilities (MS-ADTS 3.1.1.3.4.3); coro-ldap has no constants for them.
+inline constexpr std::string_view active_directory_capability = "1.2.840.113556.1.4.800";// LDAP_CAP_ACTIVE_DIRECTORY_OID
+inline constexpr std::string_view ad_lds_capability = "1.2.840.113556.1.4.1851";// LDAP_CAP_ACTIVE_DIRECTORY_ADAM_OID
+
+// The attributes detect_server() looks at, for a root DSE read that names them.
+inline constexpr std::array<std::string_view, 5> server_kind_attributes{
+	"supportedCapabilities", "vendorName", "vendorVersion", "objectClass", "dsServiceName"
+};
+
+// From the root DSE (any attributes; server_kind_attributes at least).
+[[nodiscard]] auto detect_server(const ldap::entry &root) -> server_kind;
+// "Microsoft Active Directory", "Microsoft AD LDS", "Samba AD", "OpenLDAP",
+// "389 Directory Server"; empty for unknown.
+[[nodiscard]] auto server_kind_name(server_kind kind) noexcept -> std::string_view;
+// Active Directory's behaviour (anr, LDAP_MATCHING_RULE_IN_CHAIN, its
+// account attributes): AD DS and Samba AD, not AD LDS.
+[[nodiscard]] constexpr auto domain_controller(server_kind kind) noexcept -> bool
+{
+	return kind == server_kind::active_directory || kind == server_kind::samba_ad;
+}
+// Microsoft's directory family: passwords through unicodePwd (MS-ADTS
+// 3.1.1.3.1.5), not Password Modify, and Win32 codes in diagnostics: AD DS,
+// Samba AD and AD LDS.
+[[nodiscard]] constexpr auto ad_family(server_kind kind) noexcept -> bool
+{
+	return domain_controller(kind) || kind == server_kind::ad_lds;
+}
 
 // From the root DSE read with "*" and "+".
 [[nodiscard]] auto describe_root_dse(const ldap::entry &root) -> server_info;

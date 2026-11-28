@@ -82,6 +82,7 @@ TEST_CASE("member expansion stops at its caps with a note")
 	REQUIRE(few);
 	CHECK(few->rows.size() == 3);
 	CHECK(few->note.starts_with("Showing the first 3"));
+	CHECK(few->note.contains("of 2 direct members"));// cn=a's own count, though one is not listed
 }
 
 TEST_CASE("memberships come breadth first through nested groups, cycle-safe")

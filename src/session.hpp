@@ -12,6 +12,7 @@
 #include "groups.hpp"
 #include "ldif.hpp"
 #include "membership.hpp"
+#include "ranged.hpp"
 #include "rights.hpp"
 #include "model.hpp"
 #include "reports.hpp"
@@ -86,8 +87,7 @@ struct server_support
 	bool effective_rights = false;// Get Effective Rights (rights.hpp)
 };
 
-// supportedCapabilities of Active Directory (LDAP_CAP_ACTIVE_DIRECTORY_OID).
-inline constexpr std::string_view active_directory_capability = "1.2.840.113556.1.4.800";
+// active_directory_capability, ad_lds_capability: server_info.hpp.
 
 // How far a subtree delete got.
 struct delete_report
@@ -180,7 +180,13 @@ class session
 	{
 		return search_attributes_;
 	}
-	[[nodiscard]] auto active_directory() const noexcept -> bool { return active_directory_; }
+	// AD DS or Samba AD (server_info.hpp's domain_controller()): anr, in-chain
+	// membership, account state. Not AD LDS.
+	[[nodiscard]] auto active_directory() const noexcept -> bool { return domain_controller(kind_); }
+	// What the root DSE says the server is (detect_server()).
+	[[nodiscard]] auto kind() const noexcept -> server_kind { return kind_; }
+	// The root DSE lists Password Modify (RFC 3062) in supportedExtension.
+	[[nodiscard]] auto password_modify() const noexcept -> bool { return password_modify_; }
 
 	// Null when the schema could not be read.
 	[[nodiscard]] auto schema() const noexcept -> const std::shared_ptr<const directory_schema> & { return schema_; }
@@ -258,6 +264,12 @@ class session
 	// once per domain) and whether the connection is encrypted.
 	[[nodiscard]] auto read_account(std::string_view dn) -> task<ldap::result<account_read>>;
 	[[nodiscard]] auto account_modify(std::string_view dn, account_change change) -> task<ldap::result<void>>;
+	// ldap::ad::reset_password and change_password: one modify of unicodePwd,
+	// refused before sending on a connection neither TLS nor a SASL
+	// confidentiality layer protects (client_errc::tls_required).
+	[[nodiscard]] auto reset_password(std::string dn, std::string password) -> task<ldap::result<void>>;
+	[[nodiscard]] auto change_password(std::string dn, std::string old_password, std::string new_password)
+	  -> task<ldap::result<void>>;
 	// The bound identity's new password, for the binds of later connections.
 	void use_password(std::string password);
 
@@ -284,6 +296,9 @@ class session
 	[[nodiscard]] auto find_paged(const ldap::search_params &request, std::int32_t page_size)
 	  -> task<ldap::result<ldap::search_result>>;
 	[[nodiscard]] auto exists(std::string_view dn) -> task<ldap::result<bool>>;
+	// Each attribute of `e` that came back as a window of its values
+	// (`member;range=0-1499`) completed with all of them (ranged.hpp).
+	[[nodiscard]] auto complete_ranges(ldap::entry &e) -> task<ldap::result<void>>;
 	[[nodiscard]] auto run_search(std::string_view base,
 	  ldap::search_scope scope,
 	  std::string_view filter,
@@ -301,7 +316,8 @@ class session
 	server_support support_{};
 	std::vector<std::string> roots_{};
 	std::vector<std::string> search_attributes_{};
-	bool active_directory_ = false;
+	server_kind kind_ = server_kind::unknown;
+	bool password_modify_ = false;
 	std::shared_ptr<const directory_schema> schema_{};
 	// What the pool binds with, password included (use_password()).
 	std::shared_ptr<connect_params> credentials_{};
@@ -335,7 +351,9 @@ struct friendly_error
 	std::string details{};
 };
 
-[[nodiscard]] auto explain(const ldap::error &e) -> friendly_error;
+// On Active Directory (ctive_directory), the Win32 code a diagnosticMessage
+// starts with in ldap::ad::explain()'s words where it has some.
+[[nodiscard]] auto explain(const ldap::error &e, bool active_directory = false) -> friendly_error;
 
 // SASL GSSAPI for `p`; null without GSSAPI support.
 [[nodiscard]] auto gssapi_mechanism(const connect_params &p) -> std::unique_ptr<ldap::sasl_mechanism>;

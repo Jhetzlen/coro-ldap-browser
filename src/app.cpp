@@ -13,6 +13,16 @@ namespace browser {
 namespace {
 
 	using detail::assign;
+
+	// What connecting read, for the tab.
+	struct opened_session
+	{
+		std::vector<std::string> roots{};
+		std::shared_ptr<const directory_schema> schema{};
+		server_kind server = server_kind::unknown;
+		bool password_modify = false;
+	};
+
 	using detail::patch;
 	using detail::to_string;
 
@@ -454,7 +464,7 @@ void app::fail(tab &t, const ldap::error &e)
 			return;
 		}
 	}
-	auto why = explain(e);
+	auto why = explain(e, ad_family(t.server_type));
 	set_status(t, std::move(why.summary), true, std::move(why.details));
 }
 
@@ -1218,16 +1228,16 @@ void app::submit()
 	run(
 	  t,
 	  [p, notice = notices_for(t)](std::unique_ptr<session> &s)
-		-> task<ldap::result<std::pair<std::vector<std::string>, std::shared_ptr<const directory_schema>>>> {
+		-> task<ldap::result<opened_session>> {
 		  auto opened = co_await session::open(p, notice);
 		  if (!opened) {
 			  co_return std::unexpected(std::move(opened.error()));
 		  }
 		  s = std::make_unique<session>(std::move(*opened));
-		  co_return std::pair{ s->roots(), s->schema() };
+		  co_return opened_session{ .roots = s->roots(), .schema = s->schema(), .server = s->kind(), .password_modify = s->password_modify() };
 	  },
 	  [this, p, name, save, remember, previous](const std::shared_ptr<tab> &t,
-		ldap::result<std::pair<std::vector<std::string>, std::shared_ptr<const directory_schema>>> roots) {
+		ldap::result<opened_session> roots) {
 		  const auto &b = ui_->global<Browser>();
 		  connecting_.reset();
 		  const bool from_sidebar = std::exchange(reconnecting_, false);
@@ -1247,8 +1257,10 @@ void app::submit()
 			  }
 			  return;
 		  }
-		  t->schema = roots->second;
-		  connected(t, roots->first);
+		  t->schema = roots->schema;
+		  t->server_type = roots->server;
+		  t->password_modify = roots->password_modify;
+		  connected(t, roots->roots);
 		  if (save) {
 			  save_profile(t, previous, p, name.empty() ? t->title : name, remember);
 		  }
