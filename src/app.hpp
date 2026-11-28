@@ -294,7 +294,9 @@ class app
 	[[nodiscard]] auto reveal_filtered(const std::shared_ptr<tab> &t) -> bool;
 	void tree_key(const std::shared_ptr<tab> &t, std::string_view key);
 	void refresh(const std::shared_ptr<tab> &t);
-	void close_tab(std::size_t index);
+	// After leave_entry(); to_form (the header's Disconnect): then the form,
+	// filled in with the connection's settings (a saved one's, as when opened).
+	void close_tab(std::size_t index, bool to_form = false);
 	void close_tab_now(const std::shared_ptr<tab> &t);
 	void retire(const std::shared_ptr<tab> &t);
 

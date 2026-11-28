@@ -53,7 +53,7 @@ struct options
 				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
 				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|palette|ad-rights|results-table|reports|report] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnect|home|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|palette|ad-rights|results-table|reports|report] "
 				 "[--select dn] [--search text] [--tabs N] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
@@ -185,6 +185,8 @@ auto parse_args(int argc, char **argv) -> options
 // The --screenshot scenes, each step once the previous one's work is done.
 // welcome: the start page; connect: a filled-in form; browse: the given
 // connection and a second, anonymous one, with --select shown in the first;
+// disconnect: the same, then the header's Disconnect on the first (the form
+// with its settings); home: connected, then the sidebar's title (saved ones);
 // search: --select shown in the tree (narrowing the search to its parent),
 // then a search for --search; search-tree: the same, on the Directory tab
 // (the tree filtered to the results); edit, new-entry, delete: --select in edit
@@ -251,7 +253,7 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 			a.submit();
 		},
 	};
-	if (o.scene == "browse") {
+	if (o.scene == "browse" || o.scene == "disconnect") {
 		for (int i = 1; i < o.tabs; ++i) {
 			steps.emplace_back([&a, &o, i] {
 				a.new_connection();
@@ -346,6 +348,21 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 			nav().set_query(slint::SharedString(o.search));
 			nav().invoke_query_changed();
 		});
+	}
+	if (o.scene == "disconnect") {
+		// The given connection, not saved by this run (saved only if --profiles
+		// has it), and a second one; the header's Disconnect on the first: the
+		// form, with its settings.
+		steps.front() = [&a, &o, browser] {
+			a.fill_form(o.params, o.name);
+			browser().set_form_save(false);
+			a.submit();
+		};
+		steps.emplace_back([browser] { browser().invoke_disconnect_requested(0); });
+	}
+	if (o.scene == "home") {
+		// Connected, then a click on the sidebar's title: the saved connections.
+		steps.emplace_back([browser] { browser().invoke_welcome_requested(); });
 	}
 	if (o.scene == "upgrade") {
 		// Connected over plain LDAP, then a click on "Not encrypted".
@@ -502,10 +519,23 @@ auto run_gui(const options &o) -> int
 			steps[next++]();
 			return;
 		}
-		const std::size_t tabs = o.scene == "browse" ? static_cast<std::size_t>(o.tabs) : o.scene == "reconnect" ? 1 : 0;
-		const bool checked = o.scene != "browse" && o.scene != "disconnected" && o.scene != "reconnect"
-		  && o.scene != "settings" && o.scene != "delete-saved";
-		status = browser::headless::save_ppm(o.screenshot) && (checked || a.tab_count() == tabs) ? 0 : 1;
+		const std::size_t tabs = o.scene == "browse" ? static_cast<std::size_t>(o.tabs)
+		  : o.scene == "disconnect"                 ? static_cast<std::size_t>(o.tabs - 1)
+		  : o.scene == "reconnect" || o.scene == "home" ? 1
+		                                                : 0;
+		const bool checked = o.scene != "browse" && o.scene != "disconnect" && o.scene != "home"
+		  && o.scene != "disconnected" && o.scene != "reconnect" && o.scene != "settings" && o.scene != "delete-saved";
+		// disconnect: the form, named after the connection; home: the saved ones.
+		const auto &b = a.window()->global<Browser>();
+		const bool page_ok = o.scene == "disconnect" ? b.get_page() == 1 && std::string_view(b.get_form_name()) == o.name
+		  : o.scene == "home"                       ? b.get_page() == 0
+		                                            : true;
+		if (o.scene == "disconnect") {
+			std::cerr << "page: " << b.get_page() << ", form: " << std::string_view(b.get_form_name())
+					  << ", profile: " << b.get_profile_index() << ", password: " << b.get_form_password().size()
+					  << " chars, save: " << b.get_form_save() << '\n';
+		}
+		status = browser::headless::save_ppm(o.screenshot) && page_ok && (checked || a.tab_count() == tabs) ? 0 : 1;
 		std::cout << std::string_view(a.window()->global<Browser>().get_status()) << '\n';
 		for (const auto &line : seen_status) {
 			std::cerr << "status: " << line << '\n';

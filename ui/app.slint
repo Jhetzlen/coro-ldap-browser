@@ -123,30 +123,50 @@ component Sidebar inherits Rectangle {
     background: Theme.sidebar;
     VerticalLayout {
         padding: 12px;
-        padding-top: 16px;
+        padding-top: 10px;
         spacing: 4px;
-        // Brand
-        HorizontalLayout {
-            padding-left: 6px;
-            padding-bottom: 16px;
-            spacing: 10px;
-            Rectangle {
-                width: 28px;
-                height: 28px;
-                border-radius: 8px;
-                background: @linear-gradient(135deg, Theme.accent 0%, Theme.accent-hover.darker(0.2) 100%);
-                Icon {
-                    source: Icons.database;
-                    tint: Theme.on-accent;
+        // Brand: a click shows the saved connections (the open ones stay open).
+        Rectangle {
+            height: 40px;
+            border-radius: Theme.radius-md;
+            background: Browser.page == 0 ? Theme.surface : brand-area.has-hover ? Theme.hover : transparent;
+            border-width: Browser.page == 0 ? 1px : 0px;
+            border-color: Theme.border;
+            accessible-role: button;
+            accessible-label: "Saved connections";
+            accessible-action-default => { Browser.welcome-requested(); }
+            brand-area := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Browser.welcome-requested(); }
+            }
+            Tooltip {
+                text: @markdown("Saved connections");
+            }
+            HorizontalLayout {
+                padding-left: 6px;
+                spacing: 10px;
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 8px;
+                    background: @linear-gradient(135deg, Theme.accent 0%, Theme.accent-hover.darker(0.2) 100%);
+                    Icon {
+                        source: Icons.database;
+                        tint: Theme.on-accent;
+                    }
+                }
+                Text {
+                    text: "LDAP Browser";
+                    font-size: Theme.text-lg;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
                 }
             }
-            Text {
-                text: "LDAP Browser";
-                font-size: Theme.text-lg;
-                font-weight: 600;
-                color: Theme.text;
-                vertical-alignment: center;
-            }
+        }
+        Rectangle {
+            height: 6px;
         }
         HorizontalLayout {
             padding-left: 8px;
@@ -1101,7 +1121,7 @@ component Header inherits Rectangle {
                 kind: "ghost";
                 has-icon: true;
                 icon: Icons.logout;
-                clicked => { Browser.connection-closed(Browser.active); }
+                clicked => { Browser.disconnect-requested(Browser.active); }
             }
         }
         if Browser.view == 0: HorizontalLayout {

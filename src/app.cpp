@@ -115,6 +115,8 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 
 	b.on_connection_selected([this](int i) { activate(static_cast<std::size_t>(i)); });
 	b.on_connection_closed([this](int i) { close_tab(static_cast<std::size_t>(i)); });
+	b.on_disconnect_requested([this](int i) { close_tab(static_cast<std::size_t>(i), true); });
+	b.on_welcome_requested([this] { show_welcome(); });
 	b.on_sidebar_selected([this](int row) { sidebar_selected(row); });
 	b.on_sidebar_activated([this](int row) { sidebar_activated(row); });
 	b.on_profile_saved([this] { save_form_profile(); });
@@ -969,7 +971,7 @@ void app::push_scope(const tab &t)
 
 void app::set_search_text(std::string_view text) { ui_->global<Browser>().set_search_text(slint::SharedString(text)); }
 
-void app::close_tab(std::size_t index)
+void app::close_tab(std::size_t index, bool to_form)
 {
 	if (index >= tabs_.size()) {
 		return;
@@ -978,7 +980,23 @@ void app::close_tab(std::size_t index)
 	if (unsaved(*closing) && !shown(*closing)) {
 		activate(index);
 	}
-	leave_entry(closing, [this](const std::shared_ptr<tab> &t) { close_tab_now(t); });
+	leave_entry(closing, [this, to_form](const std::shared_ptr<tab> &t) {
+		// Looked up before the tab goes: a saved one by its name.
+		const profile *p = saved_profile(*t);
+		const int saved = p != nullptr ? static_cast<int>(p - profiles_.data()) : -1;
+		close_tab_now(t);
+		if (!to_form) {
+			return;
+		}
+		if (saved >= 0 && !connecting_) {
+			open_profile(saved);// its password only if remembered
+			return;
+		}
+		new_connection();
+		if (!connecting_) {
+			fill_form(t->params, t->title);// no password: it is not kept
+		}
+	});
 }
 
 void app::close_tab_now(const std::shared_ptr<tab> &closing)
