@@ -18,6 +18,7 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace browser::detail {
@@ -382,6 +383,26 @@ template<class Work, class Done> void app::run(const std::shared_ptr<tab> &t, Wo
 			  push_status(*t);
 		  });
 	  });
+}
+
+template<class Work, class Done> void app::run_secret(Work work, Done done)
+{
+	++secret_jobs_;
+	secrets_worker_.post([this, work = std::move(work), done = std::move(done)]() mutable {
+		if constexpr (std::is_void_v<std::invoke_result_t<Work &, secret_store &>>) {
+			work(*secrets_);
+			slint::invoke_from_event_loop([this, done]() mutable {
+				--secret_jobs_;
+				done();
+			});
+		} else {
+			auto r = work(*secrets_);
+			slint::invoke_from_event_loop([this, r = std::move(r), done]() mutable {
+				--secret_jobs_;
+				done(std::move(r));
+			});
+		}
+	});
 }
 
 template<class F, class When> auto app::with_active(F f, When when)

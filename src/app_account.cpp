@@ -279,8 +279,7 @@ void app::submit_account_password(const std::shared_ptr<tab> &t)
 		  refresh_account_entry(t);
 		  if (own) {
 			  t->password = password;// the tab's reconnects and live feed
-			  const auto saved = std::ranges::find(profiles_, t->title, &profile::name);
-			  if (saved != profiles_.end() && saved->remember_password) {
+			  if (const profile *saved = saved_profile(*t); saved != nullptr && saved->remember_password) {
 				  saved_password_ = password;
 				  a.set_offer_save(true);// asked first
 				  return;

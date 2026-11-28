@@ -72,6 +72,9 @@ class app
 	[[nodiscard]] static auto unsaved(const tab &t) -> bool;
 
 	template<class Work, class Done> void run(const std::shared_ptr<tab> &t, Work work, Done done);
+	// Runs work(secret store) on the secrets worker, then done(its result)
+	// on the UI thread; idle() waits for it.
+	template<class Work, class Done> void run_secret(Work work, Done done);
 
 	struct always
 	{
@@ -157,7 +160,9 @@ class app
 	// The saved connection's bookmarks (by the tab's title), else the tab's own.
 	[[nodiscard]] auto bookmarks_of(tab &t) -> std::vector<std::string> &;
 	[[nodiscard]] auto bookmarks_of(const tab &t) const -> const std::vector<std::string> &;
+	// The saved connection of the tab (by its title), else none.
 	[[nodiscard]] auto saved_profile(const tab &t) const -> const profile *;
+	[[nodiscard]] auto saved_profile(const tab &t) -> profile *;
 	void save_bookmarks(tab &t);
 	void open_palette(const std::shared_ptr<tab> &t);
 	void match_palette();
@@ -216,8 +221,6 @@ class app
 	void toggle_column(const std::shared_ptr<tab> &t, const std::string &name);
 	void remove_column(const std::shared_ptr<tab> &t, int index);
 	void save_table_settings(tab &t);
-	// The saved connection of the tab (by its title), else none.
-	[[nodiscard]] auto saved_profile(const tab &t) -> profile *;
 	void push_saved_searches(const tab &t);
 	void confirm_saved_search(const std::shared_ptr<tab> &t);
 	void run_saved_search(const std::shared_ptr<tab> &t, int index);
@@ -322,6 +325,9 @@ class app
 	void cancel_form();
 	void connected(const std::shared_ptr<tab> &t, const std::vector<std::string> &roots);
 	void select_profile(int index);
+	// The form filled in as saved connection `index` (with `params`, its
+	// settings and perhaps a password); the form's new generation.
+	auto fill_saved_form(int index, const connect_params &params) -> int;
 	void open_profile(int index);
 	void delete_profile(int index);
 	void save_profile(

@@ -108,12 +108,6 @@ void app::connect_table_callbacks()
 	ss.on_remove(with_active([this](const auto &t, int index) { delete_saved_search(t, index); }));
 }
 
-auto app::saved_profile(const tab &t) -> profile *
-{
-	const auto it = std::ranges::find(profiles_, t.title, &profile::name);
-	return it != profiles_.end() ? &*it : nullptr;
-}
-
 void app::push_table(tab &t)
 {
 	auto &v = t.table;

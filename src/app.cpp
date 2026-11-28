@@ -1249,32 +1249,34 @@ void app::select_profile(int index)
 		return;
 	}
 	const profile &p = profiles_[static_cast<std::size_t>(index)];
-	fill_form(p.params, p.name);
+	const int generation = fill_saved_form(index, p.params);
+	if (!p.remember_password) {
+		return;
+	}
+	run_secret([id = secret_for(p.params)](secret_store &s) { return s.load(id); },
+	  [this, generation](std::expected<std::optional<std::string>, std::string> password) {
+		  if (generation != form_generation_) {
+			  return;
+		  }
+		  const auto &b = ui_->global<Browser>();
+		  if (!password) {
+			  b.set_form_message(
+				slint::SharedString(std::format("The saved password is not available: {}", password.error())));
+		  } else if (*password) {
+			  b.set_form_password(slint::SharedString(**password));
+		  }
+	  });
+}
+
+auto app::fill_saved_form(int index, const connect_params &params) -> int
+{
+	const profile &p = profiles_[static_cast<std::size_t>(index)];
+	fill_form(params, p.name);
 	const auto &b = ui_->global<Browser>();
 	b.set_profile_index(index);
 	b.set_form_save(true);
 	b.set_form_remember_password(p.remember_password);
-	const int generation = ++form_generation_;
-	if (!p.remember_password) {
-		return;
-	}
-	++secret_jobs_;
-	secrets_worker_.post([this, id = secret_for(p.params), generation] {
-		auto password = secrets_->load(id);
-		slint::invoke_from_event_loop([this, password = std::move(password), generation] {
-			--secret_jobs_;
-			if (generation != form_generation_) {
-				return;
-			}
-			const auto &b = ui_->global<Browser>();
-			if (!password) {
-				b.set_form_message(
-				  slint::SharedString(std::format("The saved password is not available: {}", password.error())));
-			} else if (*password) {
-				b.set_form_password(slint::SharedString(**password));
-			}
-		});
-	});
+	return ++form_generation_;
 }
 
 void app::delete_profile(int index)
@@ -1295,11 +1297,7 @@ void app::delete_profile(int index)
 	}
 	push_profiles();
 	if (gone.remember_password) {
-		++secret_jobs_;
-		secrets_worker_.post([this, id = secret_for(gone.params)] {
-			(void)secrets_->erase(id);
-			slint::invoke_from_event_loop([this] { --secret_jobs_; });
-		});
+		run_secret([id = secret_for(gone.params)](secret_store &s) { (void)s.erase(id); }, [] {});
 	}
 }
 
@@ -1362,22 +1360,22 @@ auto app::store_profile(const std::string &previous,
 	if (!store && !stale) {
 		return {};
 	}
-	++secret_jobs_;
-	secrets_worker_.post([this, id, password = p.password, store, stale, secret_failed = std::move(secret_failed)] {
-		std::expected<void, std::string> done{};
-		if (stale) {
-			(void)secrets_->erase(*stale);
-		}
-		if (store) {
-			done = secrets_->store(id, password);
-		}
-		slint::invoke_from_event_loop([this, done = std::move(done), secret_failed] {
-			--secret_jobs_;
-			if (!done && secret_failed) {
-				secret_failed(done.error());
-			}
-		});
-	});
+	run_secret(
+	  [id, password = p.password, store, stale](secret_store &s) {
+		  std::expected<void, std::string> done{};
+		  if (stale) {
+			  (void)s.erase(*stale);
+		  }
+		  if (store) {
+			  done = s.store(id, password);
+		  }
+		  return done;
+	  },
+	  [secret_failed = std::move(secret_failed)](std::expected<void, std::string> done) {
+		  if (!done && secret_failed) {
+			  secret_failed(done.error());
+		  }
+	  });
 	return {};
 }
 
@@ -1494,25 +1492,21 @@ void app::reconnect(int index)
 		return;
 	}
 	const int generation = ++form_generation_;
-	++secret_jobs_;
-	secrets_worker_.post([this, id = secret_for(p.params), index, generation] {
-		auto password = secrets_->load(id);
-		slint::invoke_from_event_loop([this, password = std::move(password), index, generation] {
-			--secret_jobs_;
-			if (generation != form_generation_ || connecting_) {
-				return;
-			}
-			if (!password || !*password) {
-				open_profile(index);
-				if (!password) {
-					ui_->global<Browser>().set_form_message(
-					  slint::SharedString(std::format("The saved password is not available: {}", password.error())));
-				}
-				return;
-			}
-			connect_saved(index, std::move(**password));
-		});
-	});
+	run_secret([id = secret_for(p.params)](secret_store &s) { return s.load(id); },
+	  [this, index, generation](std::expected<std::optional<std::string>, std::string> password) {
+		  if (generation != form_generation_ || connecting_) {
+			  return;
+		  }
+		  if (!password || !*password) {
+			  open_profile(index);
+			  if (!password) {
+				  ui_->global<Browser>().set_form_message(
+					slint::SharedString(std::format("The saved password is not available: {}", password.error())));
+			  }
+			  return;
+		  }
+		  connect_saved(index, std::move(**password));
+	  });
 }
 
 void app::connect_saved(int index, std::string password)
@@ -1520,15 +1514,9 @@ void app::connect_saved(int index, std::string password)
 	if (index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
 		return;
 	}
-	const profile &p = profiles_[static_cast<std::size_t>(index)];
-	auto params = p.params;
+	auto params = profiles_[static_cast<std::size_t>(index)].params;
 	params.password = std::move(password);
-	++form_generation_;
-	fill_form(params, p.name);
-	const auto &b = ui_->global<Browser>();
-	b.set_profile_index(index);
-	b.set_form_save(true);
-	b.set_form_remember_password(p.remember_password);
+	(void)fill_saved_form(index, params);
 	reconnecting_ = true;
 	submit();
 	if (!connecting_) {
@@ -1543,18 +1531,13 @@ void app::connect_saved(int index, std::string password)
 
 void app::load_certificates()
 {
-	++secret_jobs_;
-	secrets_worker_.post([this] {
-		auto stores = trust_stores();
-		auto certificates = client_certificates();
-		slint::invoke_from_event_loop([this, stores = std::move(stores), certificates = std::move(certificates)] {
-			--secret_jobs_;
-			trust_stores_ = stores;
-			client_certificates_ = certificates;
-			certificates_loaded_ = true;
-			push_certificate_choices();
-		});
-	});
+	run_secret([](secret_store & /*unused*/) { return std::pair{ trust_stores(), client_certificates() }; },
+	  [this](std::pair<std::vector<trust_store>, std::vector<client_certificate>> found) {
+		  trust_stores_ = std::move(found.first);
+		  client_certificates_ = std::move(found.second);
+		  certificates_loaded_ = true;
+		  push_certificate_choices();
+	  });
 }
 
 void app::push_certificate_choices()
@@ -1680,8 +1663,8 @@ void app::upgrade_tls(const std::shared_ptr<tab> &t)
 		  // A saved connection stays encrypted next time; a remembered
 		  // password follows the new address.
 		  bool saved = false;
-		  if (const auto it = std::ranges::find(profiles_, t->title, &profile::name); it != profiles_.end()) {
-			  auto stored = store_profile(t->title, *used, t->title, it->remember_password, {});
+		  if (const profile *saved_as = saved_profile(*t)) {
+			  auto stored = store_profile(t->title, *used, t->title, saved_as->remember_password, {});
 			  saved = stored.has_value();
 		  }
 		  set_status(*t, std::format("Connection encrypted with {}{}", how, saved ? "; the saved connection now uses it" : ""));
