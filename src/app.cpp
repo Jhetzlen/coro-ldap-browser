@@ -117,8 +117,6 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	b.set_windows(on_windows);
 	push_profiles();
 
-	b.on_connection_selected([this](int i) { activate(static_cast<std::size_t>(i)); });
-	b.on_connection_closed([this](int i) { close_tab(static_cast<std::size_t>(i)); });
 	b.on_disconnect_requested([this](int i) { close_tab(static_cast<std::size_t>(i), true); });
 	b.on_welcome_requested([this] { show_welcome(); });
 	b.on_sidebar_selected([this](int row) { sidebar_selected(row); });
