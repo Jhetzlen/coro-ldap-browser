@@ -2,13 +2,13 @@
 // saved connection, sorted by a header click) and the saved searches.
 #include "app.hpp"
 #include "app_detail.hpp"
+#include "file_io.hpp"
 #include "ldif.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <format>
-#include <fstream>
 #include <utility>
 
 namespace browser {
@@ -54,13 +54,6 @@ namespace {
 	auto scope_name(int scope) -> std::string_view
 	{
 		return scope == 0 ? "base" : scope == 1 ? "one level" : "subtree";
-	}
-
-	auto write_file(const std::string &path, const std::string &bytes) -> bool
-	{
-		std::ofstream out(path, std::ios::binary | std::ios::trunc);
-		out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-		return static_cast<bool>(out.flush());
 	}
 
 }// namespace

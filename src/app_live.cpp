@@ -1,11 +1,11 @@
 #include "app.hpp"
 #include "app_detail.hpp"
+#include "file_io.hpp"
 #include "values.hpp"
 
 #include <algorithm>
 #include <cstdlib>
 #include <format>
-#include <fstream>
 #include <utility>
 
 namespace browser {
@@ -342,10 +342,7 @@ void app::export_live(tab &t)
 	}
 	const auto path = expand_home(t.live.export_path);
 	const std::vector<live_event> oldest_first(t.live.events.rbegin(), t.live.events.rend());
-	std::ofstream file(path, std::ios::binary | std::ios::trunc);
-	file << to_json(oldest_first);
-	file.close();
-	if (!file) {
+	if (!write_file(path, to_json(oldest_first))) {
 		set_status(t, std::format("Could not write {}", path), true);
 		return;
 	}

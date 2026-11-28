@@ -1,11 +1,10 @@
 // The editing half of app: edit mode, pending changes and the dialogs.
 #include "app_detail.hpp"
+#include "file_io.hpp"
 
 #include <cctype>
 #include <filesystem>
 #include <format>
-#include <fstream>
-#include <iterator>
 #include <unordered_set>
 #include <utility>
 
@@ -39,21 +38,6 @@ namespace {
 
 	constexpr std::uintmax_t max_file_size = 16U << 20U;
 	constexpr std::size_t max_optional_chips = 3;
-
-	auto read_file(const std::filesystem::path &path) -> std::optional<std::string>
-	{
-		std::error_code ec;
-		const auto size = std::filesystem::file_size(path, ec);
-		if (ec || size > max_file_size) {
-			return std::nullopt;
-		}
-		std::ifstream in(path, std::ios::binary);
-		std::string bytes{ std::istreambuf_iterator<char>(in), {} };
-		if (!in.good() && !in.eof()) {
-			return std::nullopt;
-		}
-		return bytes;
-	}
 
 }// namespace
 
@@ -866,11 +850,7 @@ void app::preview_file()
 		b.set_file_has_preview(false);
 		return;
 	}
-	std::ifstream in(path, std::ios::binary);
-	std::string head(16, '\0');
-	in.read(head.data(), static_cast<std::streamsize>(head.size()));
-	head.resize(static_cast<std::size_t>(in.gcount()));
-	const auto media = sniff_media_type(head);
+	const auto media = sniff_media_type(read_head(path, 16));
 	b.set_file_info(slint::SharedString(
 	  size > max_file_size ? std::string("Too large (16 MB at most)")
 						   : std::format("{} · {} bytes", media.empty() ? std::string_view("file") : media, size)));
@@ -883,7 +863,7 @@ void app::preview_file()
 void app::use_file(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
-	const auto bytes = read_file(to_string(b.get_file_path()));
+	const auto bytes = read_file(to_string(b.get_file_path()), max_file_size);
 	if (!bytes) {
 		b.set_dialog_error("Cannot read that file (16 MB at most)");
 		return;
