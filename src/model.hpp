@@ -59,6 +59,8 @@ struct attribute_row
 	std::string full{};
 	bool binary = false;
 	bool first = true;
+	std::size_t index = 0;// the value's position within its attribute
+	std::size_t count = 1;// the attribute's values
 	section group = section::other;
 	std::string summary{};// what the value means ("3 days ago · …"), empty: none
 	std::string details{};// more of it, for the value panel

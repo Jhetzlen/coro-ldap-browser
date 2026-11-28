@@ -14,6 +14,7 @@ namespace {
 	using detail::to_string;
 
 	auto explain_summary(const ldap::error &e) -> std::string { return explain(e).summary; }
+	auto explain_ad_summary(const ldap::error &e) -> std::string { return explain(e, true).summary; }
 
 	auto plan_lines(const membership_plan &plan) -> std::vector<PlanLine>
 	{
@@ -314,7 +315,7 @@ void app::run_membership(const std::shared_ptr<tab> &t)
 	  [plan = *membership_.plan](std::unique_ptr<session> &s) { return s->apply_membership(plan); },
 	  [this, generation = membership_.generation, plan = *membership_.plan](
 		const std::shared_ptr<tab> &t, std::vector<membership_outcome> outcomes) {
-		  const auto summary = summarize(plan, outcomes, &explain_summary);
+		  const auto summary = summarize(plan, outcomes, ad_family(t->server_type) ? &explain_ad_summary : &explain_summary);
 		  set_status(*t, summary.headline, false);
 		  // The views read again: this entry's groups, or the group's members.
 		  if (!unsaved(*t)) {

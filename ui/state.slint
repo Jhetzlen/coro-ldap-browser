@@ -405,6 +405,8 @@ export global Browser {
     in property <string> edit-error;
     in property <bool> conflict;
     in property <bool> has-password;
+    // Why "Set password…" is disabled (no Password Modify, not an AD account); empty: allowed.
+    in property <string> password-refused;
     callback edit-toggled();
     callback value-edited(string, int, string);
     callback value-removed(string, int);

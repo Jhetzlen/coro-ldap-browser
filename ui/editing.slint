@@ -151,6 +151,26 @@ export component AttributeEditor inherits Rectangle {
     }
 }
 
+// Why "Set password…" is disabled, under the actions.
+export component PasswordRefusal inherits HorizontalLayout {
+    spacing: 6px;
+    alignment: start;
+    Icon {
+        y: (parent.height - self.height) / 2;
+        width: 12px;
+        height: 12px;
+        source: Icons.key;
+        tint: Theme.text-muted;
+    }
+    Text {
+        text: Browser.password-refused;
+        font-size: Theme.text-sm;
+        color: Theme.text-secondary;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
 // The entry card's actions in edit mode.
 export component EditActions inherits HorizontalLayout {
     spacing: 4px;
@@ -162,7 +182,11 @@ export component EditActions inherits HorizontalLayout {
         text: "Set password…";
         has-icon: true;
         icon: Icons.key;
+        enabled: Browser.password-refused == "";
         clicked => { Browser.open-dialog("password", ""); }
+        if Browser.password-refused != "": Tooltip {
+            text: @markdown("\{Browser.password-refused}");
+        }
     }
     Button {
         height: 30px;

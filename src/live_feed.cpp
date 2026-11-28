@@ -168,13 +168,15 @@ auto live_feed::core::watch(ldap::connection &c, int &attempt) -> task<outcome>
 {
 	bool active_directory = false;
 	bool content_sync = true;
-	auto dse = co_await c.search(ldap::root_dse({ "supportedControl", "supportedCapabilities" }));
+	ldap::string_list wanted{ "supportedControl" };
+	wanted.insert(wanted.end(), server_kind_attributes.begin(), server_kind_attributes.end());
+	auto dse = co_await c.search(ldap::root_dse(std::move(wanted)));
 	if (!dse && worth_retrying(dse.error())) {
 		co_return failed(dse.error());
 	}
 	if (dse && !dse->entries.empty()) {
 		const auto &root = dse->entries.front();
-		active_directory = has_value(root, "supportedCapabilities", active_directory_capability);
+		active_directory = domain_controller(detect_server(root));
 		content_sync = has_value(root, "supportedControl", ldap::sync_request_oid);
 	}
 	if (active_directory) {

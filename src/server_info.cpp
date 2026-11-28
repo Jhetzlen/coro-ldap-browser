@@ -143,6 +143,55 @@ auto oid_name(std::string_view oid) -> std::string_view
 	return it == known.end() ? std::string_view{} : it->name;
 }
 
+auto detect_server(const ldap::entry &root) -> server_kind
+{
+	const auto lists = [&root](std::string_view type, std::string_view value) {
+		const auto *v = root.find(type);
+		return v != nullptr && std::ranges::any_of(*v, [value](const auto &x) { return iequals(x, value); });
+	};
+	const auto mentions = [&root](std::string_view type, std::string_view word) {
+		const auto *v = root.find(type);
+		return v != nullptr && std::ranges::any_of(*v, [word](const auto &x) {
+			return !std::ranges::search(std::string_view(x), word, [](char a, char b) {
+				return (a | 0x20) == (b | 0x20);
+			}).empty();
+		});
+	};
+	if (lists("supportedCapabilities", active_directory_capability)) {
+		return mentions("vendorName", "Samba") || mentions("vendorVersion", "Samba") ? server_kind::samba_ad
+																					: server_kind::active_directory;
+	}
+	if (lists("supportedCapabilities", ad_lds_capability)) {
+		return server_kind::ad_lds;
+	}
+	if (lists("objectClass", "OpenLDAProotDSE") || mentions("vendorName", "OpenLDAP")) {
+		return server_kind::openldap;
+	}
+	if (mentions("vendorName", "389 Project") || mentions("vendorName", "Red Hat")) {
+		return server_kind::ds389;
+	}
+	return server_kind::unknown;
+}
+
+auto server_kind_name(server_kind kind) noexcept -> std::string_view
+{
+	switch (kind) {
+	case server_kind::active_directory:
+		return "Microsoft Active Directory";
+	case server_kind::ad_lds:
+		return "Microsoft AD LDS";
+	case server_kind::samba_ad:
+		return "Samba AD";
+	case server_kind::openldap:
+		return "OpenLDAP";
+	case server_kind::ds389:
+		return "389 Directory Server";
+	case server_kind::unknown:
+		break;
+	}
+	return {};
+}
+
 auto describe_root_dse(const ldap::entry &root) -> server_info
 {
 	server_info out{
@@ -161,14 +210,9 @@ auto describe_root_dse(const ldap::entry &root) -> server_info
 	out.vendor = first("vendorName");
 	out.version = first("vendorVersion");
 	out.subschema = first("subschemaSubentry");
+	out.kind = detect_server(root);
 	if (out.vendor.empty()) {
-		const auto classes = values(root, "objectClass");
-		if (std::ranges::any_of(classes, [](const std::string &c) { return iequals(c, "OpenLDAProotDSE"); })) {
-			out.vendor = "OpenLDAP";
-		} else if (std::ranges::any_of(
-					 out.capabilities, [](const named_oid &c) { return c.oid == "1.2.840.113556.1.4.800"; })) {
-			out.vendor = "Microsoft Active Directory";
-		}
+		out.vendor = std::string(server_kind_name(out.kind));
 	}
 	for (const auto &a : root.attributes) {
 		const auto name = a.type.text();

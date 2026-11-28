@@ -30,7 +30,7 @@ auto session::pick_entries(std::string text, bool groups_only, std::stop_token s
   -> task<ldap::result<search_hits>>
 {
 	const std::string filter =
-	  picker_filter(build_quick_filter(text, search_attributes_, match_mode::contains, active_directory_), groups_only);
+	  picker_filter(build_quick_filter(text, search_attributes_, match_mode::contains, active_directory()), groups_only);
 	const auto start = text.find_first_not_of(" \t");
 	const bool raw = start != std::string::npos && text[start] == '(';
 	const auto words = raw ? std::vector<std::string>{} : split_words(text);
@@ -78,7 +78,7 @@ auto session::membership_state(std::vector<std::string> groups, std::vector<memb
 			.scope = ldap::search_scope::base_object,
 			.attributes = { "objectClass", "cn", "displayName", "member", "uniqueMember", "memberUid" },
 		};
-		if (active_directory_) {
+		if (active_directory()) {
 			request.attributes.emplace_back("primaryGroupToken");
 		}
 		auto found = co_await find(request);
@@ -90,7 +90,10 @@ auto session::membership_state(std::vector<std::string> groups, std::vector<memb
 		} else if (found->entries.empty()) {
 			state.found = false;
 		} else {
-			const auto &e = found->entries.front();
+			auto &e = found->entries.front();
+			if (auto done = co_await complete_ranges(e); !done) {
+				co_return std::unexpected(std::move(done.error()));
+			}
 			state.title = display_name(e);
 			state.classes = values_of(e, "objectClass");
 			state.members = values_of(e, "member");
@@ -108,7 +111,7 @@ auto session::membership_state(std::vector<std::string> groups, std::vector<memb
 				.scope = ldap::search_scope::base_object,
 				.attributes = { "objectClass", "cn", "displayName", "uid" },
 			};
-			if (active_directory_) {
+			if (active_directory()) {
 				request.attributes.emplace_back("primaryGroupID");
 			}
 			auto found = co_await find(request);

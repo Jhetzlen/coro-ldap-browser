@@ -7,7 +7,7 @@ import { Theme, Icons, Kinds } from "theme.slint";
 import { Avatar, Banner, Button, Card, Checkbox, Chip, Dropdown, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
 
 import { Browser, Clipboard, ConnectionInfo, DropChoice, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection, CompareRow, AttributeDiff } from "state.slint";
-import { EditActions, PendingPanel, Dialogs, AttributeEditor } from "editing.slint";
+import { EditActions, PasswordRefusal, PendingPanel, Dialogs, AttributeEditor } from "editing.slint";
 import { LivePane } from "live.slint";
 import { SchemaPage, ServerPage } from "server.slint";
 import { ComparePage } from "compare.slint";
@@ -1584,9 +1584,10 @@ component AttributeItem inherits Rectangle {
         spacing: 12px;
         Text {
             width: 170px;
-            text: root.item.first ? root.item.name : "";
-            font-size: Theme.text-md;
-            color: Theme.text-secondary;
+            // A long attribute's count under its name (all of AD's ranged values).
+            text: root.item.first ? root.item.name : root.item.index == 1 && root.item.count > 2 ? "\{root.item.count} values" : "";
+            font-size: root.item.first ? Theme.text-md : Theme.text-xs;
+            color: root.item.first ? Theme.text-secondary : Theme.text-muted;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -1872,6 +1873,7 @@ component EntryCard inherits Card {
             }
         }
         if Browser.editing && Browser.can-edit: EditActions { }
+        if Browser.editing && Browser.can-edit && Browser.has-password && Browser.password-refused != "": PasswordRefusal { }
         if Browser.editing && Browser.can-edit && (Rights.delete-refused != "" || Rights.rename-refused != ""): RightsRefusal { }
         if Browser.editing && Browser.can-edit && Account.applies && !Browser.entry-deleted: AccountActions { }
         Rectangle {

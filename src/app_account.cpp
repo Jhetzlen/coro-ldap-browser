@@ -27,10 +27,17 @@ namespace {
 		std::optional<ldap::result<void>> must_change{};// the follow-up modify, when asked
 	};
 
-	// The entry looks like an AD account: worth asking the server.
+	auto classes_of(const ldap::entry &e) -> std::vector<std::string>
+	{
+		const auto *v = e.find("objectClass");
+		return v == nullptr ? std::vector<std::string>{} : std::vector<std::string>(v->begin(), v->end());
+	}
+
+	// The entry looks like an AD account: worth asking the server (AD LDS users have no userAccountControl).
 	auto may_be_account(const ldap::entry &user) -> bool
 	{
-		return user.find("userAccountControl") != nullptr || user.find("sAMAccountName") != nullptr;
+		return user.find("userAccountControl") != nullptr || user.find("sAMAccountName") != nullptr
+			   || is_account_class(classes_of(user));
 	}
 
 }// namespace
@@ -40,7 +47,7 @@ void app::connect_account_callbacks()
 	const auto &a = ui_->global<Account>();
 	const auto with_account = [this](auto f) {
 		return [this, f](auto... args) {
-			if (auto t = active(); t && t->account && !t->account_busy) {
+			if (auto t = active(); t && t->account && t->account->state.applies && !t->account_busy) {
 				f(t, args...);
 			}
 		};
@@ -77,7 +84,7 @@ void app::load_account(const std::shared_ptr<tab> &t)
 	run(
 	  t,
 	  [dn = t->selected](std::unique_ptr<session> &s) -> task<ldap::result<std::optional<account_read>>> {
-		  if (!s->active_directory()) {
+		  if (!ad_family(s->kind())) {
 			  co_return std::optional<account_read>{};
 		  }
 		  auto read = co_await s->read_account(dn);
@@ -94,7 +101,8 @@ void app::load_account(const std::shared_ptr<tab> &t)
 		  if (read && *read) {
 			  auto state = account_state_of((*read)->attributes, t->current.operational, (*read)->policy,
 				std::chrono::system_clock::now());
-			  if (state.applies) {
+			  // AD LDS's users have no account state: the password dialog alone.
+			  if (state.applies || is_account_class(classes_of(t->current.user))) {
 				  t->account = tab::account_view{
 					  .dn = dn,
 					  .state = std::move(state),
@@ -121,7 +129,7 @@ void app::push_account(const tab &t)
 		}
 	}
 	const auto &s = t.account ? t.account->state : account_state{};
-	a.set_applies(t.account.has_value());
+	a.set_applies(t.account && t.account->state.applies);
 	a.set_chips(std::make_shared<slint::VectorModel<AccountChip>>(std::move(chips)));
 	a.set_computer(s.computer);
 	a.set_disabled(s.disabled);
@@ -155,7 +163,7 @@ void app::run_account_change(const std::shared_ptr<tab> &t, account_action actio
 		  t->account_busy = false;
 		  if (!done) {
 			  push_account(*t);// the checkbox back as it was
-			  const auto why = explain(done.error());
+			  const auto why = explain(done.error(), true);
 			  set_status(*t, explain_account_error(done.error(), action), true, why.details);
 			  if (done.error().code == ldap::errc::assertion_failed) {
 				  refresh_account_entry(t);
@@ -206,7 +214,7 @@ void app::submit_account_password(const std::shared_ptr<tab> &t)
 		return;
 	}
 	if (!t->account->encrypted) {
-		b.set_dialog_error("Active Directory sets passwords only over an encrypted connection: use LDAPS or StartTLS");
+		b.set_dialog_error(slint::SharedString(std::string(unencrypted_password_refusal)));
 		return;
 	}
 	const bool change = a.get_mode() == 1;
@@ -216,10 +224,10 @@ void app::submit_account_password(const std::shared_ptr<tab> &t)
 		b.set_dialog_error("Type the same password twice");
 		return;
 	}
-	auto request = change ? change_password_change(to_string(a.get_current_password()), password)
-						  : reset_password_change(password);
-	if (!request) {
-		b.set_dialog_error(slint::SharedString(request.error()));
+	std::string current = change ? to_string(a.get_current_password()) : std::string();
+	if (const auto missing = password_input_error(change ? std::optional<std::string_view>(current) : std::nullopt, password);
+		!missing.empty()) {
+		b.set_dialog_error(slint::SharedString(missing));
 		return;
 	}
 	const bool must_change = !change && a.get_must_change_next() && !t->account->state.computer;
@@ -229,10 +237,14 @@ void app::submit_account_password(const std::shared_ptr<tab> &t)
 	b.set_dialog_error("");
 	run(
 	  t,
-	  [dn = t->account->dn, request = std::move(*request), must_change, own, password](
-		std::unique_ptr<session> &s) mutable -> task<password_outcome> {
+	  [dn = t->account->dn, change, current = std::move(current), must_change, own, password](
+		std::unique_ptr<session> &s) -> task<password_outcome> {
 		  password_outcome out;
-		  out.password = co_await s->account_modify(dn, std::move(request));
+		  if (change) {
+			  out.password = co_await s->change_password(dn, current, password);
+		  } else {
+			  out.password = co_await s->reset_password(dn, password);
+		  }
 		  if (out.password && own) {
 			  s->use_password(password);
 		  }
@@ -333,6 +345,7 @@ void app::show_account_demo()
 		.auth = auth_method::simple,
 		.bind_dn = "CN=Administrator,CN=Users," + root };
 	t->roots = { root };
+	t->server_type = server_kind::active_directory;
 	t->tree.reset(t->roots);
 	(void)t->tree.toggle(root);
 	t->tree.set_children(root,

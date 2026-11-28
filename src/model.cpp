@@ -175,7 +175,7 @@ auto attribute_rows(const ldap::entry &user, const ldap::entry *operational, con
 			if (!is_operational && iequals_ascii(a.type.text(), "objectClass")) {
 				continue;
 			}
-			bool first = true;
+			std::size_t index = 0;
 			for (const auto &v : a.values) {
 				auto shown = format_value(a.type.text(), v);
 				rows.push_back({
@@ -183,7 +183,9 @@ auto attribute_rows(const ldap::entry &user, const ldap::entry *operational, con
 				  .value = std::move(shown.text),
 				  .full = std::move(shown.full),
 				  .binary = shown.binary,
-				  .first = std::exchange(first, false),
+				  .first = index == 0,
+				  .index = index++,
+				  .count = a.values.size(),
 				  .group = is_operational ? section::operational : section_of(a.type.text()),
 				});
 				if (describe) {
