@@ -142,6 +142,32 @@ TEST_CASE("bookmarks are saved with their connection")
 	std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("bookmarks and saved searches are both kept with their connection")
+{
+	const auto dir = std::filesystem::temp_directory_path() / "coro-ldap-browser-nav-search-tests";
+	std::filesystem::remove_all(dir);
+	const auto file = dir / "profiles.conf";
+	profile p{ .name = "prod", .params = { .host = "ldap.example.org" }, .bookmarks = { "ou=people,dc=example,dc=org", "dc=example,dc=org" } };
+	p.search = {
+		.searches = { { .name = "Martins", .text = "martin", .mode = 1, .base = "ou=people,dc=example,dc=org", .scope = 1 },
+		  { .name = "All mail", .text = "(mail=*)", .mode = 0, .base = "", .scope = 2 } },
+		.columns = { "mail", "sn" },
+		.table = true,
+	};
+	REQUIRE(save_profiles(file, { p }));
+	const auto loaded = load_profiles(file);
+	REQUIRE(loaded.size() == 1);
+	CHECK(loaded[0].bookmarks == p.bookmarks);
+	CHECK(loaded[0].search == p.search);
+	// Saved again as loaded: nothing lost.
+	REQUIRE(save_profiles(file, loaded));
+	const auto again = load_profiles(file);
+	REQUIRE(again.size() == 1);
+	CHECK(again[0].bookmarks == p.bookmarks);
+	CHECK(again[0].search == p.search);
+	std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("looks_like_dn and rdn_name")
 {
 	CHECK(looks_like_dn("cn=Marie Martin,ou=people,dc=example,dc=org"));

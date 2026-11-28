@@ -286,6 +286,8 @@ export component Segmented inherits Rectangle {
     in property <[string]> options;
     in-out property <int> current;
     in property <length> item-height: 30px;
+    // Around each label, both sides together: less in a narrow window.
+    in property <length> item-padding: 24px;
     callback changed(int);
     horizontal-stretch: 0;
     height: item-height + 6px;
@@ -299,7 +301,7 @@ export component Segmented inherits Rectangle {
         spacing: 2px;
         for option[i] in root.options: Rectangle {
             horizontal-stretch: 1;
-            min-width: label.preferred-width + 24px;
+            min-width: label.preferred-width + root.item-padding;
             border-radius: Theme.radius-sm;
             background: i == root.current ? Theme.elevated : touch.has-hover ? Theme.hover : transparent;
             drop-shadow-blur: i == root.current ? 3px : 0px;

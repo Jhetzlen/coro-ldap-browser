@@ -100,6 +100,8 @@ component HeaderCell inherits Rectangle {
 
 // The row above the results: list or table, the columns, the report shown.
 export component ResultsToolbar inherits HorizontalLayout {
+    // A narrow results pane: Columns as its icon, the report's name cut short.
+    in property <bool> narrow;
     spacing: 6px;
     height: 28px;
     Segmented {
@@ -115,7 +117,7 @@ export component ResultsToolbar inherits HorizontalLayout {
         kind: ResultsTable.picker-open ? "secondary" : "ghost";
         has-icon: true;
         icon: @image-url("icons/columns-3.svg");
-        text: "Columns";
+        text: root.narrow ? "" : "Columns";
         clicked => {
             if ResultsTable.picker-open {
                 ResultsTable.picker-open = false;
@@ -130,7 +132,8 @@ export component ResultsToolbar inherits HorizontalLayout {
     if ResultsTable.report != "": Rectangle {
         y: (parent.height - self.height) / 2;
         height: 24px;
-        horizontal-stretch: 0;
+        horizontal-stretch: root.narrow ? 1 : 0;
+        min-width: 0px;
         max-width: 260px;
         border-radius: 12px;
         background: Theme.accent-soft;
