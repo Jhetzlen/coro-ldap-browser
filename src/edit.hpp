@@ -16,6 +16,8 @@
 
 namespace browser {
 
+struct entry_rights;
+
 struct edit_attribute
 {
 	std::string name{};
@@ -52,6 +54,10 @@ class entry_edit
 	void committed() { original_ = current_; }
 
 	[[nodiscard]] auto editable(std::string_view attribute) const -> bool;
+	// The bound identity's rights on the entry (rights.hpp): an attribute
+	// they refuse is locked, neither editable nor offered by addable().
+	void set_rights(std::shared_ptr<const entry_rights> rights) { rights_ = std::move(rights); }
+	[[nodiscard]] auto locked(std::string_view attribute) const -> bool;
 	[[nodiscard]] auto required(std::string_view attribute) const -> bool;
 	[[nodiscard]] auto single_value(std::string_view attribute) const -> bool;
 	[[nodiscard]] auto binary(std::string_view attribute) const -> bool;
@@ -76,6 +82,7 @@ class entry_edit
 	std::vector<edit_attribute> current_{};
 	std::shared_ptr<const directory_schema> schema_{};
 	allowed_attributes allowed_{};
+	std::shared_ptr<const entry_rights> rights_{};
 };
 
 // A value for display: text as is, binary as "image/jpeg · n bytes".

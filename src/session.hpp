@@ -5,12 +5,16 @@
 // destroy it there.
 #pragma once
 
+#include "ad_account.hpp"
 #include "connect_params.hpp"
 #include "directory_schema.hpp"
 #include "edit.hpp"
 #include "groups.hpp"
 #include "ldif.hpp"
+#include "membership.hpp"
+#include "rights.hpp"
 #include "model.hpp"
+#include "reports.hpp"
 #include "schema_catalog.hpp"
 #include "search.hpp"
 #include "server_info.hpp"
@@ -23,6 +27,7 @@
 
 #include <chrono>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -58,6 +63,9 @@ struct search_hits
 inline constexpr int search_size_limit = 200;
 inline constexpr std::chrono::seconds search_time_limit{ 10 };
 
+// Entries a membership picker's search shows.
+inline constexpr int picker_size_limit = 50;
+
 // Entries per page of a one-level listing.
 inline constexpr std::int32_t tree_page_size = 1000;
 
@@ -75,6 +83,7 @@ struct server_support
 	bool paged = false;// RFC 2696
 	bool sort = false;// RFC 2891
 	bool vlv = false;// draft-ietf-ldapext-ldapv3-vlv-09
+	bool effective_rights = false;// Get Effective Rights (rights.hpp)
 };
 
 // supportedCapabilities of Active Directory (LDAP_CAP_ACTIVE_DIRECTORY_OID).
@@ -95,6 +104,14 @@ struct dry_run
 {
 	std::set<std::string> added{};
 	std::set<std::string> removed{};
+};
+
+// An Active Directory account as session::read_account() reads it.
+struct account_read
+{
+	ldap::entry attributes{};// userAccountControl, the constructed flags and expiry, lockoutTime...
+	ad_policy policy{};// its domain's
+	bool encrypted = false;// TLS or a SASL confidentiality layer: unicodePwd can be written
 };
 
 // Connected and bound as `p` says; `connect_timeout` caps the connect.
@@ -142,14 +159,19 @@ class session
 	[[nodiscard]] auto search(std::string_view base, ldap::search_scope scope, std::string_view filter)
 	  -> task<ldap::result<search_hits>>;
 	// What the search box typed means (build_quick_filter over
-	// search_attributes()), abandoned when `stop` is requested.
+	// search_attributes()), abandoned when `stop` is requested; each hit's
+	// cells hold the values of `columns` (the results table).
 	[[nodiscard]] auto quick_search(std::string_view base,
 	  ldap::search_scope scope,
 	  std::string_view text,
 	  match_mode mode,
 	  std::stop_token stop = {},
 	  int size_limit = search_size_limit,
-	  const page_token *from = nullptr) -> task<ldap::result<search_hits>>;
+	  const page_token *from = nullptr,
+	  std::vector<std::string> columns = {}) -> task<ldap::result<search_hits>>;
+	// The OpenLDAP password policies (pwdPolicy entries with a pwdMaxAge)
+	// below the roots that the identity can read (session_reports.cpp).
+	[[nodiscard]] auto password_policies() -> task<ldap::result<std::vector<password_policy>>>;
 
 	[[nodiscard]] auto support() const noexcept -> const server_support & { return support_; }
 
@@ -211,10 +233,39 @@ class session
 	[[nodiscard]] auto group_memberships(std::string_view dn, const group_limits &limits = {})
 	  -> task<ldap::result<group_listing>>;
 
+	// Group membership changes (session_membership.cpp). The pickers' search:
+	// `text` as the quick search takes it, below every root, only groups
+	// when `groups_only`; abandoned when `stop` is requested.
+	[[nodiscard]] auto pick_entries(std::string text,
+	  bool groups_only,
+	  std::stop_token stop = {},
+	  int size_limit = picker_size_limit) -> task<ldap::result<search_hits>>;
+	// The groups (classes, member values, primaryGroupToken) and the members
+	// (uid, primaryGroupID) a change is planned from; a member without a DN
+	// is kept as given.
+	[[nodiscard]] auto membership_state(std::vector<std::string> groups, std::vector<member_subject> subjects)
+	  -> task<ldap::result<membership_context>>;
+	// The plan's modify requests, one per group, in order, each tried.
+	[[nodiscard]] auto apply_membership(const membership_plan &plan) -> task<std::vector<membership_outcome>>;
+
 	// The root DSE, and cn=Monitor's counters when they can be read.
 	[[nodiscard]] auto read_server_info() -> task<ldap::result<server_info>>;
 	// The subschema subentry's definitions, for browsing.
 	[[nodiscard]] auto read_schema() -> task<ldap::result<schema_catalog>>;
+
+	// Active Directory accounts (session_account.cpp): the entry's account
+	// attributes, the constructed ones included, its domain's policy (read
+	// once per domain) and whether the connection is encrypted.
+	[[nodiscard]] auto read_account(std::string_view dn) -> task<ldap::result<account_read>>;
+	[[nodiscard]] auto account_modify(std::string_view dn, account_change change) -> task<ldap::result<void>>;
+	// The bound identity's new password, for the binds of later connections.
+	void use_password(std::string password);
+
+	// What the bound identity may do on `dn` (session_rights.cpp): on Active
+	// Directory its constructed attributes, else the Get Effective Rights
+	// control on `attributes` when the root DSE lists it; unknown otherwise.
+	[[nodiscard]] auto read_rights(std::string_view dn, std::vector<std::string> attributes)
+	  -> task<ldap::result<entry_rights>>;
 
 	void close();
 
@@ -240,7 +291,8 @@ class session
 	  match_mode mode,
 	  std::stop_token stop,
 	  int size_limit,
-	  const page_token *from) -> task<ldap::result<search_hits>>;
+	  const page_token *from,
+	  const std::vector<std::string> &columns = {}) -> task<ldap::result<search_hits>>;
 
 	session();
 	class notices;
@@ -251,6 +303,10 @@ class session
 	std::vector<std::string> search_attributes_{};
 	bool active_directory_ = false;
 	std::shared_ptr<const directory_schema> schema_{};
+	// What the pool binds with, password included (use_password()).
+	std::shared_ptr<connect_params> credentials_{};
+	std::map<std::string, ad_policy, std::less<>> policies_{};// by domain DN
+	std::optional<std::string> authz_id_{};// the identity Get Effective Rights asks about, once known
 };
 
 template<class F>

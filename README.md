@@ -11,6 +11,9 @@ connection has its own tree, search and entry view. C++23 with the
 |---|---|
 | ![welcome](docs/screenshots/welcome.png) | ![connect](docs/screenshots/connect.png) |
 | ![search](docs/screenshots/search.png) | ![dark](docs/screenshots/browse-dark.png) |
+| ![results table](docs/screenshots/results-table.png) | ![reports](docs/screenshots/reports.png) |
+| ![AD report](docs/screenshots/report-ad.png) | ![ppolicy report](docs/screenshots/report-ppolicy.png) |
+| ![Ctrl+K palette and bookmarks](docs/screenshots/palette.png) | |
 
 - **Look**: a sidebar of open and saved connections with status dots, a header
   with the server, identity and a TLS badge, a resizable tree | entry split,
@@ -46,6 +49,48 @@ connection has its own tree, search and entry view. C++23 with the
   "Load more results" for the next page (Simple Paged Results).
   Results show the attribute that matched and the value with the match highlighted
   (ICU case folding); ↑↓ move, Enter or a click opens, double-click shows it in the tree.
+  **Filter tree** (a toggle by the search box, on by default): while a search is shown,
+  the Directory tab holds only the results, highlighted, and the path from their root
+  down to each, expanded; "Load more results" adds the next page there too. It is built
+  from the result DNs: no container is listed, however large (paged or VLV), and only the
+  ancestors the loaded tree does not know are read, one base-object read each, for their
+  icon. The usual keys and clicks work in it (a click opens the entry); clearing the
+  search or turning the toggle off brings the full tree back as it was, expansion and
+  selection included.
+- **Getting around**: each tab keeps the entries it showed: back and forward with
+  Alt+Left / Alt+Right, the mouse's back and forward buttons or the two arrows in the
+  header (the last 100; opening an entry from the middle drops what was ahead). Pending
+  edits ask first, as for any other entry. **Bookmarks**: the star by an entry's DN pins
+  it; a saved connection keeps its bookmarks in `profiles.conf` (a `bookmark=` line each),
+  an unsaved one until its tab closes. They are listed under the header's bookmark button
+  and in the sidebar, under the connections; a click opens the entry and shows it in the
+  tree. **Ctrl+K**: type a name or paste a DN; suggestions from the bookmarks, the
+  entries visited and every node of the tree loaded so far, best first (the name whole,
+  at its start, at a word's start, anywhere, then the DN; bookmarks and recent entries
+  win ties; Unicode case folding). A full DN nothing has loaded is offered as is. ↑↓ and
+  Enter open it, read even when the tree has not loaded it, and show it in the tree.
+- **Saved searches** (a saved connection's, in profiles.conf): "Save search" under the search
+  box names the search shown (its text, Contains / Starts with, base and scope); the saved ones
+  are chips there, a click runs one, right-click renames or deletes it.
+- **Results table** ("List | Table" above the results): a Name column and attribute columns
+  picked with "Columns" (the attributes of the results and of the entry open first, then the
+  schema's, or any name typed), × on a header removes one; a click on a header sorts (text by
+  the locale's collation with ICU, integers and GeneralizedTimes by value, empty cells last),
+  again for descending, a third time for the server's order. Values read as in the entry view
+  (dates, FILETIMEs, flags). The columns and the view are kept per saved connection; the
+  columns are asked for with the search, a new one reads the results again. A page of more
+  results only inserts its rows. Export of the search results in table view writes those
+  columns, in that order (CSV), or an LDIF of those attributes.
+- **Reports** (header, "Reports"): ready-made searches for the server's kind, shown in the
+  results table and exported from there. Active Directory: disabled accounts, locked out
+  (msDS-User-Account-Control-Computed), never logged on, not logged on for N days
+  (lastLogonTimestamp as a FILETIME), passwords expired or expiring within N days
+  (msDS-UserPasswordExpiryTimeComputed, so fine-grained policies count), password never
+  expires, empty groups, adminCount=1; the flags with LDAP_MATCHING_RULE_BIT_AND. OpenLDAP and
+  others: ppolicy locked accounts (pwdAccountLockedTime), passwords expired or expiring within
+  N days (pwdChangedTime plus the pwdMaxAge of the entry's pwdPolicySubentry or the default
+  policy, when the pwdPolicy entries can be read), empty groups (groupOfNames,
+  groupOfUniqueNames, posixGroup); the ppolicy ones only when the schema has its attributes.
 - **Entry**: name, DN and objectClass chips; attributes in Identity, Contact,
   Membership, Security and Other sections, operational ones (`+`) in a collapsed
   section; a name filter; long values cut to one line with the full text on click;
@@ -74,6 +119,29 @@ connection has its own tree, search and entry view. C++23 with the
   a rename, move, delete or new entry, closing the tab, quitting) asks first:
   Apply, Discard or Cancel.
   Binary values (jpegPhoto, certificates) from a file, with a preview.
+- **Your rights** on the entry, in its header ("Read only", "Can edit 12 attributes ·
+  create children · delete"; a click lists the writable attributes, the child classes
+  you can create and whether delete, rename / move, permissions and ownership are allowed).
+  On Active Directory from allowedAttributesEffective, allowedChildClassesEffective and
+  sDRightsEffective (asked for by name); elsewhere with the Get Effective Rights control
+  (1.3.6.1.4.1.42.2.27.9.5.2, authzId `dn:` + the bind DN or the Who am I? answer, not
+  critical) when the root DSE lists it: entryLevelRights and attributeLevelRights for the
+  entry's attributes and those its classes allow (389-DS). Edit mode then locks what you
+  can't write ("You can't change this attribute"), "Add attribute" offers only writable
+  ones (on AD, without a schema read, the writable ones themselves), New entry offers only
+  the allowed child classes, and Delete, Rename and Move are disabled with the reason when
+  refused. Without either source: "Rights unknown", and editing works as before.
+- **Group membership**, in edit mode, from the Members / Member of view: "Add to group…" on
+  any entry and "Add members…" on a group open a picker that searches as you type (groups
+  only, or any entry), several at once; × on a direct row removes that membership ("via"
+  and nested rows belong to the group in between). Each change is shown before it is sent,
+  one modify per group: member (groupOfNames, Active Directory's group), uniqueMember
+  (the stored value, `#'…'B` included) or memberUid by the entry's uid (posixGroup).
+  Already a member, no longer one, no uid, an Active Directory primary group
+  (primaryGroupID, not member) are noted and skipped; removing a groupOfNames' last member
+  warns first. Then a line per group (done, note, or why it failed: access rights, the
+  required member...) and both views read again. Changing a group's members asks first
+  about its pending edits.
 - **Export** (header, or right-click a tree node): the entry, the entry and everything
   below it (parents first, every page) or the search results, as LDIF (RFC 2849:
   base64 for binary and any non-ASCII value, lines folded at 76 columns) or CSV
@@ -84,7 +152,25 @@ connection has its own tree, search and entry view. C++23 with the
   checks each record against the server and the file's earlier records without
   writing, then Apply with a result per record, stopping at the first error or not.
 - **Set password…** with the Password Modify operation (RFC 3062), typed or generated
-  by the server; userPassword is never written through a modify.
+  by the server; userPassword is never written through a modify. On Active Directory,
+  through unicodePwd instead (below).
+- **Active Directory accounts** (users, and computers where it applies): the state as
+  chips in the entry header: Enabled / Disabled, Locked out (until when, from
+  msDS-User-Account-Control-Computed, else lockoutTime and the domain's lockoutDuration),
+  Account expired, Password expired / expires in 12 days · date / never expires
+  (msDS-UserPasswordExpiryTimeComputed, else pwdLastSet + the domain's maxPwdAge, and
+  DONT_EXPIRE_PASSWD), Must change password at next logon (pwdLastSet = 0). In edit
+  mode: Unlock (lockoutTime 0), Enable / Disable (ACCOUNTDISABLE toggled, asserting the
+  userAccountControl read), "User must change password at next logon" (pwdLastSet 0 / -1).
+  Set password… either resets (unicodePwd replaced with the quoted UTF-16LE password:
+  typed twice, or generated, shown once with copy; optionally "must change at next logon")
+  or changes the account's own password without any reset right (the old value deleted
+  and the new one added in one request; offered first when the entry is the connection's
+  identity). Both need an encrypted connection (LDAPS, StartTLS or a SASL confidentiality
+  layer): otherwise the dialog says so. After an own change the open connection binds
+  with the new password, and a saved connection that remembers it is updated on request.
+  AD's refusals in words (password policy 0000052D, wrong current password 00000056,
+  insufficient rights, not encrypted); the entry is read again afterwards.
 - **New entry…** (header, or right-click a tree node): Person, Group or Organizational
   unit templates, or any structural class plus auxiliaries; required attributes first,
   optional ones on demand, the DN built live under the parent.
@@ -128,8 +214,14 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/directory_schema.*`, `src/edit.*`: schema rules, pending edits and the modify they make, templates
 - `src/ldif.*`: LDIF read and written (content and change records), CSV export
 - `src/values.*`: what a value means: DN links, times, certificates, AD decoders
+- `src/rights.*`: effective rights parsed (AD's constructed attributes, Get Effective Rights) and checked against the schema's MUST/MAY; `src/session_rights.cpp`: their read; `src/app_rights.cpp`, `ui/rights.slint`: the indicator, its popover, edit mode's locks
+- `src/ad_account.*`: AD account state from its attributes, the modifications of the account actions and passwords (unicodePwd), AD's errors in words; `src/session_account.cpp`: their reads
 - `src/groups.*`: nested members and memberships, cycle-safe; `src/session_groups.cpp`: their lookups
+- `src/membership.*`: membership changes: the attribute and value per group class, the modify per group, notes and result; `src/session_membership.cpp`: the pickers' search, the reads and modifies
 - `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight; the RFC 4512 description parser
+- `src/tree_filter.*`: the tree filtered to the search results and their ancestors; `src/app_filter.cpp`: its glue
+- `src/nav.*`: back and forward (the history of a tab, capped), bookmarks, the palette's matching and ranking; `src/app_nav.cpp` and `ui/nav.slint`: their glue and UI
+- `src/saved_search.*`: saved searches and the table's columns in profiles.conf; `src/results_table.*`: the results table's cells, locale-aware sort, column choices and export; `src/reports.*`: the reports' filters (bit filters, FILETIME and GeneralizedTime math) and the checks on what they return; `src/session_reports.cpp`: the ppolicy reads; `src/app_table.cpp`, `src/app_reports.cpp`: their glue
 - `src/compare.*`: entries keyed by relative DN, values by equality rule, attribute and subtree diffs
 - `src/schema_catalog.*`: the schema browser's model; `src/server_info.*`: root DSE and cn=Monitor, OID names; `src/session_info.cpp`: their reads
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
@@ -139,9 +231,9 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/runtime.*`: the one io_context and I/O thread every session and live feed runs on
 - `src/profiles.*`, `src/secret_store*`: saved connections and the keyring
 - `src/worker.*`: a thread that runs jobs one at a time (the keyring's)
-- `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`, `src/app_info.cpp`, `src/app_compare.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import, the schema and server pages, the compare page; `src/main.cpp`: options
+- `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`, `src/app_info.cpp`, `src/app_compare.cpp`, `src/app_membership.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import, the schema and server pages, the compare page, membership changes; `src/main.cpp`: options
 - `src/dump.*`: `--dump`; `src/screenshot.*`: offscreen rendering for `--screenshot`
-- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/compare.slint`: the compare page; `ui/theme.slint`: colour, spacing and type tokens, icons;
+- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/compare.slint`: the compare page; `ui/membership.slint`: the membership picker and dialog; `ui/account.slint`: AD account chips, actions and password dialog (glue in `src/app_account.cpp`); `ui/results_table.slint`, `ui/saved_searches.slint`, `ui/reports.slint`: the results table and column picker, the saved searches, the Reports page; `ui/theme.slint`: colour, spacing and type tokens, icons;
   `ui/widgets.slint`: buttons, fields, segmented control, avatar, banner...
 - `ui/icons/` (Lucide, ISC) and `ui/fonts/` (Inter and JetBrains Mono, SIL OFL 1.1),
   each with its licence file
@@ -202,8 +294,46 @@ The script checks every import with `dumpbin`, refuses Debug builds and Debug ru
 and starts the packaged exe once headless (`--screenshot`). `-Test` also builds the
 tests and runs ctest first; `-CoroLdapSourceDir <path>` builds a local coro-ldap
 (`FETCHCONTENT_SOURCE_DIR_CORO_LDAP`) instead of fetching v0.3.0; `-SkipSmokeTest`,
-`-Clean`, `-VsInstallDir` and `-BuildDir` adjust the rest. The
-executables are not signed: endpoint protection may block them outside an allowed folder.
+`-Clean`, `-VsInstallDir` and `-BuildDir` adjust the rest.
+
+#### Code signing
+
+Without `-Sign` the executables are not signed. With it, the script Authenticode-signs the
+packaged `coro-ldap-browser.exe` (both flavours) and, in the `dlls` flavour, our own DLLs
+(`jhetz_ldap*`, `boost_capy*`, `boost_corosio*`; third-party DLLs are left alone, and a DLL
+that already has a valid signature is skipped). It uses `signtool.exe` from the Windows SDK
+(installed with Visual Studio's C++ workload), a SHA-256 file digest and an RFC 3161
+timestamp, signs before the smoke test and the zip, and fails the package unless
+`signtool verify /pa` accepts every signed file.
+
+```powershell
+# a certificate in Cert:\CurrentUser\My or Cert:\LocalMachine\My (also hardware tokens / EV)
+pwsh -File scripts/package-windows.ps1 -Flavor dlls -Sign -CertThumbprint <sha1-thumbprint>
+
+# a .pfx file: the password is read from this variable only, never a parameter, never printed
+$env:CORO_LDAP_BROWSER_PFX_PASSWORD = '...'
+pwsh -File scripts/package-windows.ps1 -Flavor static -Sign -PfxPath C:\keys\codesign.pfx
+```
+
+`-TimestampUrl` replaces the default `http://timestamp.digicert.com` (any RFC 3161 server;
+needs network access). `-AllowUntrustedRoot` is for testing with a self-signed certificate
+(`New-SelfSignedCertificate -Type CodeSigningCert -CertStoreLocation Cert:\CurrentUser\My`):
+it only checks each file carries an intact, timestamped signature by that certificate whose
+chain fails on nothing but the untrusted root. Never ship such a build.
+
+Certificates that work: a code-signing certificate (EKU "Code Signing") from a public CA,
+either **OV** (organisation validated) or **EV** (extended validation, on a hardware token
+or cloud HSM), or **Azure Trusted Signing** (Microsoft's managed service; sign with its
+signtool dlib instead of this script's certificate options). EV and Azure Trusted Signing
+build SmartScreen reputation fastest; an OV-signed build starts with little reputation that
+grows with downloads. A self-signed certificate is trusted by nobody else.
+
+Signing helps but does not guarantee that Bitdefender or another antivirus will not flag
+or block a new build: heuristics and reputation still apply to every new binary. In a
+managed Bitdefender GravityZone environment the reliable path is to submit the file to
+Bitdefender as a false positive and/or have the administrator allow-list it, preferably
+by its signing certificate (so later builds signed with the same certificate are allowed
+too) rather than by file hash or folder.
 
 ## Run
 
@@ -218,7 +348,11 @@ Options: `URL`, `-D binddn`, `-w password`, `-Y EXTERNAL|SCRAM-SHA-256|GSSAPI`,
 `-U user`, `-b base`, `-Z` (StartTLS), `--allow-cleartext`, `--insecure`,
 `--ca file`, `--cert file`, `--key file`, `--name tab`, `--profiles file`,
 `--connect`, `--dump`, `--dark`, and `--screenshot file.ppm [--scene
-welcome|connect|browse|search|edit|new-entry|delete] [--select dn] [--search text]` (renders offscreen;
+welcome|connect|browse|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|ad-rights|palette|results-table|reports|report] [--select dn] [--search text]` (renders offscreen;
+`palette`: --select and its parent bookmarked, then Ctrl+K with --search typed;
+`ad-account`, `ad-password` and `ad-rights` show a made-up Active Directory user, without a server,
+`ad-rights` with a helpdesk's rights on it: attributes locked in edit mode, the rights popover open;
+`results-table` the search for --search as a table; `report` runs the report whose title has --search;
 `tests/run_test_server.sh tests/screenshots.sh` makes `docs/screenshots/`).
 
 ## Tests

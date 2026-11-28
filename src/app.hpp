@@ -10,6 +10,7 @@
 #include "connect_params.hpp"
 #include "ldif.hpp"
 #include "live_feed.hpp"
+#include "nav.hpp"
 #include "profiles.hpp"
 #include "cert_store.hpp"
 #include "secret_store.hpp"
@@ -21,9 +22,11 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace browser {
@@ -53,6 +56,11 @@ class app
 	void set_search_text(std::string_view text);
 	// The welcome page, as with no connection open.
 	void show_welcome();
+	// An Active Directory user in a tab of its own, without a server (--screenshot).
+	void show_account_demo();
+	// The active tab's entry given made-up Active Directory rights (--screenshot):
+	// some attributes locked, `tip`'s tooltip shown.
+	void show_rights_demo(std::string_view tip);
 	// The window's close button: asks first about pending edits.
 	[[nodiscard]] auto close_requested() -> slint::CloseRequestResponse;
 
@@ -105,6 +113,104 @@ class app
 	// Reloads `parent`'s children in the tree, then shows `dn` there.
 	void refresh_and_reveal(const std::shared_ptr<tab> &t, const std::string &parent, const std::string &dn);
 	void narrow_search(tab &t, const std::string &dn);
+
+	// app_membership.cpp: group membership changes, in edit mode.
+	void connect_membership_callbacks();
+	// "Add to group…" (an entry) or "Add members…" (a group): the picker.
+	void open_membership_picker(const std::shared_ptr<tab> &t);
+	// A direct row's × in the groups view: that membership, confirmed first.
+	void open_membership_removal(const std::shared_ptr<tab> &t, std::string dn, std::string title);
+	void search_membership(const std::shared_ptr<tab> &t, bool typed);
+	void push_membership_choices();
+	// Reads the groups and members, then shows the plan to confirm.
+	void review_membership(const std::shared_ptr<tab> &t);
+	void run_membership(const std::shared_ptr<tab> &t);
+	// app_account.cpp: Active Directory account state, actions and passwords.
+	void connect_account_callbacks();
+	// The selected entry's account state, read when it is an AD account.
+	void load_account(const std::shared_ptr<tab> &t);
+	void push_account(const tab &t);
+	void run_account_change(const std::shared_ptr<tab> &t, account_action action, account_change change);
+	// The entry read again after an account change (only its state while edits are pending).
+	void refresh_account_entry(const std::shared_ptr<tab> &t);
+	void open_account_password(const tab &t);
+	void clear_account_dialog();
+	void submit_account_password(const std::shared_ptr<tab> &t);
+	// The saved connection's remembered password replaced with the changed one.
+	void update_saved_password(const std::shared_ptr<tab> &t);
+
+	// app_nav.cpp: back and forward, bookmarks, the Ctrl+K palette.
+	void connect_nav_callbacks();
+	void push_nav(const tab &t);
+	// `dn` selected in t: a step of its history (none for a back or forward step).
+	void visited(tab &t, const std::string &dn);
+	// Back (-1) or forward (1), once pending edits are settled.
+	void step_history(const std::shared_ptr<tab> &t, int step);
+	// The saved connection's bookmarks (by the tab's title), else the tab's own.
+	[[nodiscard]] auto bookmarks_of(tab &t) -> std::vector<std::string> &;
+	[[nodiscard]] auto bookmarks_of(const tab &t) const -> const std::vector<std::string> &;
+	[[nodiscard]] auto saved_profile(const tab &t) const -> const profile *;
+	void save_bookmarks(tab &t);
+	void open_palette(const std::shared_ptr<tab> &t);
+	void match_palette();
+	// Opens `dn` (read even when the tree has not loaded it) and shows it in the tree.
+	void go_to(const std::shared_ptr<tab> &t, const std::string &dn);
+
+	// app_rights.cpp: what the bound identity may do on the entry shown.
+	// Read after the entry; unknown (and today's behaviour) without AD or the control.
+	void load_rights(const std::shared_ptr<tab> &t);
+	void push_rights(const tab &t);
+	// The tab's edit locks what its rights refuse.
+	static void attach_rights(tab &t);
+	// The new-entry dialog's classes of `kind` below `parent`: the schema's,
+	// only those the rights allow as children when known.
+	[[nodiscard]] static auto new_entry_classes(const tab &t, const std::string &parent, ldap::object_class_kind kind)
+	  -> std::vector<std::string>;
+	// Why `action` ("delete", "rename", "move", "create") on `dn` is refused; empty when not known to be.
+	[[nodiscard]] static auto rights_refusal(const tab &t, const std::string &dn, std::string_view action) -> std::string;
+	// The new-entry dialog's note when its classes may not be created below its parent.
+	void check_new_entry_rights(const tab &t, const std::vector<std::string> &classes);
+
+	// app_table.cpp: the Results tab as a table, saved searches.
+	void connect_table_callbacks();
+	// The table, its columns and the saved searches, for the tab shown.
+	void push_table(tab &t);
+	// New results (`append`: the next page), already through prepare_hits().
+	void table_results(tab &t, const std::vector<search_hit> &hits, bool append);
+	// The results are gone (and the report with them).
+	void clear_table(tab &t);
+	// A search's hits, read with `requested`: a report's checks, then the
+	// cells in the order of the columns shown.
+	void prepare_hits(tab &t, std::vector<search_hit> &hits, const std::vector<std::string> &requested);
+	// The results of a query run from here (a report, or the search again
+	// with new columns), as search() shows them.
+	void show_query_results(const std::shared_ptr<tab> &t,
+	  int query,
+	  ldap::result<search_hits> hits,
+	  const std::vector<std::string> &requested);
+	// The search or report shown, again (a column added).
+	void requery(const std::shared_ptr<tab> &t);
+	// Writes the results as the table shows them (columns, order); false when
+	// the Results tab is not a table.
+	[[nodiscard]] auto export_table(tab &t, const std::string &path, bool csv) -> bool;
+	void push_table_rows(tab &t, bool reset);
+	void push_table_columns(const tab &t);
+	void push_column_choices(tab &t);
+	void toggle_column(const std::shared_ptr<tab> &t, const std::string &name);
+	void remove_column(const std::shared_ptr<tab> &t, int index);
+	void save_table_settings(tab &t);
+	// The saved connection of the tab (by its title), else none.
+	[[nodiscard]] auto saved_profile(const tab &t) -> profile *;
+	void push_saved_searches(const tab &t);
+	void confirm_saved_search(const std::shared_ptr<tab> &t);
+	void run_saved_search(const std::shared_ptr<tab> &t, int index);
+	void delete_saved_search(const std::shared_ptr<tab> &t, int index);
+	// app_reports.cpp: the Reports page.
+	void connect_report_callbacks();
+	void push_reports(const tab &t);
+	// What the server is (Active Directory, its schema), read once.
+	void read_server_kind(const std::shared_ptr<tab> &t);
+	void run_report(const std::shared_ptr<tab> &t, int index, const std::string &days);
 
 	// app_io.cpp: LDIF and CSV export, LDIF import.
 	void connect_io_callbacks();
@@ -169,6 +275,23 @@ class app
 	void push_results(tab &t, const std::vector<search_hit> &hits, bool append);
 	void select(const std::shared_ptr<tab> &t, const std::string &dn);
 	void continue_reveal(const std::shared_ptr<tab> &t);
+
+	// app_filter.cpp: the Directory tree filtered to the search results.
+	// The rows shown: the filtered tree's while it is on, else the full one's.
+	[[nodiscard]] static auto tree_rows(const tab &t) -> std::vector<tree_row>;
+	void push_filter(const tab &t);
+	// New results (`append`: the next page): the filtered tree built or
+	// grown when the toggle is on.
+	void filter_results(const std::shared_ptr<tab> &t, const std::vector<search_hit> &hits, bool append);
+	// The toggle changed: the filter on, from the results shown, or off.
+	void filter_toggled(const std::shared_ptr<tab> &t);
+	// Back to the full tree; `restore`: and to the entry selected before.
+	void leave_filter(const std::shared_ptr<tab> &t, bool restore);
+	// Reads the kind of the filtered tree's ancestors it only guessed.
+	void read_ancestors(const std::shared_ptr<tab> &t, std::vector<std::string> dns);
+	// reveal_target in the filtered tree: selected there (true), else the
+	// filter turned off for the full tree to show it (false).
+	[[nodiscard]] auto reveal_filtered(const std::shared_ptr<tab> &t) -> bool;
 	void tree_key(const std::shared_ptr<tab> &t, std::string_view key);
 	void refresh(const std::shared_ptr<tab> &t);
 	void close_tab(std::size_t index);
@@ -255,6 +378,21 @@ class app
 	std::vector<std::string> delete_list_{};
 	// The restore dialog: the memberships to re-add, and whether each is chosen.
 	std::vector<std::pair<lost_membership, bool>> restore_groups_{};
+	// The membership dialog: what is added or removed, and the plan confirmed.
+	struct membership_dialog
+	{
+		membership_op op = membership_op::add;
+		membership_side side = membership_side::entry;
+		std::string entry{};// the selected entry: the member, or the group
+		std::string entry_title{};
+		std::vector<search_hit> results{};
+		std::vector<std::pair<std::string, std::string>> chosen{};// DN (empty: a memberUid alone), title
+		std::vector<std::string> present{};// dn_key of the groups it is in, or of the members
+		std::optional<membership_plan> plan{};
+		int generation = 0;// one per dialog opened: older answers are dropped
+		int query = 0;
+		std::stop_source stop{};
+	} membership_;
 	// The "unsaved" dialog: whose edits, and what to do once they are settled.
 	std::weak_ptr<tab> guarded_{};
 	std::function<void(const std::shared_ptr<tab> &)> after_guard_{};
@@ -262,6 +400,14 @@ class app
 	std::vector<ldif_record> import_records_{};
 	std::shared_ptr<slint::VectorModel<ImportRow>> import_model_ = std::make_shared<slint::VectorModel<ImportRow>>();
 	int import_generation_ = 0;
+	// The palette: what it matches, read when it opens.
+	std::vector<palette_candidate> palette_candidates_{};
+	std::vector<palette_hit> palette_hits_{};
+	std::shared_ptr<slint::VectorModel<NavBookmark>> bookmark_model_ = std::make_shared<slint::VectorModel<NavBookmark>>();
+	std::shared_ptr<slint::VectorModel<PaletteRow>> palette_model_ = std::make_shared<slint::VectorModel<PaletteRow>>();
+	// The password dialog: the identity's changed password, until the user
+	// says whether the saved connection keeps it.
+	std::string saved_password_{};
 	// Touched only on secrets_worker_.
 	std::unique_ptr<secret_store> secrets_;
 	int secret_jobs_ = 0;

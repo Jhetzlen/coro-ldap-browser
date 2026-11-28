@@ -11,8 +11,22 @@ import { EditActions, PendingPanel, Dialogs, AttributeEditor } from "editing.sli
 import { LivePane } from "live.slint";
 import { SchemaPage, ServerPage } from "server.slint";
 import { ComparePage } from "compare.slint";
+import { MemberRemove, MembershipBar } from "membership.slint";
+export { Membership, MemberChoice, PlanLine } from "membership.slint";
+import { Account, AccountChip, AccountChips, AccountActions } from "account.slint";
+import { Nav, NavKeys, HistoryButtons, BookmarksButton, StarButton, SidebarBookmarks, CommandPalette } from "nav.slint";
+export { Nav, NavBookmark, PaletteRow } from "nav.slint";
+import { Rights, RightsAction, RightsBadge, RightsRefusal } from "rights.slint";
 
 export { Theme, Browser, Clipboard, ConnectionInfo, DropChoice, ProfileCard, TreeRow, AttrRow, ResultRow, FormErrors, DiffRow, NewField, Choice, ImportRow, GroupRow, SchemaItem, SchemaField, SchemaInfo, InfoRow, InfoSection, CompareRow, AttributeDiff }
+export { Account, AccountChip }
+export { Rights, RightsAction }
+import { ResultsTable, ResultsTableView, ResultsToolbar } from "results_table.slint";
+export { ResultsTable, TableColumn, TableRow } from "results_table.slint";
+import { SavedSearches, SavedSearchBar } from "saved_searches.slint";
+export { SavedSearches, SavedSearchItem } from "saved_searches.slint";
+import { ReportsPage } from "reports.slint";
+export { Reports, ReportItem } from "reports.slint";
 
 // ---------------------------------------------------------------- sidebar
 
@@ -182,6 +196,7 @@ component Sidebar inherits Rectangle {
                 }
             }
         }
+        if Browser.page == 2 && Nav.bookmarks.length > 0: SidebarBookmarks { }
         Rectangle {
             vertical-stretch: 1;
         }
@@ -869,10 +884,84 @@ component SecurityBadge inherits Chip {
     fill: security == 1 ? Theme.success-soft : security == 2 ? Theme.hover : Theme.warning-soft;
 }
 
+// The header's Export, Import and New entry, behind one button in a narrow window.
+component MoreItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    callback clicked();
+    height: 32px;
+    border-radius: Theme.radius-sm;
+    background: area.has-hover ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            source: root.icon;
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.text-sm;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component MoreActions inherits Rectangle {
+    width: 32px;
+    height: 32px;
+    IconButton {
+        size: 32px;
+        icon: Icons.more;
+        clicked => { popup.show(); }
+    }
+    popup := PopupWindow {
+        x: root.width - 200px;
+        y: root.height + 6px;
+        width: 200px;
+        Rectangle {
+            border-radius: Theme.radius-md;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #10182828;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 1px;
+                MoreItem {
+                    icon: Icons.download;
+                    text: "Export";
+                    clicked => { Browser.open-dialog("export", ""); }
+                }
+                MoreItem {
+                    icon: Icons.upload;
+                    text: "Import";
+                    clicked => { Browser.open-dialog("import", ""); }
+                }
+                MoreItem {
+                    icon: Icons.file-plus;
+                    text: "New entry";
+                    clicked => { Browser.open-dialog("new-entry", ""); }
+                }
+            }
+        }
+    }
+}
+
 component Header inherits Rectangle {
     in property <ConnectionInfo> info;
-    // From the window's width: secondary actions as icons (compact), then
-    // Edit too and tighter spacing (narrow), so the header never overflows.
+    // From the window's width: secondary actions as icons, the TLS badge as
+    // its icon and tighter tabs (compact), then Edit as an icon, Export, Import
+    // and New entry behind one button, tighter spacing (narrow), so the header
+    // never overflows.
     in property <bool> compact;
     in property <bool> narrow;
     background: Theme.surface;
@@ -913,7 +1002,7 @@ component Header inherits Rectangle {
                     SecurityBadge {
                         y: (parent.height - self.height) / 2;
                         security: root.info.security;
-                        icon-only: root.narrow;
+                        icon-only: root.compact;
                         upgrading: root.info.busy && Browser.upgrading;
                         upgrade => { Browser.upgrade-tls(); }
                     }
@@ -931,11 +1020,13 @@ component Header inherits Rectangle {
             Segmented {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
-                options: ["Browse", "Schema", "Server", "Compare"];
+                options: ["Browse", "Schema", "Server", "Compare", "Reports"];
+                item-padding: root.narrow ? 12px : root.compact ? 16px : 24px;
                 current <=> Browser.view;
                 changed => { Browser.view-changed(); }
             }
-            if Browser.editing: Chip {
+            // Narrow: the accent bar and the Done button say it.
+            if Browser.editing && !root.narrow: Chip {
                 y: (parent.height - self.height) / 2;
                 text: "Editing";
                 has-icon: true;
@@ -943,13 +1034,19 @@ component Header inherits Rectangle {
                 tint: Theme.accent;
                 fill: Theme.accent-soft;
             }
+            if Browser.view == 0: HistoryButtons {
+                y: (parent.height - self.height) / 2;
+            }
+            if Browser.view == 0: BookmarksButton {
+                y: (parent.height - self.height) / 2;
+            }
             IconButton {
                 y: (parent.height - self.height) / 2;
                 size: 32px;
                 icon: Icons.refresh;
                 clicked => { Browser.refresh(); }
             }
-            if Browser.view == 0: Button {
+            if Browser.view == 0 && !root.narrow: Button {
                 y: (parent.height - self.height) / 2;
                 text: root.compact ? "" : "Export";
                 kind: "ghost";
@@ -957,7 +1054,7 @@ component Header inherits Rectangle {
                 icon: Icons.download;
                 clicked => { Browser.open-dialog("export", ""); }
             }
-            if Browser.view == 0: Button {
+            if Browser.view == 0 && !root.narrow: Button {
                 y: (parent.height - self.height) / 2;
                 text: root.compact ? "" : "Import";
                 kind: "ghost";
@@ -965,13 +1062,16 @@ component Header inherits Rectangle {
                 icon: Icons.upload;
                 clicked => { Browser.open-dialog("import", ""); }
             }
-            if Browser.view == 0: Button {
+            if Browser.view == 0 && !root.narrow: Button {
                 y: (parent.height - self.height) / 2;
                 text: root.compact ? "" : "New entry";
                 kind: "ghost";
                 has-icon: true;
                 icon: Icons.file-plus;
                 clicked => { Browser.open-dialog("new-entry", ""); }
+            }
+            if Browser.view == 0 && root.narrow: MoreActions {
+                y: (parent.height - self.height) / 2;
             }
             if Browser.view == 0: Button {
                 y: (parent.height - self.height) / 2;
@@ -1043,6 +1143,7 @@ component Header inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
                 options: ["Contains", "Starts with"];
+                item-padding: root.narrow ? 12px : 24px;
                 current <=> Browser.search-mode;
                 changed => { Browser.run-search(true); }
             }
@@ -1050,10 +1151,18 @@ component Header inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
                 options: ["Base", "One level", "Subtree"];
+                item-padding: root.narrow ? 12px : 24px;
                 current <=> Browser.search-scope;
                 changed => { Browser.run-search(true); }
             }
+            Checkbox {
+                y: (parent.height - self.height) / 2;
+                text: "Filter tree";
+                checked <=> Browser.filter-tree;
+                toggled => { Browser.filter-tree-toggled(); }
+            }
         }
+        if Browser.view == 0 && SavedSearches.available && (SavedSearches.items.length > 0 || SavedSearches.can-save || SavedSearches.editing != -2): SavedSearchBar { }
     }
     Rectangle {
         y: parent.height - 1px;
@@ -1096,6 +1205,34 @@ component MoreItem inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
+        }
+    }
+}
+
+// A search result's label in the filtered tree, highlighted as in the results.
+component TreeMatch inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> selected;
+    horizontal-stretch: 1;
+    alignment: start;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 20px;
+        min-width: 24px;
+        preferred-width: label.preferred-width + 8px;
+        max-width: label.preferred-width + 8px;
+        horizontal-stretch: 1;
+        border-radius: 3px;
+        background: Theme.warning.with-alpha(Theme.dark ? 0.3 : 0.22);
+        label := Text {
+            x: 4px;
+            width: parent.width - 8px;
+            text: root.text;
+            font-size: Theme.text-md;
+            font-weight: 600;
+            color: root.selected ? Theme.accent : Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
         }
     }
 }
@@ -1145,6 +1282,7 @@ component TreeItem inherits Rectangle {
         area := TouchArea {
             clicked => { root.select(); }
             double-clicked => { root.toggle(); }
+            pointer-event(event) => { Nav.pointer(event); }
         }
         HorizontalLayout {
             padding-left: 6px + root.node.depth * 18px;
@@ -1174,14 +1312,18 @@ component TreeItem inherits Rectangle {
             Rectangle {
                 width: 4px;
             }
-            Text {
+            if !root.node.match: Text {
                 text: root.node.label;
                 font-size: Theme.text-md;
                 font-weight: root.selected ? 600 : 400;
-                color: root.selected ? Theme.accent : Theme.text;
+                color: root.selected ? Theme.accent : Browser.tree-filtered ? Theme.text-secondary : Theme.text;
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
+            }
+            if root.node.match: TreeMatch {
+                text: root.node.label;
+                selected: root.selected;
             }
         }
     }
@@ -1199,6 +1341,7 @@ component ResultItem inherits Rectangle {
     area := TouchArea {
         clicked => { Browser.select-result(root.item.dn); }
         double-clicked => { Browser.reveal(root.item.dn); }
+        pointer-event(event) => { Nav.pointer(event); }
     }
     HorizontalLayout {
         padding-left: 8px;
@@ -1340,15 +1483,18 @@ component NavigatorPane inherits Card {
                 }
             }
             if Browser.tree.length == 0: EmptyState {
-                icon: Icons.folder;
-                title: "No entries";
-                hint: "This server shows nothing here.";
+                icon: Browser.tree-filtered ? Icons.search : Icons.folder;
+                title: Browser.tree-filtered ? "No matching entries" : "No entries";
+                hint: Browser.tree-filtered ? "Nothing in the tree matches the search. Turn \"Filter tree\" off to see it all." : "This server shows nothing here.";
             }
         }
         if Browser.left-tab == 1: Rectangle {
             vertical-stretch: 1;
             VerticalLayout {
                 spacing: 6px;
+                if Browser.searched || ResultsTable.report != "": ResultsToolbar {
+                    narrow: root.width < 400px;
+                }
                 if Browser.search-note != "": Chip {
                     text: Browser.search-note;
                     tint: Theme.warning;
@@ -1356,7 +1502,10 @@ component NavigatorPane inherits Card {
                     has-icon: true;
                     icon: Icons.info;
                 }
-                ListView {
+                if ResultsTable.view == 1 && Browser.results.length > 0: ResultsTableView {
+                    vertical-stretch: 1;
+                }
+                if ResultsTable.view == 0 || Browser.results.length == 0: ListView {
                     for row[i] in Browser.results: ResultItem {
                         item: row;
                         selected: row.dn == Browser.selected-dn;
@@ -1395,6 +1544,7 @@ component AttributeItem inherits Rectangle {
     border-radius: Theme.radius-sm;
     area := TouchArea {
         mouse-cursor: root.item.header && root.item.name != "Operational" ? MouseCursor.default : MouseCursor.pointer;
+        pointer-event(event) => { Nav.pointer(event); }
         clicked => {
             if root.item.header {
                 Browser.section-toggled(root.item.name);
@@ -1510,6 +1660,7 @@ component GroupItem inherits Rectangle {
     background: selected ? Theme.accent-soft : area.has-hover && root.item.dn != "" ? Theme.hover : transparent;
     area := TouchArea {
         mouse-cursor: root.item.dn != "" ? MouseCursor.pointer : MouseCursor.default;
+        pointer-event(event) => { Nav.pointer(event); }
         clicked => {
             if root.item.dn != "" {
                 Browser.open-dn(root.item.dn);
@@ -1581,12 +1732,17 @@ component GroupItem inherits Rectangle {
             tint: Theme.danger;
             fill: Theme.danger-soft;
         }
+        if Browser.editing && Browser.can-edit: MemberRemove {
+            item: root.item;
+        }
     }
 }
 
 component EntryCard inherits Card {
     property <int> value-index: -1;
     property <bool> show-base64;
+    // The Members / Member of view; in edit mode too, where it changes memberships.
+    property <bool> show-groups: Browser.entry-view == 1 && !(Browser.editing && Browser.entry-deleted);
     drop-shadow-blur: 0px;
     if Browser.selected-dn == "": EmptyState {
         icon: Icons.entry;
@@ -1654,6 +1810,7 @@ component EntryCard inherits Card {
                         icon: Icons.copy;
                         clicked => { Clipboard.copy(Browser.selected-dn); }
                     }
+                    if !Browser.entry-deleted: StarButton { }
                     Rectangle {
                         horizontal-stretch: 1;
                     }
@@ -1666,7 +1823,9 @@ component EntryCard inherits Card {
                         tint: i == 0 ? Theme.accent : Theme.text-secondary;
                         fill: i == 0 ? Theme.accent-soft : Theme.hover;
                     }
+                    if Rights.shown && !Browser.entry-deleted: RightsBadge { }
                 }
+                if Account.applies && !Browser.entry-deleted: AccountChips { }
             }
             if !Browser.editing && !Browser.entry-deleted: Button {
                 y: 0px;
@@ -1713,20 +1872,22 @@ component EntryCard inherits Card {
             }
         }
         if Browser.editing && Browser.can-edit: EditActions { }
+        if Browser.editing && Browser.can-edit && (Rights.delete-refused != "" || Rights.rename-refused != ""): RightsRefusal { }
+        if Browser.editing && Browser.can-edit && Account.applies && !Browser.entry-deleted: AccountActions { }
         Rectangle {
             height: 1px;
             background: Theme.border;
         }
         HorizontalLayout {
             spacing: 10px;
-            if Browser.editing || Browser.entry-deleted: Text {
+            if Browser.entry-deleted: Text {
                 text: "Attributes";
                 font-size: Theme.text-lg;
                 font-weight: 600;
                 color: Theme.text;
                 vertical-alignment: center;
             }
-            if !Browser.editing && !Browser.entry-deleted: Segmented {
+            if !Browser.entry-deleted: Segmented {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
                 options: ["Attributes", Browser.entry-is-group ? "Members" : "Member of"];
@@ -1736,16 +1897,16 @@ component EntryCard inherits Card {
             Rectangle {
                 horizontal-stretch: 1;
             }
-            if Browser.entry-loading || (Browser.groups-loading && Browser.entry-view == 1 && !Browser.editing): LoadingDot {
+            if Browser.entry-loading || (Browser.groups-loading && root.show-groups): LoadingDot {
                 y: (parent.height - self.height) / 2;
             }
-            if !Browser.editing && Browser.entry-view == 1: Text {
+            if root.show-groups: Text {
                 text: Browser.groups-summary;
                 font-size: Theme.text-sm;
                 color: Theme.text-muted;
                 vertical-alignment: center;
             }
-            if Browser.editing || Browser.entry-view == 0: TextField {
+            if !root.show-groups: TextField {
                 // 240px when there is room, down to 120px in a narrow card.
                 min-width: 120px;
                 preferred-width: 240px;
@@ -1765,13 +1926,14 @@ component EntryCard inherits Card {
         }
         Rectangle {
             vertical-stretch: 1;
-            if Browser.editing && !Browser.entry-deleted: ListView {
+            if Browser.editing && !Browser.entry-deleted && !root.show-groups: ListView {
                 for row in Browser.attributes: AttributeEditor {
                     item: row;
                 }
             }
-            if !Browser.editing && Browser.entry-view == 1: VerticalLayout {
+            if root.show-groups: VerticalLayout {
                 spacing: 6px;
+                if Browser.editing && Browser.can-edit: MembershipBar { }
                 if Browser.groups-note != "": Chip {
                     text: Browser.groups-note;
                     tint: Theme.warning;
@@ -1786,7 +1948,7 @@ component EntryCard inherits Card {
                     }
                 }
             }
-            if !Browser.editing && Browser.entry-view == 1 && Browser.group-rows.length == 0 && !Browser.groups-loading: EmptyState {
+            if root.show-groups && Browser.group-rows.length == 0 && !Browser.groups-loading: EmptyState {
                 icon: Icons.group;
                 title: Browser.entry-is-group ? "No members" : "In no group";
                 hint: Browser.entry-is-group ? "This group lists no member, or none you can read." : "No group lists this entry as a member (member, uniqueMember, memberUid).";
@@ -1801,7 +1963,7 @@ component EntryCard inherits Card {
                     }
                 }
             }
-            if (Browser.editing || Browser.entry-view == 0) && Browser.attributes.length == 0 && !Browser.entry-loading: EmptyState {
+            if !root.show-groups && Browser.attributes.length == 0 && !Browser.entry-loading: EmptyState {
                 icon: Icons.search;
                 title: Browser.attribute-filter != "" ? "No matching attribute" : "No attributes";
                 hint: Browser.attribute-filter != "" ? "No attribute name contains \"\{Browser.attribute-filter}\"." : "";
@@ -1938,6 +2100,9 @@ component BrowsePage inherits Rectangle {
         if Browser.view == 3: ComparePage {
             vertical-stretch: 1;
         }
+        if Browser.view == 4: ReportsPage {
+            vertical-stretch: 1;
+        }
         if Browser.view == 0: HorizontalLayout {
             vertical-stretch: 1;
             padding: 20px;
@@ -1945,7 +2110,9 @@ component BrowsePage inherits Rectangle {
             NavigatorPane {
                 // Narrow windows: at most 260px, so the entry keeps its room.
                 width: root.narrow ? Math.min(root.tree-width, 260px)
-                    : Browser.left-tab == 2 ? Math.max(root.tree-width, 480px) : root.tree-width;
+                    : Browser.left-tab == 2 ? Math.max(root.tree-width, 480px)
+                    : Browser.left-tab == 1 && ResultsTable.view == 1 ? Math.max(root.tree-width, 620px)
+                    : root.tree-width;
             }
             // Splitter
             Rectangle {
@@ -2012,7 +2179,8 @@ export component AppWindow inherits Window {
         Browser.toast = "Copied to clipboard";
     }
 
-    HorizontalLayout {
+    forward-focus: nav-keys;
+    nav-keys := NavKeys {
         Sidebar {
             width: 248px;
         }
@@ -2030,6 +2198,11 @@ export component AppWindow inherits Window {
     }
 
     if Browser.dialog != "": Dialogs {
+        width: root.width;
+        height: root.height;
+    }
+
+    if Nav.palette-open && Browser.dialog == "": CommandPalette {
         width: root.width;
         height: root.height;
     }

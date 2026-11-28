@@ -118,6 +118,12 @@ namespace {
 			c.base_dn = std::move(value);
 		} else if (key == "remember_password") {
 			p.remember_password = flag;
+		} else if (key == "bookmark") {
+			if (!value.empty()) {
+				p.bookmarks.push_back(std::move(value));
+			}
+		} else {
+			(void)read_search_setting(p.search, key, std::move(value));
 		}
 	}
 
@@ -208,6 +214,10 @@ auto save_profiles(const std::filesystem::path &file, const std::vector<profile>
 			line("key_file", c.key_file);
 			line("base_dn", c.base_dn);
 			line("remember_password", p.remember_password ? "1" : "0");
+			for (const auto &dn : p.bookmarks) {
+				line("bookmark", dn);
+			}
+			write_search_settings(p.search, line);
 		}
 		if (!out.flush()) {
 			return std::unexpected(std::format("Cannot write {}", temporary.string()));

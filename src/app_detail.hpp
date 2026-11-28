@@ -2,8 +2,10 @@
 #pragma once
 
 #include "app.hpp"
+#include "app_table.hpp"
 #include "edit.hpp"
 #include "live_feed.hpp"
+#include "tree_filter.hpp"
 
 #include <algorithm>
 #include <array>
@@ -266,9 +268,33 @@ struct app::tab
 		std::vector<lost_membership> memberships{};
 	};
 	std::optional<deleted_view> deleted{};
+	// The Active Directory account of the entry shown (app_account.cpp)
+	struct account_view
+	{
+		std::string dn{};
+		account_state state{};
+		bool encrypted = false;// unicodePwd can be written
+		bool self = false;// the connection's identity
+	};
+	std::optional<account_view> account{};
+	bool account_busy = false;
+	// What the bound identity may do on the entry shown (app_rights.cpp)
+	std::shared_ptr<const entry_rights> rights{};
 
 	live_view live{};
 	std::set<std::string> flashing{};// tree rows highlighted for a moment
+
+	// The Directory tree filtered to the search results (app_filter.cpp)
+	filtered_tree filter{};
+	bool filter_on = true;// the "Filter tree" toggle
+	bool filtered = false;// the filtered tree is shown
+	std::string unfiltered_selection{};// selected when the filter came on
+
+	// Back and forward (app_nav.cpp); bookmarks of a connection not saved
+	entry_history history{};
+	std::vector<std::string> bookmarks{};
+	// The Results table, saved searches, reports (app_table.cpp, app_reports.cpp)
+	table_view table{};
 };
 
 inline auto app::unsaved(const tab &t) -> bool { return t.editing && t.edit && !t.applying && t.edit->dirty(); }

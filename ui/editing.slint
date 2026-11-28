@@ -2,6 +2,9 @@ import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Changes } from "theme.slint";
 import { Browser, Clipboard, AttrRow, DiffRow, NewField, Choice, ImportRow } from "state.slint";
 import { Banner, Button, Card, Checkbox, Chip, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
+import { MembershipDialog } from "membership.slint";
+import { AccountPasswordDialog } from "account.slint";
+import { Rights } from "rights.slint";
 
 // One row of the attribute list in edit mode.
 export component AttributeEditor inherits Rectangle {
@@ -98,7 +101,25 @@ export component AttributeEditor inherits Rectangle {
                 width: 12px;
                 height: 12px;
                 source: Icons.lock;
-                tint: Theme.text-muted;
+                tint: root.item.locked ? Theme.warning : Theme.text-muted;
+            }
+            // The rights' refusal, on hover.
+            if root.item.locked && (hover.has-hover || (root.item.first && Rights.tip-attribute == root.item.name)): Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 22px;
+                width: tip.preferred-width;
+                border-radius: Theme.radius-sm;
+                background: Theme.text;
+                tip := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    Text {
+                        text: "You can't change this attribute";
+                        font-size: Theme.text-xs;
+                        color: Theme.surface;
+                        vertical-alignment: center;
+                    }
+                }
             }
             Rectangle {
                 horizontal-stretch: 1;
@@ -150,6 +171,7 @@ export component EditActions inherits HorizontalLayout {
         text: "Rename…";
         has-icon: true;
         icon: Icons.rename;
+        enabled: Rights.rename-refused == "";
         clicked => { Browser.open-dialog("rename", ""); }
     }
     Button {
@@ -159,6 +181,7 @@ export component EditActions inherits HorizontalLayout {
         text: "Move to…";
         has-icon: true;
         icon: Icons.move;
+        enabled: Rights.rename-refused == "";
         clicked => { Browser.open-dialog("move", ""); }
     }
     Button {
@@ -177,6 +200,8 @@ export component EditActions inherits HorizontalLayout {
         text: "Delete…";
         has-icon: true;
         icon: Icons.trash;
+        enabled: Rights.delete-refused == "";
+        opacity: self.enabled ? 1 : 0.45;
         clicked => { Browser.open-dialog("delete", ""); }
     }
 }
@@ -1209,7 +1234,7 @@ export component Dialogs inherits Rectangle {
     Card {
         x: (parent.width - self.width) / 2;
         y: max(24px, (parent.height - self.height) / 2);
-        width: Browser.dialog == "new-entry" ? 640px : Browser.dialog == "import" ? 720px : Browser.dialog == "export" ? 600px : 520px;
+        width: Browser.dialog == "new-entry" ? 640px : Browser.dialog == "import" ? 720px : Browser.dialog == "export" || Browser.dialog == "membership" ? 600px : 520px;
         height: content.preferred-height;
         drop-shadow-blur: 40px;
         drop-shadow-offset-y: 12px;
@@ -1221,12 +1246,14 @@ export component Dialogs inherits Rectangle {
             if Browser.dialog == "move": MoveDialog { }
             if Browser.dialog == "delete": DeleteDialog { }
             if Browser.dialog == "password": PasswordDialog { }
+            if Browser.dialog == "ad-password": AccountPasswordDialog { }
             if Browser.dialog == "file": FileDialog { }
             if Browser.dialog == "add-attribute": AddAttributeDialog { }
             if Browser.dialog == "unsaved": UnsavedDialog { }
             if Browser.dialog == "restore": RestoreDialog { }
             if Browser.dialog == "export": ExportDialog { }
             if Browser.dialog == "import": ImportDialog { }
+            if Browser.dialog == "membership": MembershipDialog { }
         }
     }
 }

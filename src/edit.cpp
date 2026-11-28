@@ -1,4 +1,5 @@
 #include "edit.hpp"
+#include "rights.hpp"
 
 #include "jhetz/ldap/dn.hpp"
 #include "jhetz/ldap/operations.hpp"
@@ -90,8 +91,16 @@ auto entry_edit::editable(std::string_view attribute) const -> bool
 	if (name == "objectclass" || name == "userpassword" || name == "authpassword") {
 		return false;
 	}
+	if (locked(attribute)) {
+		return false;
+	}
 	const auto *a = schema_ ? schema_->attribute(attribute) : nullptr;
 	return a == nullptr || (!a->no_user_modification && a->user_application);
+}
+
+auto entry_edit::locked(std::string_view attribute) const -> bool
+{
+	return rights_ && rights_->write(attribute, schema_.get()) == allowance::refused;
 }
 
 auto entry_edit::required(std::string_view attribute) const -> bool
@@ -122,6 +131,18 @@ auto entry_edit::addable() const -> std::vector<std::string>
 			  [&](const edit_attribute &a) { return lower(schema_ ? schema_->canonical(a.name) : a.name) == key; });
 			if (!present && editable(name)) {
 				out.push_back(name);
+			}
+		}
+	}
+	if (rights_ && rights_->known() && (!schema_ || schema_->empty())) {
+		// No schema to say what the classes allow: what the rights make writable.
+		std::vector<std::string> present;
+		for (const auto &a : current_) {
+			present.push_back(a.name);
+		}
+		for (auto &name : addable_with_rights(*rights_, out, present, schema_.get())) {
+			if (editable(name) && std::ranges::find(out, name) == out.end()) {
+				out.push_back(std::move(name));
 			}
 		}
 	}

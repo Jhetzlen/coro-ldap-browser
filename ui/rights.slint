@@ -1,0 +1,193 @@
+// What the bound identity may do on the entry shown (glue in src/app_rights.cpp):
+// the "Your rights" indicator of the entry header and its popover.
+import { Theme, Icons } from "theme.slint";
+import { Icon } from "widgets.slint";
+
+export struct RightsAction {
+    text: string,
+    state: int,// 0 unknown, 1 allowed, 2 refused
+}
+
+export global Rights {
+    in property <bool> shown;// an entry is loaded
+    in property <int> tone;// 0 unknown, 1 read only, 2 can change something
+    in property <string> label;// "Rights unknown", "Read only", "Can edit 12 attributes · delete"
+    in property <string> source;
+    in property <int> writable-count;
+    in property <string> writable;// the attribute names, comma-separated
+    in property <bool> child-classes-known;
+    in property <string> child-classes;
+    in property <[RightsAction]> actions;
+    // Why Delete / Rename and Move are disabled; empty when not known to be refused.
+    in property <string> delete-refused;
+    in property <string> rename-refused;
+    // --screenshot: true opens the popover (and is reset); the locked
+    // attribute whose tooltip shows as if hovered.
+    in-out property <bool> open-popover;
+    in property <string> tip-attribute;
+}
+
+component PopoverSection inherits VerticalLayout {
+    in property <string> title;
+    in property <string> body;
+    in property <bool> mono;
+    spacing: 3px;
+    Text {
+        text: root.title;
+        font-size: Theme.text-xs;
+        font-weight: 600;
+        color: Theme.text-secondary;
+    }
+    Text {
+        text: root.body;
+        font-size: Theme.text-sm;
+        font-family: root.mono ? Theme.mono : "Inter";
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+}
+
+component ActionLine inherits HorizontalLayout {
+    in property <RightsAction> action;
+    spacing: 6px;
+    Icon {
+        y: (parent.height - self.height) / 2;
+        width: 12px;
+        height: 12px;
+        source: root.action.state == 1 ? Icons.check : root.action.state == 2 ? Icons.close : Icons.alert;
+        tint: root.action.state == 1 ? Theme.success : root.action.state == 2 ? Theme.danger : Theme.text-muted;
+    }
+    Text {
+        text: root.action.text;
+        font-size: Theme.text-sm;
+        color: Theme.text;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    Text {
+        text: root.action.state == 1 ? "Allowed" : root.action.state == 2 ? "Refused" : "Not known";
+        font-size: Theme.text-sm;
+        color: root.action.state == 1 ? Theme.success : root.action.state == 2 ? Theme.danger : Theme.text-muted;
+        vertical-alignment: center;
+    }
+}
+
+// Edit mode, under the entry's actions: why Delete / Rename / Move are disabled.
+export component RightsRefusal inherits HorizontalLayout {
+    spacing: 6px;
+    alignment: start;
+    Icon {
+        y: (parent.height - self.height) / 2;
+        width: 12px;
+        height: 12px;
+        source: Icons.lock;
+        tint: Theme.warning;
+    }
+    Text {
+        text: Rights.delete-refused != "" && Rights.rename-refused != "" ? "Your rights don't allow deleting, renaming or moving this entry"
+            : Rights.delete-refused != "" ? Rights.delete-refused : Rights.rename-refused;
+        font-size: Theme.text-sm;
+        color: Theme.text-secondary;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+// The header's chip; a click lists the writable attributes and child classes.
+export component RightsBadge inherits Rectangle {
+    property <color> tint: Rights.tone == 2 ? Theme.success : Rights.tone == 1 ? Theme.warning : Theme.text-secondary;
+    // A timer, not a changed handler: it also runs under --screenshot's own event loop.
+    Timer {
+        interval: 1ms;
+        running: Rights.open-popover;
+        triggered => {
+            Rights.open-popover = false;
+            popup.show();
+        }
+    }
+    height: 22px;
+    min-width: row.preferred-width;
+    border-radius: 11px;
+    background: Rights.tone == 2 ? Theme.success-soft : Rights.tone == 1 ? Theme.warning-soft : Theme.hover;
+    border-width: area.has-hover ? 1px : 0px;
+    border-color: root.tint.with-alpha(0.4);
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+    row := HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 9px;
+        spacing: 5px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            width: 12px;
+            height: 12px;
+            source: Rights.tone == 1 ? Icons.lock : Icons.shield;
+            tint: root.tint;
+        }
+        Text {
+            text: "Your rights: " + Rights.label;
+            font-size: Theme.text-xs;
+            font-weight: 500;
+            color: root.tint;
+            vertical-alignment: center;
+        }
+    }
+    popup := PopupWindow {
+        x: root.width - self.width;// right-aligned: the badge ends the chip row
+        y: root.height + 6px;
+        width: 340px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            border-radius: Theme.radius-md;
+            background: Theme.elevated;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #10182833;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: "Your rights on this entry";
+                        font-size: Theme.text-md;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: Rights.source;
+                        font-size: Theme.text-xs;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                    }
+                }
+                if Rights.tone != 0: PopoverSection {
+                    title: "WRITABLE ATTRIBUTES (" + Rights.writable-count + ")";
+                    body: Rights.writable != "" ? Rights.writable : "None: every attribute is read only.";
+                    mono: Rights.writable != "";
+                }
+                if Rights.tone != 0: PopoverSection {
+                    title: "CHILD ENTRIES YOU CAN CREATE";
+                    body: !Rights.child-classes-known ? "Classes not known" : Rights.child-classes != "" ? Rights.child-classes : "None";
+                    mono: Rights.child-classes != "";
+                }
+                if Rights.tone != 0: VerticalLayout {
+                    spacing: 4px;
+                    for a in Rights.actions: ActionLine {
+                        action: a;
+                    }
+                }
+                if Rights.tone == 0: Text {
+                    text: "Edit mode works as before: the server says what it refuses when you apply.";
+                    font-size: Theme.text-sm;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

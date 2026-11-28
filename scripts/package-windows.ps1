@@ -20,9 +20,19 @@
     (dlls: each one is shipped or a Windows system DLL; static: system DLLs only),
     and the packaged exe is started once in its headless screenshot mode.
 
+    -Sign Authenticode-signs coro-ldap-browser.exe and, in the dlls flavour, our own DLLs
+    (jhetz_ldap*, boost_capy*, boost_corosio*; skipped when already validly signed) with
+    signtool from the Windows SDK, SHA-256 digest and an RFC 3161 timestamp (-TimestampUrl),
+    before zipping, then checks them with `signtool verify /pa`; any failure fails the package.
+    The certificate is -CertThumbprint (CurrentUser\My or LocalMachine\My) or -PfxPath, whose
+    password is read from $env:CORO_LDAP_BROWSER_PFX_PASSWORD (never a parameter, never printed).
+
 .EXAMPLE
     pwsh -File scripts/package-windows.ps1 -Flavor dlls
     pwsh -File scripts/package-windows.ps1 -Flavor static
+    pwsh -File scripts/package-windows.ps1 -Flavor dlls -Sign -CertThumbprint <sha1>
+    $env:CORO_LDAP_BROWSER_PFX_PASSWORD = '...'
+    pwsh -File scripts/package-windows.ps1 -Flavor static -Sign -PfxPath C:\keys\codesign.pfx
 #>
 [CmdletBinding()]
 param(
@@ -40,7 +50,18 @@ param(
     # Delete the build tree first.
     [switch]$Clean,
     # Skip starting the packaged executable.
-    [switch]$SkipSmokeTest
+    [switch]$SkipSmokeTest,
+    # Authenticode-sign the exe (and, in the dlls flavour, our own DLLs) before zipping.
+    [switch]$Sign,
+    # -Sign: SHA-1 thumbprint of a code-signing certificate in Cert:\CurrentUser\My or Cert:\LocalMachine\My.
+    [string]$CertThumbprint = '',
+    # -Sign: a .pfx file instead; its password comes from $env:CORO_LDAP_BROWSER_PFX_PASSWORD.
+    [string]$PfxPath = '',
+    # -Sign: RFC 3161 timestamp server.
+    [string]$TimestampUrl = 'http://timestamp.digicert.com',
+    # -Sign, testing only: accept a signature whose chain ends in an untrusted root
+    # (a self-signed test certificate); still checks each file carries a well-formed signature.
+    [switch]$AllowUntrustedRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -78,6 +99,63 @@ $toolchain = Join-Path $env:VCPKG_ROOT 'scripts/buildsystems/vcpkg.cmake'
 if (-not (Test-Path $toolchain)) { throw "vcpkg toolchain not found: $toolchain (set VCPKG_ROOT)" }
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     throw 'cargo not found: Slint is built from source and needs Rust (https://rustup.rs, stable-x86_64-pc-windows-msvc)'
+}
+
+# --- signing setup (checked before the build, so a bad certificate fails fast) -------------
+$codeSigningEku = '1.3.6.1.5.5.7.3.3'
+if (-not $Sign -and ($CertThumbprint -or $PfxPath -or $AllowUntrustedRoot)) {
+    throw '-CertThumbprint, -PfxPath and -AllowUntrustedRoot only apply with -Sign'
+}
+if ($Sign) {
+    if ([bool]$CertThumbprint -eq [bool]$PfxPath) { throw '-Sign needs exactly one of -CertThumbprint or -PfxPath' }
+    if ($CertThumbprint) {
+        $CertThumbprint = ($CertThumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+        if ($CertThumbprint.Length -ne 40) { throw '-CertThumbprint must be a SHA-1 thumbprint (40 hex digits)' }
+        $signCert = $null
+        $signStoreArgs = @()
+        foreach ($store in 'CurrentUser', 'LocalMachine') {
+            $c = Get-Item "Cert:\$store\My\$CertThumbprint" -ErrorAction SilentlyContinue
+            if ($c) { $signCert = $c; if ($store -eq 'LocalMachine') { $signStoreArgs = @('/sm') }; break }
+        }
+        if (-not $signCert) { throw "certificate $CertThumbprint not found in Cert:\CurrentUser\My or Cert:\LocalMachine\My" }
+        if (-not $signCert.HasPrivateKey) { throw "certificate $CertThumbprint has no private key on this machine" }
+        $signArgs = @('/sha1', $CertThumbprint, '/s', 'My') + $signStoreArgs
+    } else {
+        $PfxPath = (Resolve-Path $PfxPath).Path
+        $pfxPassword = $env:CORO_LDAP_BROWSER_PFX_PASSWORD
+        if (-not $pfxPassword) { throw "-PfxPath needs the password in the environment variable CORO_LDAP_BROWSER_PFX_PASSWORD" }
+        try {
+            $signCert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
+                $PfxPath, $pfxPassword, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+        } catch {
+            throw "cannot open $PfxPath with the password from CORO_LDAP_BROWSER_PFX_PASSWORD"
+        }
+        if (-not $signCert.HasPrivateKey) { throw "$PfxPath holds no private key" }
+        # signtool takes the password only as /p; it is passed straight through, never echoed.
+        $signArgs = @('/f', $PfxPath, '/p', $pfxPassword)
+    }
+    if (-not ($signCert.EnhancedKeyUsageList | Where-Object { $_.ObjectId -eq $codeSigningEku })) {
+        throw "certificate $($signCert.Subject) is not a code-signing certificate (no EKU $codeSigningEku)"
+    }
+    if ($signCert.NotAfter -lt (Get-Date)) { throw "certificate $($signCert.Subject) expired on $($signCert.NotAfter)" }
+
+    # signtool.exe from the Windows SDK: the VS environment's SDK first, then the kits root.
+    $candidates = @()
+    if ($env:WindowsSdkVerBinPath) { $candidates += Join-Path $env:WindowsSdkVerBinPath 'x64/signtool.exe' }
+    $kitsRoots = @($env:WindowsSdkDir)
+    foreach ($key in 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots') {
+        $p = Get-ItemProperty $key -Name KitsRoot10 -ErrorAction SilentlyContinue
+        if ($p) { $kitsRoots += $p.KitsRoot10 }
+    }
+    foreach ($root in $kitsRoots | Where-Object { $_ } | Select-Object -Unique) {
+        $candidates += Get-ChildItem (Join-Path $root 'bin') -Directory -Filter '10.*' -ErrorAction SilentlyContinue |
+            Sort-Object { [version]$_.Name } -Descending | ForEach-Object { Join-Path $_.FullName 'x64/signtool.exe' }
+    }
+    $signTool = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $signTool) {
+        throw 'signtool.exe not found: install the Windows SDK (Visual Studio Installer, "Windows 11 SDK") or run from a VS developer prompt'
+    }
+    Write-Step "Signing with $($signCert.Subject) ($($signCert.Thumbprint)), $signTool"
 }
 
 # --- configure and build ------------------------------------------------------------------
@@ -182,6 +260,54 @@ if ($Flavor -eq 'dlls') {
     $report | Write-Host
     $bad = Get-Imports $exe | Where-Object { -not (Test-SystemDll $_) -or $_ -match '^api-ms-win-crt-' -or $_ -match $debugCrt }
     if ($bad) { throw "the static executable still imports: $($bad -join ', ')" }
+}
+
+# --- Authenticode signing, before the smoke test and the zip -------------------------------
+if ($Sign) {
+    $toSign = @(Join-Path $stage 'coro-ldap-browser.exe')
+    if ($Flavor -eq 'dlls') {
+        # Our own DLLs only; third-party ones are left as they come (and never re-signed).
+        foreach ($dll in Get-ChildItem $stage -Filter *.dll | Where-Object { $_.Name -match '^(jhetz_ldap|boost_capy|boost_corosio)' }) {
+            if ((Get-AuthenticodeSignature $dll.FullName).Status -eq 'Valid') {
+                Write-Host "already signed (Valid), skipped: $($dll.Name)"
+            } else {
+                $toSign += $dll.FullName
+            }
+        }
+    }
+    Write-Step "Sign $($toSign.Count) file(s), SHA-256, timestamp $TimestampUrl"
+    $signed = $false
+    for ($attempt = 1; $attempt -le 3 -and -not $signed; $attempt++) {
+        # $signArgs may hold the PFX password: never print it.
+        & $signTool sign @signArgs /fd sha256 /tr $TimestampUrl /td sha256 /d 'coro-ldap-browser' @toSign
+        if ($LASTEXITCODE -eq 0) { $signed = $true }
+        elseif ($attempt -lt 3) { Write-Warning "signtool sign failed (attempt $attempt, often the timestamp server): retrying"; Start-Sleep -Seconds 5 }
+    }
+    if (-not $signed) { throw "signtool sign failed (certificate, or timestamp server $TimestampUrl unreachable)" }
+
+    Write-Step 'Verify the signatures'
+    foreach ($file in $toSign) {
+        $sig = Get-AuthenticodeSignature $file
+        if (-not $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ne $signCert.Thumbprint) {
+            throw "not signed with $($signCert.Thumbprint): $file ($($sig.Status))"
+        }
+        if (-not $sig.TimeStamperCertificate) { throw "no timestamp on $file" }
+        if ($AllowUntrustedRoot) {
+            # Test certificates: the signature must be present and intact (no HashMismatch / NotSigned);
+            # the only chain problem allowed is the untrusted (self-signed) root.
+            if ($sig.Status -notin 'Valid', 'UnknownError') { throw "bad signature on ${file}: $($sig.Status)" }
+            $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
+            $chain.ChainPolicy.RevocationMode = 'NoCheck'
+            $chain.ChainPolicy.ApplicationPolicy.Add([System.Security.Cryptography.Oid]::new($codeSigningEku)) | Out-Null
+            [void]$chain.Build($sig.SignerCertificate)
+            $problems = $chain.ChainStatus | Where-Object { $_.Status -ne 'UntrustedRoot' -and $_.Status -ne 'NoError' }
+            if ($problems) { throw "certificate chain problem on ${file}: $(($problems | ForEach-Object Status) -join ', ')" }
+            Write-Warning "-AllowUntrustedRoot: $(Split-Path -Leaf $file) signed ($($sig.Status)), root not trusted, timestamp by $($sig.TimeStamperCertificate.Subject)"
+        } else {
+            & $signTool verify /pa $file
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify /pa failed on $file" }
+        }
+    }
 }
 
 # --- smoke test: the packaged exe renders its welcome screen headless -----------------------

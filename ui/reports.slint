@@ -1,0 +1,172 @@
+// The Reports page: ready-made searches for the server's kind (Active
+// Directory, or OpenLDAP and others), some with a number of days; Run shows
+// the result in the Results tab's table. C++ side: src/app_reports.cpp.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Button, Card, EmptyState, Icon, TextField } from "widgets.slint";
+
+export struct ReportItem {
+    days: string,// the default, for those that take days
+    description: string,
+    filter: string,// the search it makes, with the default days
+    takes-days: bool,
+    title: string,
+}
+
+export global Reports {
+    in property <[ReportItem]> items;
+    in property <string> server;// "Active Directory", "OpenLDAP"...
+    in property <string> base;// where they search
+    in property <bool> loading;// the server's kind not known yet
+    in property <int> running: -1;// the report being run
+    in property <string> error;
+    callback opened();
+    callback run(int, string);// the report, the days typed
+}
+
+component ReportCard inherits Rectangle {
+    in property <ReportItem> item;
+    in property <int> index;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 14px;
+        Rectangle {
+            y: 2px;
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            background: Theme.accent-soft;
+            Icon {
+                width: 16px;
+                height: 16px;
+                source: @image-url("icons/clipboard-list.svg");
+                tint: Theme.accent;
+            }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.title;
+                font-size: Theme.text-md;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.description;
+                font-size: Theme.text-sm;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.item.filter;
+                font-size: Theme.text-xs;
+                font-family: Theme.mono;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+        if root.item.takes-days: HorizontalLayout {
+            spacing: 6px;
+            alignment: center;
+            days := TextField {
+                y: (parent.height - self.height) / 2;
+                width: 64px;
+                height: 30px;
+                font-size: Theme.text-sm;
+                text: root.item.days;
+                accepted => { Reports.run(root.index, self.text); }
+            }
+            Text {
+                text: "days";
+                font-size: Theme.text-sm;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+            }
+            Button {
+                y: (parent.height - self.height) / 2;
+                height: 30px;
+                width: 76px;
+                font-size: Theme.text-sm;
+                kind: "secondary";
+                has-icon: true;
+                icon: Icons.play;
+                text: Reports.running == root.index ? "…" : "Run";
+                enabled: Reports.running < 0;
+                clicked => { Reports.run(root.index, days.text); }
+            }
+        }
+        if !root.item.takes-days: Button {
+            y: (parent.height - self.height) / 2;
+            height: 30px;
+            width: 76px;
+            font-size: Theme.text-sm;
+            kind: "secondary";
+            has-icon: true;
+            icon: Icons.play;
+            text: Reports.running == root.index ? "…" : "Run";
+            enabled: Reports.running < 0;
+            clicked => { Reports.run(root.index, ""); }
+        }
+    }
+}
+
+export component ReportsPage inherits VerticalLayout {
+    padding: 20px;
+    padding-top: 14px;
+    init => { Reports.opened(); }
+    Card {
+        vertical-stretch: 1;
+        drop-shadow-blur: 0px;
+        if Reports.items.length == 0: EmptyState {
+            icon: @image-url("icons/clipboard-list.svg");
+            title: Reports.loading ? "Looking at the server…" : "No reports for this server";
+            hint: Reports.error;
+        }
+        if Reports.items.length > 0: ScrollView {
+            VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Reports";
+                        font-size: Theme.text-lg;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: Reports.server;
+                        font-size: Theme.text-sm;
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+                Text {
+                    text: "Each runs a search below " + Reports.base + " and shows what it finds in the Results tab's table, sortable and exportable (Export, \"Search results\").";
+                    font-size: Theme.text-sm;
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                }
+                if Reports.error != "": Text {
+                    text: Reports.error;
+                    font-size: Theme.text-sm;
+                    color: Theme.danger;
+                    wrap: word-wrap;
+                }
+                for r[i] in Reports.items: ReportCard {
+                    item: r;
+                    index: i;
+                }
+            }
+        }
+    }
+}

@@ -178,6 +178,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		search(true);
 	}));
 	b.on_tree_key(with_active([this](const auto &t, const slint::SharedString &key) { tree_key(t, to_string(key)); }));
+	b.on_filter_tree_toggled(with_active([this](const auto &t) { filter_toggled(t); }));
 	b.on_refresh(with_active([this](const auto &t) { refresh(t); }));
 	b.on_upgrade_tls(with_active([this](const auto &t) { upgrade_tls(t); }));
 	b.on_reveal([this](const slint::SharedString &dn) { reveal(to_string(dn)); });
@@ -203,10 +204,15 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		load_groups(t);
 	}));
 	connect_edit_callbacks();
+	connect_account_callbacks();
 	connect_live_callbacks();
 	connect_io_callbacks();
 	connect_info_callbacks();
 	connect_compare_callbacks();
+	connect_membership_callbacks();
+	connect_nav_callbacks();
+	connect_table_callbacks();
+	connect_report_callbacks();
 	ui_->window().on_close_requested([this] { return close_requested(); });
 	reset_form();
 	set_page(profiles_.empty() ? page_form : page_welcome);
@@ -266,15 +272,20 @@ void app::show(const tab &t)
 	b.set_attribute_filter(slint::SharedString(t.attribute_filter));
 	b.set_entry_view(t.entry_view);
 	b.set_group_rows(t.group_model);
+	push_filter(t);
 	set_page(page_browse);
 	push_scope(t);
 	push_entry(t);
 	push_edit(t);
 	push_groups(t);
 	push_deleted(t);
+	push_account(t);
+	push_rights(t);
 	push_view(t);
 	push_live(t, true);
+	push_table(const_cast<tab &>(t));// tabs are never const objects: its settings, read once
 	push_status(t);
+	push_nav(t);
 }
 
 void app::stash(tab &t)
@@ -290,6 +301,7 @@ void app::stash(tab &t)
 	t.left_tab = b.get_left_tab();
 	t.attribute_filter = to_string(b.get_attribute_filter());
 	t.entry_view = std::clamp(b.get_entry_view(), 0, 1);
+	t.filter_on = b.get_filter_tree();
 	stash_live(t);
 	stash_compare(t);
 }
@@ -331,7 +343,7 @@ void app::push_entry(const tab &t)
 void app::push_tree(tab &t)
 {
 	std::vector<TreeRow> rows;
-	for (auto &r : t.tree.rows()) {
+	for (auto &r : tree_rows(t)) {
 		rows.push_back({
 		  .depth = r.depth,
 		  .dn = slint::SharedString(r.dn),
@@ -341,6 +353,7 @@ void app::push_tree(tab &t)
 		  .kind = static_cast<int>(r.kind),
 		  .label = slint::SharedString(r.label),
 		  .loading = r.loading,
+		  .match = r.match,
 		  .more = r.more,
 		});
 	}
@@ -458,6 +471,11 @@ void app::activate(std::size_t index)
 
 void app::toggle(const std::shared_ptr<tab> &t, const std::string &dn)
 {
+	if (t->filtered) {
+		(void)t->filter.toggle(dn);
+		push_tree(*t);
+		return;
+	}
 	if (t->tree.toggle(dn) == toggle_result::needs_load) {
 		load_children(t, dn);
 		return;
@@ -521,6 +539,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 {
 	stash(*t);
 	t->selected = dn;
+	visited(*t, dn);
 	t->entry_loading = true;
 	t->deleted.reset();
 	push_deleted(*t);
@@ -549,6 +568,8 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 			  assign(*t->class_model, {});
 			  push_attributes(*t);
 			  push_entry(*t);
+			  load_account(t);
+			  load_rights(t);
 			  fail(*t, e.error());
 			  return;
 		  }
@@ -556,6 +577,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  t->has_current = true;
 		  if (t->editing) {
 			  t->edit.emplace(e->user, t->schema);
+			  attach_rights(*t);
 			  t->edit_error.clear();
 			  t->conflict = false;
 		  }
@@ -584,6 +606,8 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  push_entry(*t);
 		  push_edit(*t);
 		  load_groups(t);
+		  load_account(t);
+		  load_rights(t);
 		  set_status(*t, std::format("{} attributes", std::ranges::count_if(t->rows, &attribute_row::first)));
 	  });
 }
@@ -653,6 +677,9 @@ void app::load_groups(const std::shared_ptr<tab> &t)
 
 void app::continue_reveal(const std::shared_ptr<tab> &t)
 {
+	if (t->filtered && reveal_filtered(t)) {
+		return;
+	}
 	const auto step = t->tree.reveal(t->reveal_target);
 	push_tree(*t);
 	if (step.visible) {
@@ -692,7 +719,7 @@ void app::reveal(std::string dn)
 
 void app::tree_key(const std::shared_ptr<tab> &t, std::string_view key)
 {
-	auto rows = t->tree.rows();
+	auto rows = tree_rows(*t);
 	if (key == "down") {
 		const auto here =
 		  std::ranges::find_if(rows, [&t](const tree_row &r) { return !r.more && r.dn == t->selected; });
@@ -789,21 +816,27 @@ void app::search(bool typed)
 			t->results.next.reset();
 			t->result_cursor = -1;
 			assign(*t->result_model, {});
+			clear_table(*t);
 			push_status(*t);
+			leave_filter(t, true);
 		}
 		return;
 	}
 	const std::string base = !t->scope_dn.empty() ? t->scope_dn : t->roots.empty() ? std::string() : t->roots.front();
 	t->results = { .base = base, .scope = t->scope, .text = t->search_text, .mode = t->search_mode };
+	t->table.report.reset();// a search of the user's: no longer the report
+	const auto columns = t->table.requested();
 	run(
 	  t,
 	  [base,
 		scope = scopes[t->scope],
 		text = t->search_text,
 		mode = static_cast<match_mode>(t->search_mode),
-		stop = t->query_stop.get_token()](
-		std::unique_ptr<session> &s) { return s->quick_search(base, scope, text, mode, stop); },
-	  [this, query](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
+		stop = t->query_stop.get_token(),
+		columns](std::unique_ptr<session> &s) {
+		  return s->quick_search(base, scope, text, mode, stop, search_size_limit, nullptr, columns);
+	  },
+	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
 		  if (query != t->query) {
 			  return;
 		  }
@@ -815,17 +848,21 @@ void app::search(bool typed)
 				  return;
 			  }
 			  assign(*t->result_model, {});
+			  clear_table(*t);
 			  t->note.clear();
 			  t->results.next.reset();
 			  push_status(*t);
+			  leave_filter(t, true);
 			  fail(*t, hits.error());
 			  return;
 		  }
+		  prepare_hits(*t, hits->entries, columns);
 		  t->note = hits->note;
 		  t->results.next = hits->next;
 		  set_status(*t,
 			hits->entries.empty() ? std::string("No results") : std::format("{} entries found", hits->entries.size()));
 		  push_results(*t, hits->entries, false);
+		  filter_results(t, hits->entries, false);
 	  });
 }
 
@@ -837,13 +874,20 @@ void app::more_results(const std::shared_ptr<tab> &t)
 	t->results.loading = true;
 	push_status(*t);
 	const int query = t->query;
+	const auto columns = t->table.requested();
 	run(
 	  t,
-	  [r = t->results, stop = t->query_stop.get_token()](std::unique_ptr<session> &s) {
-		  return s->quick_search(
-			r.base, scopes[r.scope], r.text, static_cast<match_mode>(r.mode), stop, search_size_limit, &*r.next);
+	  [r = t->results, stop = t->query_stop.get_token(), columns](std::unique_ptr<session> &s) {
+		  return s->quick_search(r.base,
+			scopes[r.scope],
+			r.text,
+			static_cast<match_mode>(r.mode),
+			stop,
+			search_size_limit,
+			&*r.next,
+			columns);
 	  },
-	  [this, query](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
+	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
 		  if (query != t->query) {
 			  return;
 		  }
@@ -855,9 +899,11 @@ void app::more_results(const std::shared_ptr<tab> &t)
 			  }
 			  return;
 		  }
+		  prepare_hits(*t, hits->entries, columns);
 		  t->note = hits->note;
 		  t->results.next = hits->next;
 		  push_results(*t, hits->entries, true);
+		  filter_results(t, hits->entries, true);
 		  set_status(*t, std::format("{} entries found", t->result_model->row_count()));
 	  });
 }
@@ -891,12 +937,16 @@ void app::push_results(tab &t, const std::vector<search_hit> &hits, bool append)
 	} else {
 		assign(*t.result_model, std::move(rows));
 	}
+	table_results(t, hits, append);
 	push_status(t);
 }
 
 // The tree node, or the parent of a leaf, becomes the search base.
 void app::narrow_search(tab &t, const std::string &dn)
 {
+	if (t.filtered) {
+		return;// a result picked in the tree keeps the search where it is
+	}
 	const auto rows = t.tree.rows();
 	const auto it = std::ranges::find(rows, dn, &tree_row::dn);
 	if (it == rows.end()) {
@@ -1311,6 +1361,11 @@ auto app::store_profile(const std::string &previous,
 		return std::unexpected(std::format("Another saved connection is already named \"{}\"", name));
 	}
 	profile saved{ .name = name, .params = p, .remember_password = remember };
+	if (slot != profiles_.end()) {
+		// its bookmarks, saved searches and columns stay
+		saved.bookmarks = slot->bookmarks;
+		saved.search = slot->search;
+	}
 	saved.params.password.clear();
 	saved.params.cert_password.clear();
 	const auto id = secret_for(p);

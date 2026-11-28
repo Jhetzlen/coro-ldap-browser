@@ -298,6 +298,21 @@ namespace {
 		}
 	}
 
+	// session_setup_for(*credentials) as they are when a connection opens:
+	// a password changed meanwhile (session::use_password()) is the one used.
+	auto bind_with(std::shared_ptr<const connect_params> credentials, ldap::connection &c)
+	  -> task<ldap::result<void>>
+	{
+		auto setup = session_setup_for(*credentials);
+		if (!setup) {
+			co_return std::unexpected(std::move(setup.error()));
+		}
+		if (!*setup) {
+			co_return ldap::result<void>{};
+		}
+		co_return co_await (*setup)(c);
+	}
+
 	// The entries sorted by depth: parents first, or children first.
 	template<class T> auto by_depth(std::vector<std::pair<std::size_t, T>> depth, bool deepest_first) -> std::vector<T>
 	{
@@ -419,10 +434,14 @@ auto session::open(connect_params p, std::function<void(std::string)> notice) ->
 	if (auto material = add_certificates(p, pool.connection.tls); !material) {
 		co_return ldap::fail(std::make_error_code(std::errc::invalid_argument), material.error());
 	}
-	pool.setup = std::move(*setup);
+	session s;
+	s.credentials_ = std::make_shared<connect_params>(p);
+	if (*setup) {
+		pool.setup = [credentials = s.credentials_](
+					   ldap::connection &c) { return bind_with(credentials, c); };
+	}
 	pool.max_connections = 1;// paged and VLV cookies stay on it
 	pool.acquire_timeout = std::chrono::seconds(15);
-	session s;
 	s.observer_ = std::make_unique<notices>(std::move(notice));
 	pool.observer = s.observer_.get();
 	s.client_ = std::make_unique<ldap::client>(runtime().context(), std::move(pool));
@@ -455,6 +474,7 @@ auto session::open(connect_params p, std::function<void(std::string)> notice) ->
 			.paged = lists(ldap::paged_results_oid),
 			.sort = lists(ldap::sort_request_oid),
 			.vlv = lists(ldap::vlv_request_oid),
+			.effective_rights = lists(effective_rights_oid),
 		};
 	}
 	co_await s.load_schema(*conn, root);
@@ -611,13 +631,14 @@ auto session::quick_search(std::string_view base,
   match_mode mode,
   std::stop_token stop,
   int size_limit,
-  const page_token *from) -> task<ldap::result<search_hits>>
+  const page_token *from,
+  std::vector<std::string> columns) -> task<ldap::result<search_hits>>
 {
 	const std::string filter = build_quick_filter(text, search_attributes_, mode, active_directory_);
 	const auto start = text.find_first_not_of(" \t");
 	const bool raw = start != std::string_view::npos && text[start] == '(';
 	const auto words = raw ? std::vector<std::string>{} : split_words(text);
-	co_return co_await run_search(base, scope, filter, words, mode, std::move(stop), size_limit, from);
+	co_return co_await run_search(base, scope, filter, words, mode, std::move(stop), size_limit, from, columns);
 }
 
 auto session::run_search(std::string_view base,
@@ -627,7 +648,8 @@ auto session::run_search(std::string_view base,
   match_mode mode,
   std::stop_token stop,
   int size_limit,
-  const page_token *from) -> task<ldap::result<search_hits>>
+  const page_token *from,
+  const std::vector<std::string> &columns) -> task<ldap::result<search_hits>>
 {
 	auto b = parse_dn(base);
 	if (!b) {
@@ -642,6 +664,9 @@ auto session::run_search(std::string_view base,
 		for (const auto &a : search_attributes_) {
 			attributes.emplace_back(a);
 		}
+	}
+	for (const auto &c : columns) {
+		attributes.emplace_back(c);
 	}
 	const ldap::search_params params{
 		.base = std::move(*b),
@@ -660,6 +685,14 @@ auto session::run_search(std::string_view base,
 	search_hits hits;
 	for (const auto &e : found.entries) {
 		hits.entries.push_back(describe_hit(e, words, search_attributes_, mode));
+		for (const auto &c : columns) {
+			auto &cell = hits.entries.back().cells.emplace_back();
+			if (const auto *values = e.find(c)) {
+				for (const auto &v : *values) {
+					cell.emplace_back(std::string_view(v));
+				}
+			}
+		}
 	}
 	const std::size_t before = from != nullptr ? from->loaded : 0;
 	if (!page->cookie.empty() && !hits.entries.empty()) {
