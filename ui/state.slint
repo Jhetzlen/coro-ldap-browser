@@ -218,6 +218,8 @@ export global Browser {
     in property <[ProfileCard]> profiles;
     callback connection-selected(int);
     callback connection-closed(int);
+    callback disconnect-requested(int);// the header's Disconnect: closed, then its settings in the form
+    callback welcome-requested();// the sidebar's title: the saved connections
     // The sidebar: every saved connection in order (open or offline), then
     // the open ones that are not saved. Its rows are indexes into this list.
     in property <[ConnectionInfo]> sidebar;

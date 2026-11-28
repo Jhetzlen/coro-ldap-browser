@@ -31,7 +31,10 @@ connection has its own tree, search and entry view. C++23 with the
   Credential Manager on Windows); without one, it is not saved anywhere.
 - **Connections side by side**: each has its own session; all of them share one
   I/O thread, where their calls are coroutines, so a slow server never holds up
-  another one or the window. Closing one disconnects it.
+  another one or the window. Closing one (its × in the sidebar) disconnects it;
+  the header's Disconnect then shows the connect form with its settings, to change
+  them or connect again, while the others stay open. The sidebar's title goes back to
+  the saved connections.
 - **Tree**: loaded on expand, a spinner per loading node, arrow keys
   (↑↓ move, → expand, ← collapse or go to the parent, Enter toggles), Refresh (F5).
   Large containers come 1000 children at a time with a "Show more · 1000 of 50000 loaded"
@@ -348,7 +351,7 @@ Options: `URL`, `-D binddn`, `-w password`, `-Y EXTERNAL|SCRAM-SHA-256|GSSAPI`,
 `-U user`, `-b base`, `-Z` (StartTLS), `--allow-cleartext`, `--insecure`,
 `--ca file`, `--cert file`, `--key file`, `--name tab`, `--profiles file`,
 `--connect`, `--dump`, `--dark`, and `--screenshot file.ppm [--scene
-welcome|connect|browse|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|ad-rights|palette|results-table|reports|report] [--select dn] [--search text]` (renders offscreen;
+welcome|connect|browse|disconnect|home|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|ad-rights|palette|results-table|reports|report] [--select dn] [--search text]` (renders offscreen;
 `palette`: --select and its parent bookmarked, then Ctrl+K with --search typed;
 `ad-account`, `ad-password` and `ad-rights` show a made-up Active Directory user, without a server,
 `ad-rights` with a helpdesk's rights on it: attributes locked in edit mode, the rights popover open;
