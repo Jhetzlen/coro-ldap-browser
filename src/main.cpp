@@ -53,7 +53,7 @@ struct options
 				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
 				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|palette|ad-rights|results-table|reports|report] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|add-attribute|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|palette|ad-rights|results-table|reports|report] "
 				 "[--select dn] [--search text] [--tabs N] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
@@ -385,6 +385,17 @@ auto screenshot_steps(browser::app &a, const options &o) -> std::vector<std::fun
 			browser().invoke_value_added("mail");
 			browser().invoke_value_edited("mail", 2, "j.doe@example.org");
 			browser().invoke_value_removed("mobile", 0);
+		});
+	}
+	if (o.scene == "add-attribute") {
+		// --select in edit mode, its "Add attribute" picker filtered by --search.
+		steps.emplace_back([browser] { browser().invoke_edit_toggled(); });
+		steps.emplace_back([browser, &o] {
+			browser().invoke_open_dialog("add-attribute", "");
+			if (!o.search.empty()) {
+				browser().set_picker_filter(slint::SharedString(o.search));
+				browser().invoke_picker_filter_changed();
+			}
 		});
 	}
 	if (o.scene == "new-entry") {

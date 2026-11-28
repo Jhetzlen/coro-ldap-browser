@@ -1,6 +1,6 @@
 // What the editor needs from the server's schema: the attributes an entry's
-// object classes allow (MUST, MAY, through SUP chains), whether one is
-// single-valued, binary, and a hint of its syntax.
+// object classes allow (MUST, MAY, through SUP chains and DIT content
+// rules), whether one is single-valued, binary, and a hint of its syntax.
 #pragma once
 
 #include "search.hpp"
@@ -24,8 +24,11 @@ struct allowed_attributes
 class directory_schema
 {
   public:
+	// The subschema's attributeTypes, objectClasses and dITContentRules
+	// (Active Directory names each class's auxiliary classes in the latter).
 	[[nodiscard]] static auto parse(std::span<const std::string> attribute_types,
-	  std::span<const std::string> object_classes) -> directory_schema;
+	  std::span<const std::string> object_classes,
+	  std::span<const std::string> dit_content_rules = {}) -> directory_schema;
 
 	[[nodiscard]] auto empty() const noexcept -> bool { return attributes_.empty(); }
 	[[nodiscard]] auto attribute(std::string_view name) const -> const schema_attribute *;
@@ -36,7 +39,9 @@ class directory_schema
 	[[nodiscard]] auto attribute_names() const -> std::vector<std::string>;
 
 	// Through SUP chains; `object_classes` as an entry lists them (auxiliary
-	// ones included). objectClass itself is left out.
+	// ones included), with each class's DIT content rule: its AUX classes
+	// (through SUP too), MUST and MAY, its NOT taken out of the MAY.
+	// objectClass itself is left out.
 	[[nodiscard]] auto allowed(std::span<const std::string> object_classes) const -> allowed_attributes;
 
 	[[nodiscard]] auto single_value(std::string_view attribute) const -> bool;
@@ -59,6 +64,8 @@ class directory_schema
 	std::vector<ldap::object_class_description> classes_{};
 	std::unordered_map<std::string, std::size_t> attribute_index_{};// lower-case name or OID
 	std::unordered_map<std::string, std::size_t> class_index_{};
+	std::vector<ldap::dit_content_rule> rules_{};
+	std::unordered_map<std::string, std::size_t> rule_index_{};// lower-case structural class OID
 };
 
 }// namespace browser

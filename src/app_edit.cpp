@@ -566,10 +566,12 @@ void app::push_addable(const tab &t)
 	std::vector<Choice> items;
 	if (t.edit) {
 		const std::string filter = to_string(ui_->global<Browser>().get_picker_filter());
-		for (const auto &name : t.edit->addable()) {
-			if (!filter.empty() && !contains_ci(name, filter)) {
-				continue;
-			}
+		auto names = t.edit->addable();
+		std::erase_if(names, [&filter](const std::string &n) { return !filter.empty() && !contains_ci(n, filter); });
+		// Those starting with the filter first ("mail" before "altSecurityIdentities"...).
+		std::ranges::stable_partition(
+		  names, [&filter](const std::string &n) { return lower(n).starts_with(lower(filter)); });
+		for (const auto &name : names) {
 			std::string detail = t.edit->syntax_hint(name);
 			if (t.edit->required(name)) {
 				detail = detail.empty() ? std::string("required") : std::format("{} · required", detail);

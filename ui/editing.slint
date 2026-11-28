@@ -895,23 +895,34 @@ component AddAttributeDialog inherits VerticalLayout {
     spacing: 14px;
     DialogHeader {
         title: "Add an attribute";
-        subtitle: "allowed by this entry's object classes";
+        subtitle: Browser.picker-filter == ""
+            ? "\{Browser.addable.length} allowed here, not set yet"
+            : "\{Browser.addable.length} matching “\{Browser.picker-filter}”";
         icon: Icons.plus;
     }
+    // Typed into at once; Enter adds the first match.
     TextField {
         has-icon: true;
         icon: Icons.search;
-        placeholder: "Filter";
+        placeholder: "Filter by name";
         text <=> Browser.picker-filter;
         edited => { Browser.picker-filter-changed(); }
+        accepted => {
+            if Browser.addable.length > 0 {
+                Browser.attribute-added(Browser.addable[0].name);
+            }
+        }
+        init => { self.focus-input(); }
     }
     ChoiceList {
-        height: 300px;
+        height: 340px;
         items: Browser.addable;
         picked(name) => { Browser.attribute-added(name); }
     }
     if Browser.addable.length == 0: Hint {
-        text: "Nothing more is allowed, or the schema is unknown.";
+        text: Browser.picker-filter != ""
+            ? "No allowed attribute matches this filter."
+            : "Nothing more is allowed, or the schema is unknown.";
     }
     DialogFooter {
         action: "";
