@@ -198,6 +198,15 @@ class app
 	  const std::vector<std::string> &requested);
 	// The search or report shown, again (a column added).
 	void requery(const std::shared_ptr<tab> &t);
+	// A new search or report: the one running stopped and its answer
+	// ignored; the new one's number (tab::query).
+	static auto new_query(tab &t) -> int;
+	// No results shown and the tree unfiltered. `failed`: a search or report
+	// that failed, still the one shown (searched, its report kept).
+	void clear_results(const std::shared_ptr<tab> &t, bool failed = false);
+	// The work reading the search shown (tab::results) with `columns`: from
+	// the first page, or (`next`) its next page.
+	[[nodiscard]] static auto results_page(const tab &t, bool next, std::vector<std::string> columns);
 	// Writes the results as the table shows them (columns, order); false when
 	// the Results tab is not a table.
 	[[nodiscard]] auto export_table(tab &t, const std::string &path, bool csv) -> bool;

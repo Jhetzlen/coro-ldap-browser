@@ -16,12 +16,6 @@ namespace {
 	constexpr std::int32_t compare_page_size = 500;
 	constexpr std::size_t compare_cap = 10000;
 
-	constexpr ldap::search_scope compare_scopes[] = {
-		ldap::search_scope::base_object,
-		ldap::search_scope::single_level,
-		ldap::search_scope::whole_subtree,
-	};
-
 	struct compared_page
 	{
 		std::vector<compared_entry> entries{};
@@ -200,7 +194,7 @@ void app::fetch_compare(const std::shared_ptr<tab> &owner,
 {
 	const auto &c = owner->compare;
 	std::string base = side == compare_side::left ? c.left_base : c.right_base;
-	const auto scope = compare_scopes[static_cast<std::size_t>(std::clamp(c.scope, 0, 2))];
+	const auto scope = detail::scope_of(c.scope);
 	run(
 	  source,
 	  [base, scope, from = std::move(from), stop = c.stop.get_token(), ignored = ignore_list(c.ignore)](

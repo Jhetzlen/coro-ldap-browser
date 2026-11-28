@@ -18,12 +18,6 @@ namespace {
 	using detail::assign;
 	using detail::to_string;
 
-	constexpr ldap::search_scope scopes[] = {
-		ldap::search_scope::base_object,
-		ldap::search_scope::single_level,
-		ldap::search_scope::whole_subtree,
-	};
-
 	// What a new connection's table shows until the user picks.
 	const std::vector<std::string> default_columns{ "mail", "telephoneNumber" };
 
@@ -72,17 +66,8 @@ void app::connect_table_callbacks()
 	}));
 	rt.on_column_removed(with_active([this](const auto &t, int index) { remove_column(t, index); }));
 	rt.on_report_closed(with_active([this](const auto &t) {
-		t->query_stop.request_stop();
-		t->query_stop = {};
-		++t->query;
-		t->searched = false;
-		t->note.clear();
-		t->results.next.reset();
-		t->result_cursor = -1;
-		assign(*t->result_model, {});
-		clear_table(*t);
-		push_status(*t);
-		leave_filter(t, true);
+		(void)new_query(*t);
+		clear_results(t);
 	}));
 	rt.on_picker_opened(with_active([this](const auto &t) {
 		t->table.picker_open = true;
@@ -407,26 +392,39 @@ void app::requery(const std::shared_ptr<tab> &t)
 	if (t->results.next) {
 		t->results.next.reset();// read again from the first page
 	}
-	const int query = ++t->query;
-	t->query_stop.request_stop();
-	t->query_stop = {};
+	const int query = new_query(*t);
 	const auto requested = t->table.requested();
-	const auto r = t->results;
 	run(
 	  t,
-	  [r, requested, stop = t->query_stop.get_token()](std::unique_ptr<session> &s) {
-		  return s->quick_search(r.base,
-			scopes[std::clamp(r.scope, 0, 2)],
-			r.text,
-			static_cast<match_mode>(r.mode),
-			stop,
-			search_size_limit,
-			nullptr,
-			requested);
-	  },
+	  results_page(*t, false, requested),
 	  [this, query, requested](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
 		  show_query_results(t, query, std::move(hits), requested);
 	  });
+}
+
+auto app::new_query(tab &t) -> int
+{
+	t.query_stop.request_stop();
+	t.query_stop = {};
+	return ++t.query;
+}
+
+void app::clear_results(const std::shared_ptr<tab> &t, bool failed)
+{
+	t->searched = failed;
+	t->note.clear();
+	t->results.next.reset();
+	t->result_cursor = -1;
+	assign(*t->result_model, {});
+	if (failed) {
+		t->table.hits.clear();
+		t->table.texts.clear();
+		push_table_rows(*t, true);
+	} else {
+		clear_table(*t);
+	}
+	push_status(*t);
+	leave_filter(t, true);
 }
 
 void app::show_query_results(const std::shared_ptr<tab> &t,
@@ -444,14 +442,7 @@ void app::show_query_results(const std::shared_ptr<tab> &t,
 		if (hits.error().code == ldap::cond::canceled) {
 			return;
 		}
-		assign(*t->result_model, {});
-		t->note.clear();
-		t->results.next.reset();
-		t->table.hits.clear();
-		t->table.texts.clear();
-		push_table_rows(*t, true);
-		push_status(*t);
-		leave_filter(t, true);
+		clear_results(t, true);
 		fail(*t, hits.error());
 		return;
 	}

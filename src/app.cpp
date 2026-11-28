@@ -100,12 +100,6 @@ namespace {
 		return std::format("{} children under {}, more to load", next->loaded, dn);
 	}
 
-	constexpr ldap::search_scope scopes[] = {
-		ldap::search_scope::base_object,
-		ldap::search_scope::single_level,
-		ldap::search_scope::whole_subtree,
-	};
-
 }// namespace
 
 app::app(slint::ComponentHandle<AppWindow> ui,
@@ -811,64 +805,23 @@ void app::search(bool typed)
 	for (const auto &w : words) {
 		letters += fold_length(w);
 	}
-	t->query_stop.request_stop();
-	t->query_stop = {};
-	const int query = ++t->query;
+	const int query = new_query(*t);
 	if (typed && !raw && letters < min_search_letters) {
 		if (words.empty()) {
-			t->searched = false;
-			t->note.clear();
-			t->results.next.reset();
-			t->result_cursor = -1;
-			assign(*t->result_model, {});
-			clear_table(*t);
-			push_status(*t);
-			leave_filter(t, true);
+			clear_results(t);
 		}
 		return;
 	}
 	const std::string base = !t->scope_dn.empty() ? t->scope_dn : t->roots.empty() ? std::string() : t->roots.front();
 	t->results = { .base = base, .scope = t->scope, .text = t->search_text, .mode = t->search_mode };
-	t->table.report.reset();// a search of the user's: no longer the report
+	if (t->table.report) {
+		t->table.report.reset();// a search of the user's: no longer the report
+		push_table(*t);// its title and columns gone
+	}
 	const auto columns = t->table.requested();
-	run(
-	  t,
-	  [base,
-		scope = scopes[t->scope],
-		text = t->search_text,
-		mode = static_cast<match_mode>(t->search_mode),
-		stop = t->query_stop.get_token(),
-		columns](std::unique_ptr<session> &s) {
-		  return s->quick_search(base, scope, text, mode, stop, search_size_limit, nullptr, columns);
-	  },
-	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
-		  if (query != t->query) {
-			  return;
-		  }
-		  t->left_tab = 1;
-		  t->searched = true;
-		  t->result_cursor = -1;
-		  if (!hits) {
-			  if (hits.error().code == ldap::cond::canceled) {
-				  return;
-			  }
-			  assign(*t->result_model, {});
-			  clear_table(*t);
-			  t->note.clear();
-			  t->results.next.reset();
-			  push_status(*t);
-			  leave_filter(t, true);
-			  fail(*t, hits.error());
-			  return;
-		  }
-		  prepare_hits(*t, hits->entries, columns);
-		  t->note = hits->note;
-		  t->results.next = hits->next;
-		  set_status(*t,
-			hits->entries.empty() ? std::string("No results") : std::format("{} entries found", hits->entries.size()));
-		  push_results(*t, hits->entries, false);
-		  filter_results(t, hits->entries, false);
-	  });
+	run(t, results_page(*t, false, columns), [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
+		show_query_results(t, query, std::move(hits), columns);
+	});
 }
 
 void app::more_results(const std::shared_ptr<tab> &t)
@@ -882,16 +835,7 @@ void app::more_results(const std::shared_ptr<tab> &t)
 	const auto columns = t->table.requested();
 	run(
 	  t,
-	  [r = t->results, stop = t->query_stop.get_token(), columns](std::unique_ptr<session> &s) {
-		  return s->quick_search(r.base,
-			scopes[r.scope],
-			r.text,
-			static_cast<match_mode>(r.mode),
-			stop,
-			search_size_limit,
-			&*r.next,
-			columns);
-	  },
+	  results_page(*t, true, columns),
 	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
 		  if (query != t->query) {
 			  return;

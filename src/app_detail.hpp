@@ -24,6 +24,17 @@ namespace browser::detail {
 
 inline auto to_string(const slint::SharedString &s) -> std::string { return std::string(std::string_view(s)); }
 
+// The search scope of a UI index: 0 base, 1 one level, 2 subtree.
+constexpr auto scope_of(int index) -> ldap::search_scope
+{
+	constexpr ldap::search_scope scopes[] = {
+		ldap::search_scope::base_object,
+		ldap::search_scope::single_level,
+		ldap::search_scope::whole_subtree,
+	};
+	return scopes[std::clamp(index, 0, 2)];
+}
+
 // "~/x" under the home directory.
 inline auto expand_home(std::string path) -> std::string
 {
@@ -302,6 +313,21 @@ struct app::tab
 };
 
 inline auto app::unsaved(const tab &t) -> bool { return t.editing && t.edit && !t.applying && t.edit->dirty(); }
+
+inline auto app::results_page(const tab &t, bool next, std::vector<std::string> columns)
+{
+	return [r = t.results, next, stop = t.query_stop.get_token(), columns = std::move(columns)](
+			 std::unique_ptr<session> &s) {
+		return s->quick_search(r.base,
+		  detail::scope_of(r.scope),
+		  r.text,
+		  static_cast<match_mode>(r.mode),
+		  stop,
+		  search_size_limit,
+		  next && r.next ? &*r.next : nullptr,
+		  columns);
+	};
+}
 
 namespace detail {
 	// What a tab's work returns, a task's value when it is a coroutine.

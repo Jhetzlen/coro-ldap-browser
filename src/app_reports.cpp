@@ -129,9 +129,7 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 	v.report_error.clear();
 	v.running = index;
 	push_reports(*t);
-	t->query_stop.request_stop();
-	t->query_stop = {};
-	const int query = ++t->query;
+	const int query = new_query(*t);
 	const report_context context{ .now = now_seconds() };
 	const std::string base = t->roots.front();
 	run(

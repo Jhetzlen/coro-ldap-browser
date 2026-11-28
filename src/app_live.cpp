@@ -23,12 +23,6 @@ namespace {
 	constexpr std::size_t row_values = 3;
 	constexpr std::chrono::milliseconds flash_time{ 1500 };
 
-	constexpr ldap::search_scope scopes[] = {
-		ldap::search_scope::base_object,
-		ldap::search_scope::single_level,
-		ldap::search_scope::whole_subtree,
-	};
-
 	auto values_text(std::string_view name, const std::vector<std::string> &values) -> std::string
 	{
 		std::string out;
@@ -203,7 +197,7 @@ void app::start_live(const std::shared_ptr<tab> &t)
 	}
 	live_query q{
 		.base = v.base.empty() && !t->roots.empty() ? t->roots.front() : v.base,
-		.scope = scopes[v.scope],
+		.scope = detail::scope_of(v.scope),
 		.filter = v.query_filter,
 	};
 	v.base = q.base;
