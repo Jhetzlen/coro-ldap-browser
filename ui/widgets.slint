@@ -1,5 +1,5 @@
 import { Theme, Icons } from "theme.slint";
-import { DropChoice } from "state.slint";
+import { Browser, DropChoice } from "state.slint";
 
 export component Icon inherits Image {
     in property <color> tint: Theme.text-secondary;
@@ -467,6 +467,46 @@ export component EmptyState inherits VerticalLayout {
     }
 }
 
+// A filter chip that shows or hides one kind of row: a colored dot, the
+// label and its count (compare's diff kinds, live's change kinds).
+export component ToggleChip inherits Rectangle {
+    in property <color> tint;
+    in property <string> label;
+    in property <int> count;
+    in property <bool> shown;
+    callback toggled();
+    height: 24px;
+    min-width: row.preferred-width;
+    border-radius: 12px;
+    background: shown ? tint.with-alpha(Theme.dark ? 0.18 : 0.12) : area.has-hover ? Theme.hover : transparent;
+    border-width: 1px;
+    border-color: shown ? tint.with-alpha(0.35) : Theme.border-strong;
+    animate background { duration: 120ms; }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 9px;
+        spacing: 5px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: root.shown ? root.tint : Theme.text-muted;
+        }
+        Text {
+            text: root.label + " " + root.count;
+            font-size: Theme.text-xs;
+            font-weight: 500;
+            color: root.shown ? Theme.text : Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
 // An error with its details behind a disclosure.
 export component Banner inherits Rectangle {
     in property <string> message;
@@ -641,4 +681,86 @@ export component Dropdown inherits Rectangle {
             }
         }
     }
+}
+
+// The parts of a modal dialog (Browser.dialog): the title row with its close
+// button, the error line and the Cancel / action row.
+export component DialogHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> icon;
+    in property <color> tint: Theme.accent;
+    spacing: 12px;
+    Rectangle {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        background: root.tint.with-alpha(0.14);
+        Icon {
+            width: 18px;
+            height: 18px;
+            source: root.icon;
+            tint: root.tint;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.title;
+            font-size: Theme.text-lg;
+            font-weight: 600;
+            color: Theme.text;
+            overflow: elide;
+        }
+        if root.subtitle != "": Text {
+            text: root.subtitle;
+            font-size: Theme.text-sm;
+            font-family: Theme.mono;
+            color: Theme.text-muted;
+            overflow: elide;
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+    IconButton {
+        icon: Icons.close;
+        clicked => { Browser.dialog-closed(); }
+    }
+}
+
+export component DialogFooter inherits HorizontalLayout {
+    in property <string> action;
+    in property <string> kind: "primary";
+    in property <bool> enabled: true;
+    in property <bool> cancel: true;
+    callback act();
+    spacing: 10px;
+    if Browser.dialog-busy: LoadingDot {
+        y: (parent.height - self.height) / 2;
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+    // Extra buttons, before Cancel (membership's Back).
+    @children
+    if root.cancel: Button {
+        text: "Cancel";
+        kind: "ghost";
+        clicked => { Browser.dialog-closed(); }
+    }
+    if root.action != "": Button {
+        text: root.action;
+        kind: root.kind;
+        enabled: root.enabled && !Browser.dialog-busy;
+        clicked => { root.act(); }
+    }
+}
+
+export component DialogError inherits Text {
+    text: Browser.dialog-error;
+    font-size: Theme.text-sm;
+    color: Theme.danger;
+    wrap: word-wrap;
 }

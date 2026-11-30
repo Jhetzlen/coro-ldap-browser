@@ -919,7 +919,7 @@ component SecurityBadge inherits Chip {
 }
 
 // The header's Export, Import and New entry, behind one button in a narrow window.
-component MoreItem inherits Rectangle {
+component HeaderMenuItem inherits Rectangle {
     in property <image> icon;
     in property <string> text;
     callback clicked();
@@ -970,17 +970,17 @@ component MoreActions inherits Rectangle {
             VerticalLayout {
                 padding: 6px;
                 spacing: 1px;
-                MoreItem {
+                HeaderMenuItem {
                     icon: Icons.download;
                     text: "Export";
                     clicked => { Browser.open-dialog("export", ""); }
                 }
-                MoreItem {
+                HeaderMenuItem {
                     icon: Icons.upload;
                     text: "Import";
                     clicked => { Browser.open-dialog("import", ""); }
                 }
-                MoreItem {
+                HeaderMenuItem {
                     icon: Icons.file-plus;
                     text: "New entry";
                     clicked => { Browser.open-dialog("new-entry", ""); }
