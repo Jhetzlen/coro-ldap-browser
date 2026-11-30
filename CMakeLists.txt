@@ -65,6 +65,7 @@ add_library(browser_core STATIC
     src/session_account.cpp
     src/session_groups.cpp
     src/session_info.cpp
+    src/session_ldif.cpp
     src/session_membership.cpp
     src/session_rights.cpp
     src/session_reports.cpp

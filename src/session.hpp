@@ -237,7 +237,7 @@ class session
 	// User attributes of each DN, in order.
 	[[nodiscard]] auto entries(std::span<const std::string> dns) -> task<ldap::result<std::vector<ldap::entry>>>;
 	// Why the record would fail (read only, after the earlier records of
-	// `state`); empty if it would go through.
+	// `state`); empty if it would go through (session_ldif.cpp).
 	[[nodiscard]] auto check(const ldif_record &r, dry_run &state) -> task<std::string>;
 	// The record's add, modify, delete or modrdn.
 	[[nodiscard]] auto apply(const ldif_record &r) -> task<ldap::result<void>>;
