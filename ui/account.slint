@@ -60,6 +60,8 @@ export component AccountChips inherits HorizontalLayout {
 
 // Edit mode's account actions; the password goes through "Set password…".
 export component AccountActions inherits HorizontalLayout {
+    // A narrow entry card: the checkbox's text cut short.
+    in property <bool> narrow;
     spacing: 4px;
     alignment: start;
     Text {
@@ -91,7 +93,7 @@ export component AccountActions inherits HorizontalLayout {
     }
     if !Account.computer: Checkbox {
         y: (parent.height - self.height) / 2;
-        text: "User must change password at next logon";
+        text: root.narrow ? "Must change password" : "User must change password at next logon";
         checked <=> Account.must-change;
         enabled: !Account.busy;
         toggled => { Account.set-must-change(self.checked); }

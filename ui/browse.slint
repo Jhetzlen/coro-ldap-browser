@@ -611,6 +611,8 @@ component GroupItem inherits Rectangle {
 }
 
 component EntryCard inherits Card {
+    // A narrow window: edit mode's actions as icons.
+    in property <bool> narrow;
     property <int> value-index: -1;
     // The value panel shows a row by its index: closed when the rows change
     // under it (another entry, a section folded or opened, another view).
@@ -695,17 +697,29 @@ component EntryCard inherits Card {
                         horizontal-stretch: 1;
                     }
                 }
-                HorizontalLayout {
-                    spacing: 6px;
-                    alignment: start;
-                    for c[i] in Browser.entry-classes: Chip {
-                        text: c;
-                        tint: i == 0 ? Theme.accent : Theme.text-secondary;
-                        fill: i == 0 ? Theme.accent-soft : Theme.hover;
+                // The chip rows are cut at the card's edge rather than widening
+                // the card, which would push the DN's end and "Show in tree" out.
+                Rectangle {
+                    min-width: 0px;
+                    height: class-chips.preferred-height;
+                    clip: true;
+                    class-chips := HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for c[i] in Browser.entry-classes: Chip {
+                            text: c;
+                            tint: i == 0 ? Theme.accent : Theme.text-secondary;
+                            fill: i == 0 ? Theme.accent-soft : Theme.hover;
+                        }
+                        if Rights.shown && !Browser.entry-deleted: RightsBadge { }
                     }
-                    if Rights.shown && !Browser.entry-deleted: RightsBadge { }
                 }
-                if Account.applies && !Browser.entry-deleted: AccountChips { }
+                if Account.applies && !Browser.entry-deleted: Rectangle {
+                    min-width: 0px;
+                    height: account-chips.preferred-height;
+                    clip: true;
+                    account-chips := AccountChips { }
+                }
             }
             if !Browser.editing && !Browser.entry-deleted: Button {
                 y: 0px;
@@ -751,10 +765,14 @@ component EntryCard inherits Card {
                 }
             }
         }
-        if Browser.editing && Browser.can-edit: EditActions { }
+        if Browser.editing && Browser.can-edit: EditActions {
+            icon-only: root.narrow;
+        }
         if Browser.editing && Browser.can-edit && Browser.has-password && Browser.password-refused != "": PasswordRefusal { }
         if Browser.editing && Browser.can-edit && (Rights.delete-refused != "" || Rights.rename-refused != ""): RightsRefusal { }
-        if Browser.editing && Browser.can-edit && Account.applies && !Browser.entry-deleted: AccountActions { }
+        if Browser.editing && Browser.can-edit && Account.applies && !Browser.entry-deleted: AccountActions {
+            narrow: root.narrow;
+        }
         Rectangle {
             height: 1px;
             background: Theme.border;
@@ -1013,6 +1031,7 @@ export component BrowsePage inherits Rectangle {
             }
             EntryCard {
                 horizontal-stretch: 1;
+                narrow: root.narrow;
             }
         }
     }

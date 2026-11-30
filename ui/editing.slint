@@ -175,60 +175,75 @@ export component PasswordRefusal inherits HorizontalLayout {
 
 // The entry card's actions in edit mode.
 export component EditActions inherits HorizontalLayout {
+    // A narrow entry card: icons only, the names as tooltips.
+    in property <bool> icon-only;
+    property <string> password-tip: Browser.password-refused != "" ? Browser.password-refused : "Set password…";
     spacing: 4px;
     alignment: start;
     if Browser.has-password: Button {
         height: 30px;
         kind: "ghost";
         font-size: Theme.text-sm;
-        text: "Set password…";
+        text: root.icon-only ? "" : "Set password…";
         has-icon: true;
         icon: Icons.key;
         enabled: Browser.password-refused == "";
         clicked => { Browser.open-dialog("password", ""); }
-        if Browser.password-refused != "": Tooltip {
-            text: @markdown("\{Browser.password-refused}");
+        if root.icon-only || Browser.password-refused != "": Tooltip {
+            text: @markdown("\{root.password-tip}");
         }
     }
     Button {
         height: 30px;
         kind: "ghost";
         font-size: Theme.text-sm;
-        text: "Rename…";
+        text: root.icon-only ? "" : "Rename…";
         has-icon: true;
         icon: Icons.rename;
         enabled: Rights.rename-refused == "";
         clicked => { Browser.open-dialog("rename", ""); }
+        if root.icon-only: Tooltip {
+            text: @markdown("Rename…");
+        }
     }
     Button {
         height: 30px;
         kind: "ghost";
         font-size: Theme.text-sm;
-        text: "Move to…";
+        text: root.icon-only ? "" : "Move to…";
         has-icon: true;
         icon: Icons.move;
         enabled: Rights.rename-refused == "";
         clicked => { Browser.open-dialog("move", ""); }
+        if root.icon-only: Tooltip {
+            text: @markdown("Move to…");
+        }
     }
     Button {
         height: 30px;
         kind: "ghost";
         font-size: Theme.text-sm;
-        text: "Add attribute";
+        text: root.icon-only ? "" : "Add attribute";
         has-icon: true;
         icon: Icons.plus;
         clicked => { Browser.open-dialog("add-attribute", ""); }
+        if root.icon-only: Tooltip {
+            text: @markdown("Add attribute");
+        }
     }
     Button {
         height: 30px;
         kind: "danger";
         font-size: Theme.text-sm;
-        text: "Delete…";
+        text: root.icon-only ? "" : "Delete…";
         has-icon: true;
         icon: Icons.trash;
         enabled: Rights.delete-refused == "";
         opacity: self.enabled ? 1 : 0.45;
         clicked => { Browser.open-dialog("delete", ""); }
+        if root.icon-only: Tooltip {
+            text: @markdown("Delete…");
+        }
     }
 }
 
