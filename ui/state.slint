@@ -17,6 +17,10 @@ export struct ConnectionInfo {
     profile: int,// sidebar rows: the saved connection, -1 for none
     security: int,// 0 plain, 1 TLS, 2 local socket
     server: string,
+    // What the root DSE says the server is: "OpenLDAP", "389 Directory Server 2.4",
+    // empty when it tells nothing; its vendorName and vendorVersion, for the tooltip.
+    server-type: string,
+    server-vendor: string,
     slot: int,
     tab: int,// sidebar rows: the open connection, -1 when offline
     title: string,
@@ -216,8 +220,8 @@ export global Browser {
     in property <[ConnectionInfo]> connections;
     in property <int> active: -1;
     in property <[ProfileCard]> profiles;
-    callback connection-selected(int);
-    callback connection-closed(int);
+    callback disconnect-requested(int);// the header's Disconnect: closed, then its settings in the form
+    callback welcome-requested();// the sidebar's title: the saved connections
     // The sidebar: every saved connection in order (open or offline), then
     // the open ones that are not saved. Its rows are indexes into this list.
     in property <[ConnectionInfo]> sidebar;
@@ -230,7 +234,8 @@ export global Browser {
     callback profile-delete-confirmed();
     callback new-connection();
     callback profile-opened(int);
-    callback profile-deleted(int);
+    // The Welcome page's trash: the form opens on its delete confirmation.
+    in-out property <bool> form-delete-asked;
 
     // Connect form
     in-out property <int> profile-index: -1;
@@ -244,6 +249,7 @@ export global Browser {
     in-out property <string> form-authz-id;
     in-out property <string> form-password;
     in-out property <bool> form-allow-cleartext;
+    in-out property <int> form-ntlm-binding;// NTLM over TLS: automatic (tls-server-end-point), none
     in-out property <bool> form-verify: true;
     in-out property <string> form-ca-file;
     in-out property <string> form-cert-file;
@@ -405,6 +411,8 @@ export global Browser {
     in property <string> edit-error;
     in property <bool> conflict;
     in property <bool> has-password;
+    // Why "Set password…" is disabled (no Password Modify, not an AD account); empty: allowed.
+    in property <string> password-refused;
     callback edit-toggled();
     callback value-edited(string, int, string);
     callback value-removed(string, int);

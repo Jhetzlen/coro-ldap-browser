@@ -11,12 +11,6 @@ namespace {
 	// cn=Monitor entries read at most.
 	constexpr int monitor_limit = 500;
 
-	auto strings(const ldap::entry &e, std::string_view type) -> std::vector<std::string>
-	{
-		const auto *v = e.find(type);
-		return v == nullptr ? std::vector<std::string>{} : std::vector<std::string>(v->begin(), v->end());
-	}
-
 }// namespace
 
 auto session::read_server_info() -> task<ldap::result<server_info>>
@@ -31,7 +25,7 @@ auto session::read_server_info() -> task<ldap::result<server_info>>
 	}
 	const auto &root = dse->entries.front();
 	auto info = describe_root_dse(root);
-	auto contexts = strings(root, "monitorContext");
+	auto contexts = values_of(root, "monitorContext");
 	const std::string base = contexts.empty() ? std::string("cn=Monitor") : contexts.front();
 	auto monitor_dn = ldap::dn::parse(base);
 	if (!monitor_dn) {
@@ -68,7 +62,7 @@ auto session::read_schema() -> task<ldap::result<schema_catalog>>
 		co_return std::unexpected(std::move(dse.error()));
 	}
 	const auto subentry =
-	  dse->entries.empty() ? std::vector<std::string>{} : strings(dse->entries.front(), "subschemaSubentry");
+	  dse->entries.empty() ? std::vector<std::string>{} : values_of(dse->entries.front(), "subschemaSubentry");
 	if (subentry.empty()) {
 		co_return ldap::fail(ldap::errc::no_such_object, "the root DSE names no subschema subentry");
 	}
@@ -90,10 +84,10 @@ auto session::read_schema() -> task<ldap::result<schema_catalog>>
 		co_return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", subentry.front()));
 	}
 	const auto &e = schema->entries.front();
-	co_return schema_catalog::parse(strings(e, "attributeTypes"),
-	  strings(e, "objectClasses"),
-	  strings(e, "matchingRules"),
-	  strings(e, "ldapSyntaxes"));
+	co_return schema_catalog::parse(values_of(e, "attributeTypes"),
+	  values_of(e, "objectClasses"),
+	  values_of(e, "matchingRules"),
+	  values_of(e, "ldapSyntaxes"));
 }
 
 }// namespace browser

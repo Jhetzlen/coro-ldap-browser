@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdlib>
 #include <deque>
+#include <format>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -18,11 +19,23 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace browser::detail {
 
 inline auto to_string(const slint::SharedString &s) -> std::string { return std::string(std::string_view(s)); }
+
+// The search scope of a UI index: 0 base, 1 one level, 2 subtree.
+constexpr auto scope_of(int index) -> ldap::search_scope
+{
+	constexpr ldap::search_scope scopes[] = {
+		ldap::search_scope::base_object,
+		ldap::search_scope::single_level,
+		ldap::search_scope::whole_subtree,
+	};
+	return scopes[std::clamp(index, 0, 2)];
+}
 
 // "~/x" under the home directory.
 inline auto expand_home(std::string path) -> std::string
@@ -82,6 +95,38 @@ template<class T> void patch(slint::VectorModel<T> &model, std::vector<T> rows, 
 	for (std::size_t i = common; i < new_middle; ++i) {
 		model.insert(head + i, rows[head + i]);
 	}
+}
+
+// The window's pages (Browser.page).
+constexpr int page_welcome = 0;
+constexpr int page_form = 1;
+constexpr int page_browse = 2;
+
+// SASL GSSAPI: on Windows, SSPI's Kerberos with the Windows sign-in.
+#ifdef _WIN32
+constexpr std::string_view sso_label = "Windows";
+#else
+constexpr std::string_view sso_label = "Kerberos";
+#endif
+
+// Who the connection binds as, for the header and the sidebar.
+inline auto identity(const connect_params &p) -> std::string
+{
+	switch (p.auth) {
+	case auth_method::anonymous:
+		return "anonymous";
+	case auth_method::simple:
+		return p.bind_dn;
+	case auth_method::external:
+		return "SASL EXTERNAL";
+	case auth_method::scram:
+		return std::format("{} (SCRAM-SHA-256)", p.username);
+	case auth_method::ntlm:
+		return std::format("{} (NTLM)", p.username);
+	case auth_method::gssapi:
+		return p.username.empty() ? std::string(sso_label) : std::format("{} ({})", p.username, sso_label);
+	}
+	return {};
 }
 
 }// namespace browser::detail
@@ -206,6 +251,10 @@ struct app::tab
 
 	// Editing
 	std::shared_ptr<const directory_schema> schema{};
+	// The server, as connecting read it: on AD (ad_family()) its errors in ldap::ad::explain()'s
+	// words; whether the root DSE lists Password Modify.
+	server_kind server_type = server_kind::unknown;
+	bool password_modify = false;
 	entry_data current{};// the selected entry as last read
 	bool has_current = false;
 	bool editing = false;
@@ -299,6 +348,21 @@ struct app::tab
 
 inline auto app::unsaved(const tab &t) -> bool { return t.editing && t.edit && !t.applying && t.edit->dirty(); }
 
+inline auto app::results_page(const tab &t, bool next, std::vector<std::string> columns)
+{
+	return [r = t.results, next, stop = t.query_stop.get_token(), columns = std::move(columns)](
+			 std::unique_ptr<session> &s) {
+		return s->quick_search(r.base,
+		  detail::scope_of(r.scope),
+		  r.text,
+		  static_cast<match_mode>(r.mode),
+		  stop,
+		  search_size_limit,
+		  next && r.next ? &*r.next : nullptr,
+		  columns);
+	};
+}
+
 namespace detail {
 	// What a tab's work returns, a task's value when it is a coroutine.
 	template<class Work, class Made = std::invoke_result_t<Work &, std::unique_ptr<session> &>> struct work_value
@@ -354,5 +418,33 @@ template<class Work, class Done> void app::run(const std::shared_ptr<tab> &t, Wo
 	  });
 }
 
+template<class Work, class Done> void app::run_secret(Work work, Done done)
+{
+	++secret_jobs_;
+	secrets_worker_.post([this, work = std::move(work), done = std::move(done)]() mutable {
+		if constexpr (std::is_void_v<std::invoke_result_t<Work &, secret_store &>>) {
+			work(*secrets_);
+			slint::invoke_from_event_loop([this, done]() mutable {
+				--secret_jobs_;
+				done();
+			});
+		} else {
+			auto r = work(*secrets_);
+			slint::invoke_from_event_loop([this, r = std::move(r), done]() mutable {
+				--secret_jobs_;
+				done(std::move(r));
+			});
+		}
+	});
+}
+
+template<class F, class When> auto app::with_active(F f, When when)
+{
+	return [this, f = std::move(f), when = std::move(when)](auto... args) {
+		if (auto t = active(); t && when(*t)) {
+			f(t, args...);
+		}
+	};
+}
 
 }// namespace browser

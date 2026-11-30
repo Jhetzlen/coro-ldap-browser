@@ -1,26 +1,18 @@
 #include "edit.hpp"
 #include "rights.hpp"
+#include "text.hpp"
 
 #include "jhetz/ldap/dn.hpp"
 #include "jhetz/ldap/operations.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <format>
+#include <unordered_set>
 #include <utility>
 
 namespace browser {
 
 namespace {
-
-	auto lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		for (char &c : out) {
-			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-		}
-		return out;
-	}
 
 	auto non_empty(const std::vector<std::string> &values) -> std::vector<std::string>
 	{
@@ -31,6 +23,22 @@ namespace {
 			}
 		}
 		return out;
+	}
+
+	// The schema's name for the type of an attribute description, its options
+	// (";lang-fr", ";binary") kept as given.
+	auto canonical_description(const directory_schema *schema, std::string_view name) -> std::string
+	{
+		const auto semicolon = std::min(name.find(';'), name.size());
+		const auto type = name.substr(0, semicolon);
+		return (schema != nullptr ? schema->canonical(type) : std::string(type)) + std::string(name.substr(semicolon));
+	}
+
+	// canonical_description() as a lookup key: description and
+	// description;lang-fr are two keys, DESCRIPTION and description one.
+	auto description_key(const directory_schema *schema, std::string_view name) -> std::string
+	{
+		return text::ascii_lower(canonical_description(schema, name));
 	}
 
 	// a minus b, as multisets.
@@ -49,7 +57,7 @@ entry_edit::entry_edit(const ldap::entry &user, std::shared_ptr<const directory_
   : dn_(user.dn), schema_(std::move(schema))
 {
 	for (const auto &a : user.attributes) {
-		if (lower(a.type.text()) == "objectclass") {
+		if (text::iequals(a.type.text(), "objectclass")) {
 			object_classes_.assign(a.values.begin(), a.values.end());
 			continue;
 		}
@@ -68,9 +76,9 @@ entry_edit::entry_edit(const ldap::entry &user, std::shared_ptr<const directory_
 
 auto entry_edit::find(std::string_view attribute) -> edit_attribute *
 {
-	const auto key = lower(schema_ ? schema_->canonical(attribute) : std::string(attribute));
+	const auto key = description_key(schema_.get(), attribute);
 	for (auto &a : current_) {
-		if (lower(schema_ ? schema_->canonical(a.name) : a.name) == key) {
+		if (description_key(schema_.get(), a.name) == key) {
 			return &a;
 		}
 	}
@@ -79,15 +87,15 @@ auto entry_edit::find(std::string_view attribute) -> edit_attribute *
 
 auto entry_edit::in_rdn(std::string_view attribute, std::string_view value) const -> bool
 {
-	const auto key = lower(schema_ ? schema_->canonical(attribute) : std::string(attribute));
+	const auto key = description_key(schema_.get(), attribute);
 	return std::ranges::any_of(rdn_, [&](const auto &ava) {
-		return lower(schema_ ? schema_->canonical(ava.first) : ava.first) == key && lower(ava.second) == lower(value);
+		return description_key(schema_.get(), ava.first) == key && text::iequals(ava.second, value);
 	});
 }
 
 auto entry_edit::editable(std::string_view attribute) const -> bool
 {
-	const auto name = lower(attribute);
+	const auto name = text::ascii_lower(attribute);
 	if (name == "objectclass" || name == "userpassword" || name == "authpassword") {
 		return false;
 	}
@@ -105,8 +113,9 @@ auto entry_edit::locked(std::string_view attribute) const -> bool
 
 auto entry_edit::required(std::string_view attribute) const -> bool
 {
-	const auto key = lower(schema_ ? schema_->canonical(attribute) : std::string(attribute));
-	return std::ranges::any_of(allowed_.must, [&key](const std::string &m) { return lower(m) == key; });
+	// MUST names a type: description;lang-fr is not the required description.
+	const auto key = description_key(schema_.get(), attribute);
+	return std::ranges::any_of(allowed_.must, [&key](const std::string &m) { return text::ascii_lower(m) == key; });
 }
 
 auto entry_edit::single_value(std::string_view attribute) const -> bool
@@ -123,28 +132,54 @@ auto entry_edit::syntax_hint(std::string_view attribute) const -> std::string
 
 auto entry_edit::addable() const -> std::vector<std::string>
 {
-	std::vector<std::string> out;
-	for (const auto *list : { &allowed_.must, &allowed_.may }) {
-		for (const auto &name : *list) {
-			const auto key = lower(name);
-			const bool present = std::ranges::any_of(current_,
-			  [&](const edit_attribute &a) { return lower(schema_ ? schema_->canonical(a.name) : a.name) == key; });
-			if (!present && editable(name)) {
-				out.push_back(name);
-			}
+	// What the object classes allow: the schema's MUST/MAY (MUST first),
+	// else Active Directory's allowedAttributes, else what the rights make
+	// writable. Then without the attributes present, those not editable and
+	// those the rights refuse.
+	const bool by_schema = schema_ && !schema_->empty() && !(allowed_.must.empty() && allowed_.may.empty());
+	std::vector<std::string> candidates;
+	if (by_schema) {
+		candidates = allowed_.must;
+		candidates.insert(candidates.end(), allowed_.may.begin(), allowed_.may.end());
+	} else if (rights_ && rights_->class_allowed_known) {
+		candidates = rights_->class_allowed;
+	} else if (rights_ && rights_->known()) {
+		candidates = rights_->writable;
+	}
+	const auto key_of = [this](std::string_view name) { return description_key(schema_.get(), name); };
+	// entry_rights::write() for each candidate, without rescanning its lists
+	// (an Active Directory user allows hundreds of attributes).
+	std::unordered_set<std::string> writable;
+	std::unordered_set<std::string> read_only;
+	if (rights_ && rights_->known()) {
+		for (const auto &w : rights_->writable) {
+			writable.insert(key_of(w));
+		}
+		for (const auto &r : rights_->read_only) {
+			read_only.insert(key_of(r));
 		}
 	}
-	if (rights_ && rights_->known() && (!schema_ || schema_->empty())) {
-		// No schema to say what the classes allow: what the rights make writable.
-		std::vector<std::string> present;
-		for (const auto &a : current_) {
-			present.push_back(a.name);
+	const bool refuse_unlisted = rights_ && rights_->source == rights_source::active_directory;
+	std::unordered_set<std::string> seen{ "objectclass" };
+	for (const auto &a : current_) {
+		seen.insert(key_of(a.name));
+	}
+	std::vector<std::string> out;
+	for (const auto &name : candidates) {
+		const auto key = key_of(name);
+		if (!seen.insert(key).second) {
+			continue;
 		}
-		for (auto &name : addable_with_rights(*rights_, out, present, schema_.get())) {
-			if (editable(name) && std::ranges::find(out, name) == out.end()) {
-				out.push_back(std::move(name));
-			}
+		const bool refused = !writable.contains(key) && (refuse_unlisted || read_only.contains(key));
+		const auto *a = schema_ ? schema_->attribute(name) : nullptr;
+		const bool user_writable = a == nullptr || (!a->no_user_modification && a->user_application);
+		if (!refused && user_writable && key != "userpassword" && key != "authpassword") {
+			out.push_back(schema_ ? schema_->canonical(name) : name);
 		}
+	}
+	if (!by_schema) {
+		std::ranges::sort(
+		  out, [](const std::string &x, const std::string &y) { return text::ascii_lower(x) < text::ascii_lower(y); });
 	}
 	return out;
 }
@@ -172,14 +207,18 @@ auto entry_edit::add_value(std::string_view attribute, std::string value) -> std
 	}
 	auto *a = find(attribute);
 	if (a == nullptr) {
-		const auto key = lower(schema_ ? schema_->canonical(attribute) : std::string(attribute));
-		const bool allowed = !schema_ || schema_->empty()
-							 || std::ranges::any_of(allowed_.must, [&key](const auto &m) { return lower(m) == key; })
-							 || std::ranges::any_of(allowed_.may, [&key](const auto &m) { return lower(m) == key; });
+		// What the classes allow is a type; its options are the client's choice.
+		const auto key =
+		  description_key(schema_.get(), attribute.substr(0, std::min(attribute.find(';'), attribute.size())));
+		// Classes the schema does not know: the server decides.
+		const bool allowed =
+		  !schema_ || schema_->empty() || (allowed_.must.empty() && allowed_.may.empty())
+		  || std::ranges::any_of(allowed_.must, [&key](const auto &m) { return text::ascii_lower(m) == key; })
+		  || std::ranges::any_of(allowed_.may, [&key](const auto &m) { return text::ascii_lower(m) == key; });
 		if (!allowed) {
 			return std::format("{} is not allowed by this entry's object classes", attribute);
 		}
-		current_.push_back({ .name = schema_ ? schema_->canonical(attribute) : std::string(attribute) });
+		current_.push_back({ .name = canonical_description(schema_.get(), attribute) });
 		a = &current_.back();
 	}
 	if (single_value(attribute) && !non_empty(a->values).empty()) {
@@ -217,14 +256,14 @@ auto entry_edit::changes() const -> std::vector<ldap::modify_change>
 	std::vector<std::string> names;
 	for (const auto *list : { &original_, &current_ }) {
 		for (const auto &a : *list) {
-			if (std::ranges::none_of(names, [&a](const std::string &n) { return lower(n) == lower(a.name); })) {
+			if (std::ranges::none_of(names, [&a](const std::string &n) { return text::iequals(n, a.name); })) {
 				names.push_back(a.name);
 			}
 		}
 	}
 	const auto values_of = [](const std::vector<edit_attribute> &list, const std::string &name) {
 		for (const auto &a : list) {
-			if (lower(a.name) == lower(name)) {
+			if (text::iequals(a.name, name)) {
 				return non_empty(a.values);
 			}
 		}
@@ -262,14 +301,14 @@ auto entry_edit::diff() const -> std::vector<diff_line>
 	std::vector<std::string> names;
 	for (const auto *list : { &original_, &current_ }) {
 		for (const auto &a : *list) {
-			if (std::ranges::none_of(names, [&a](const std::string &n) { return lower(n) == lower(a.name); })) {
+			if (std::ranges::none_of(names, [&a](const std::string &n) { return text::iequals(n, a.name); })) {
 				names.push_back(a.name);
 			}
 		}
 	}
 	const auto values_of = [](const std::vector<edit_attribute> &list, std::string_view name) {
 		for (const auto &a : list) {
-			if (lower(a.name) == lower(name)) {
+			if (text::iequals(a.name, name)) {
 				return non_empty(a.values);
 			}
 		}
@@ -390,7 +429,7 @@ auto restore_attributes(const ldap::entry &copy, const directory_schema *schema)
 	std::vector<std::string> classes;
 	std::vector<edit_attribute> fields;
 	for (const auto &a : copy.attributes) {
-		const auto name = lower(a.type.text());
+		const auto name = text::ascii_lower(a.type.text());
 		if (name == "objectclass") {
 			classes.assign(a.values.begin(), a.values.end());
 			continue;
@@ -417,7 +456,7 @@ auto add_attributes(const std::vector<std::string> &object_classes, const std::v
 			continue;
 		}
 		const auto same =
-		  std::ranges::find_if(out, [&f](const edit_attribute &a) { return lower(a.name) == lower(f.name); });
+		  std::ranges::find_if(out, [&f](const edit_attribute &a) { return text::iequals(a.name, f.name); });
 		if (same == out.end()) {
 			out.push_back({ .name = f.name, .values = std::move(values) });
 		} else {

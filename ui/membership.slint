@@ -4,7 +4,7 @@
 // that confirms each change and shows what came of it.
 import { ListView } from "std-widgets.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
-import { Banner, Button, Hint, Icon, IconButton, LoadingDot, TextField } from "widgets.slint";
+import { Banner, Button, DialogError, DialogFooter, DialogHeader, Hint, Icon, IconButton, LoadingDot, TextField } from "widgets.slint";
 import { Browser, GroupRow } from "state.slint";
 
 // A picker result: checked when chosen; disabled ones (already a member,
@@ -202,49 +202,15 @@ component PlanItem inherits HorizontalLayout {
     }
 }
 
-component MembershipHeader inherits HorizontalLayout {
-    spacing: 12px;
-    Rectangle {
-        width: 36px;
-        height: 36px;
-        border-radius: 10px;
-        background: (Membership.remove ? Theme.danger : Theme.accent).with-alpha(0.14);
-        Icon {
-            width: 18px;
-            height: 18px;
-            source: Icons.group;
-            tint: Membership.remove ? Theme.danger : Theme.accent;
-        }
-    }
-    VerticalLayout {
-        alignment: center;
-        spacing: 2px;
-        horizontal-stretch: 1;
-        Text {
-            text: Membership.title;
-            font-size: Theme.text-lg;
-            font-weight: 600;
-            color: Theme.text;
-            overflow: elide;
-        }
-        if Membership.subtitle != "": Text {
-            text: Membership.subtitle;
-            font-size: Theme.text-sm;
-            font-family: Theme.mono;
-            color: Theme.text-muted;
-            overflow: elide;
-        }
-    }
-    IconButton {
-        icon: Icons.close;
-        clicked => { Browser.dialog-closed(); }
-    }
-}
-
 // Browser.dialog == "membership".
 export component MembershipDialog inherits VerticalLayout {
     spacing: 14px;
-    MembershipHeader { }
+    DialogHeader {
+        title: Membership.title;
+        subtitle: Membership.subtitle;
+        icon: Icons.group;
+        tint: Membership.remove ? Theme.danger : Theme.accent;
+    }
     if Membership.stage == 0: VerticalLayout {
         spacing: 10px;
         HorizontalLayout {
@@ -338,42 +304,28 @@ export component MembershipDialog inherits VerticalLayout {
             }
         }
     }
-    if Browser.dialog-error != "": Text {
-        text: Browser.dialog-error;
-        font-size: Theme.text-sm;
-        color: Theme.danger;
-        wrap: word-wrap;
-    }
-    HorizontalLayout {
-        spacing: 10px;
-        if Browser.dialog-busy: LoadingDot {
-            y: (parent.height - self.height) / 2;
-        }
-        Rectangle {
-            horizontal-stretch: 1;
+    if Browser.dialog-error != "": DialogError { }
+    DialogFooter {
+        cancel: Membership.stage != 2;
+        action: Membership.stage == 0 ? (Membership.chosen-count > 1 ? "Review \{Membership.chosen-count}…" : "Review…")
+            : Membership.stage == 1 ? (Browser.dialog-busy ? "Applying…" : Membership.remove ? "Remove" : "Add")
+            : "Close";
+        kind: Membership.stage == 1 && Membership.remove ? "destructive" : "primary";
+        enabled: Membership.stage == 0 ? Membership.chosen-count > 0 : Membership.stage == 1 ? Membership.can-apply : true;
+        act => {
+            if Membership.stage == 0 {
+                Membership.review();
+            } else if Membership.stage == 1 {
+                Membership.apply();
+            } else {
+                Browser.dialog-closed();
+            }
         }
         if Membership.stage == 1 && Membership.can-go-back: Button {
             text: "Back";
             kind: "ghost";
             enabled: !Browser.dialog-busy;
             clicked => { Membership.back(); }
-        }
-        Button {
-            text: Membership.stage == 2 ? "Close" : "Cancel";
-            kind: Membership.stage == 2 ? "primary" : "ghost";
-            clicked => { Browser.dialog-closed(); }
-        }
-        if Membership.stage == 0: Button {
-            text: Membership.chosen-count > 1 ? "Review \{Membership.chosen-count}…" : "Review…";
-            kind: "primary";
-            enabled: Membership.chosen-count > 0 && !Browser.dialog-busy;
-            clicked => { Membership.review(); }
-        }
-        if Membership.stage == 1: Button {
-            text: Browser.dialog-busy ? "Applying…" : Membership.remove ? "Remove" : "Add";
-            kind: Membership.remove ? "destructive" : "primary";
-            enabled: Membership.can-apply && !Browser.dialog-busy;
-            clicked => { Membership.apply(); }
         }
     }
 }

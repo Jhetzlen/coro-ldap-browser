@@ -1,18 +1,23 @@
 #include "reports.hpp"
 
 #include "ad_account.hpp"
+#include "model.hpp"
+#include "text.hpp"
 #include "values.hpp"
+
+#include "jhetz/ldap/ad/filetime.hpp"
+#include "jhetz/ldap/ad/filters.hpp"
+#include "jhetz/ldap/ad/user_account_control.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <charconv>
 #include <format>
-#include <limits>
 
 namespace browser {
 
 namespace chrono = std::chrono;
+namespace ad = ldap::ad;
 
 namespace {
 
@@ -78,23 +83,20 @@ namespace {
 	} };
 
 	constexpr std::string_view ad_users = "(objectCategory=person)(objectClass=user)";
-	constexpr std::int64_t ticks_per_second = 10'000'000;
-	constexpr std::int64_t unix_epoch_seconds = 11'644'473'600;// 1601-01-01 to 1970-01-01
 
-	auto lower(std::string_view s) -> std::string
+	// (userAccountControl:1.2.840.113556.1.4.803:=bits): every bit set.
+	auto uac_set(ad::user_account_control bits) -> std::string
 	{
-		std::string out(s);
-		std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		return out;
+		return std::string(ad::all_bits(ldap::filters::attr("userAccountControl"), bits).to_string());
 	}
 
-	auto first(const ldap::entry &e, std::string_view name) -> std::optional<std::string>
+	template<class T> auto decoded(const std::optional<std::string> &text) -> std::optional<T>
 	{
-		const auto *values = e.find(name);
-		if (values == nullptr || values->empty()) {
+		if (!text) {
 			return std::nullopt;
 		}
-		return std::string(values->front());
+		auto v = ldap::value_traits<T>::decode(*text);
+		return v ? std::optional<T>(*v) : std::nullopt;
 	}
 
 	auto integer(std::string_view text) -> std::optional<std::int64_t>
@@ -118,9 +120,9 @@ namespace {
 	// The ppolicy entry an entry falls under: its pwdPolicySubentry, else the default.
 	auto policy_for(const ldap::entry &e, std::span<const password_policy> policies) -> const password_policy *
 	{
-		if (const auto named = first(e, "pwdPolicySubentry")) {
-			const auto key = lower(*named);
-			const auto it = std::ranges::find_if(policies, [&key](const password_policy &p) { return lower(p.dn) == key; });
+		if (const auto named = first_of(e, "pwdPolicySubentry")) {
+			const auto it =
+			  std::ranges::find_if(policies, [&named](const password_policy &p) { return same_dn(p.dn, *named); });
 			return it != policies.end() ? &*it : nullptr;
 		}
 		return default_policy(policies);
@@ -163,35 +165,11 @@ auto report_info(report_kind kind) -> report_definition
 	return definitions.back();
 }
 
-auto bit_filter(std::string_view attribute, std::uint32_t bits) -> std::string
-{
-	return std::format("({}:{}:={})", attribute, bit_and_rule, bits);
-}
-
-auto to_filetime(chrono::sys_seconds t) -> std::int64_t
-{
-	return (t.time_since_epoch().count() + unix_epoch_seconds) * ticks_per_second;
-}
-
-auto from_filetime(std::int64_t ticks) -> std::optional<chrono::sys_seconds>
-{
-	if (ticks <= 0 || ticks == std::numeric_limits<std::int64_t>::max()) {
-		return std::nullopt;
-	}
-	const std::int64_t seconds = ticks / ticks_per_second - unix_epoch_seconds;
-	if (seconds < 0) {
-		return std::nullopt;
-	}
-	return chrono::sys_seconds(chrono::seconds(seconds));
-}
-
-auto parse_filetime(std::string_view decimal) -> std::optional<std::int64_t> { return integer(decimal); }
-
 auto generalized_time(chrono::sys_seconds t) -> std::string { return std::format("{:%Y%m%d%H%M%S}Z", t); }
 
 auto parse_password_policy(const ldap::entry &e) -> std::optional<password_policy>
 {
-	const auto age = first(e, "pwdMaxAge");
+	const auto age = first_of(e, "pwdMaxAge");
 	if (!age) {
 		return std::nullopt;
 	}
@@ -208,7 +186,7 @@ auto default_policy(std::span<const password_policy> policies) -> const password
 		return policies.data();
 	}
 	for (const auto &p : policies) {
-		if (lower(p.dn).starts_with("cn=default,") || lower(p.dn) == "cn=default") {
+		if (text::ascii_lower(p.dn).starts_with("cn=default,") || text::ascii_lower(p.dn) == "cn=default") {
 			return &p;
 		}
 	}
@@ -223,7 +201,7 @@ auto build_report(report_kind kind, int days, const report_context &context) -> 
 	const auto users = [](std::string_view more) { return std::format("(&{}{})", ad_users, more); };
 	switch (kind) {
 	case report_kind::ad_disabled:
-		q.filter = users(bit_filter("userAccountControl", uac_account_disable));
+		q.filter = users(uac_set(ad::user_account_control::account_disable));
 		q.attributes = { "sAMAccountName", "userPrincipalName", "whenChanged", "lastLogonTimestamp" };
 		break;
 	case report_kind::ad_locked_out:
@@ -237,20 +215,21 @@ auto build_report(report_kind kind, int days, const report_context &context) -> 
 		break;
 	case report_kind::ad_inactive: {
 		const auto since = chrono::floor<chrono::seconds>(context.now - days_of(days));
-		q.filter = users(std::format("(lastLogonTimestamp<={})", to_filetime(since)));
+		q.filter = users(
+		  std::format("(lastLogonTimestamp<={})", ad::filetime_clock::from_sys(since).time_since_epoch().count()));
 		q.attributes = { "sAMAccountName", "lastLogonTimestamp", "userAccountControl" };
 		break;
 	}
 	case report_kind::ad_password_expiring:
 		// Enabled, may expire, not "must change at next logon"; the date is constructed: checked on each entry.
 		q.filter = users(std::format("(!{})(!{})(!(pwdLastSet=0))",
-		  bit_filter("userAccountControl", uac_account_disable),
-		  bit_filter("userAccountControl", uac_dont_expire_password)));
+		  uac_set(ad::user_account_control::account_disable),
+		  uac_set(ad::user_account_control::dont_expire_passwd)));
 		q.attributes = { "sAMAccountName", "pwdLastSet", std::string(computed_password_expiry) };
 		q.post_filter = true;
 		break;
 	case report_kind::ad_password_never_expires:
-		q.filter = users(bit_filter("userAccountControl", uac_dont_expire_password));
+		q.filter = users(uac_set(ad::user_account_control::dont_expire_passwd));
 		q.attributes = { "sAMAccountName", "pwdLastSet", "userAccountControl" };
 		break;
 	case report_kind::ad_empty_groups:
@@ -299,22 +278,22 @@ auto report_keeps(report_kind kind, int days, const report_context &context, lda
 {
 	switch (kind) {
 	case report_kind::ad_locked_out: {
-		const auto computed = first(e, computed_account_control);
+		const auto computed = first_of(e, computed_account_control);
 		if (!computed) {
 			return true;// not returned (an older DC): lockoutTime alone
 		}
-		const auto flags = integer(*computed);
-		return flags && (static_cast<std::uint32_t>(*flags) & uac_lockout) != 0;
+		const auto flags = decoded<ad::user_account_control>(computed);
+		return flags && ad::has(*flags, ad::user_account_control::lockout);
 	}
 	case report_kind::ad_password_expiring: {
-		const auto computed = first(e, computed_password_expiry);
-		const auto ticks = computed ? parse_filetime(*computed) : std::nullopt;
-		const auto when = ticks ? from_filetime(*ticks) : std::nullopt;
-		return when && *when <= context.now + days_of(days);
+		// 0 (must change), -1 and "never" (INT64_MAX) do not expire.
+		const auto when = decoded<ad::filetime_clock::time_point>(first_of(e, computed_password_expiry));
+		return when && when->time_since_epoch().count() > 0 && !ad::is_never(*when)
+			   && ad::filetime_clock::to_sys(*when) <= context.now + days_of(days);
 	}
 	case report_kind::ppolicy_password_expiring: {
 		const auto *policy = policy_for(e, context.policies);
-		const auto changed_text = first(e, "pwdChangedTime");
+		const auto changed_text = first_of(e, "pwdChangedTime");
 		const auto changed = changed_text ? parse_generalized_time(*changed_text) : std::nullopt;
 		if (policy == nullptr || policy->max_age <= 0 || !changed) {
 			return false;

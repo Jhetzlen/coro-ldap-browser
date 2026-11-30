@@ -9,18 +9,6 @@ namespace browser {
 
 namespace {
 
-	auto values_of(const ldap::entry &e, std::string_view type) -> std::vector<std::string>
-	{
-		const auto *v = e.find(type);
-		return v == nullptr ? std::vector<std::string>{} : std::vector<std::string>(v->begin(), v->end());
-	}
-
-	auto first_of(const ldap::entry &e, std::string_view type) -> std::string
-	{
-		const auto *v = e.find(type);
-		return v == nullptr || v->empty() ? std::string() : std::string(v->front());
-	}
-
 	// Refused by the server (no such entry, access): not a failure of the whole read.
 	auto unreadable(const ldap::error &e) -> bool { return e.code.category() == ldap::result_category(); }
 
@@ -30,7 +18,7 @@ auto session::pick_entries(std::string text, bool groups_only, std::stop_token s
   -> task<ldap::result<search_hits>>
 {
 	const std::string filter =
-	  picker_filter(build_quick_filter(text, search_attributes_, match_mode::contains, active_directory_), groups_only);
+	  picker_filter(build_quick_filter(text, search_attributes_, match_mode::contains, active_directory()), groups_only);
 	const auto start = text.find_first_not_of(" \t");
 	const bool raw = start != std::string::npos && text[start] == '(';
 	const auto words = raw ? std::vector<std::string>{} : split_words(text);
@@ -73,55 +61,52 @@ auto session::membership_state(std::vector<std::string> groups, std::vector<memb
 			out.groups.push_back(std::move(state));
 			continue;
 		}
-		ldap::search_params request{
-			.base = std::move(*base),
-			.scope = ldap::search_scope::base_object,
-			.attributes = { "objectClass", "cn", "displayName", "member", "uniqueMember", "memberUid" },
+		std::vector<std::string> attributes{
+			"objectClass", "cn", "displayName", "member", "uniqueMember", "memberUid"
 		};
-		if (active_directory_) {
-			request.attributes.emplace_back("primaryGroupToken");
+		if (active_directory()) {
+			attributes.emplace_back("primaryGroupToken");
 		}
-		auto found = co_await find(request);
+		auto found = co_await read_one(*base, std::move(attributes));
 		if (!found) {
 			if (!unreadable(found.error())) {
 				co_return std::unexpected(std::move(found.error()));
 			}
 			state.found = false;
-		} else if (found->entries.empty()) {
+		} else if (!*found) {
 			state.found = false;
 		} else {
-			const auto &e = found->entries.front();
+			auto &e = **found;
+			if (auto done = co_await complete_ranges(e); !done) {
+				co_return std::unexpected(std::move(done.error()));
+			}
 			state.title = display_name(e);
 			state.classes = values_of(e, "objectClass");
 			state.members = values_of(e, "member");
 			state.unique_members = values_of(e, "uniqueMember");
 			state.member_uids = values_of(e, "memberUid");
-			state.primary_token = first_of(e, "primaryGroupToken");
+			state.primary_token = first_of(e, "primaryGroupToken").value_or(std::string());
 		}
 		out.groups.push_back(std::move(state));
 	}
 	for (auto &s : subjects) {
 		auto base = ldap::dn::parse(s.dn);
 		if (!s.dn.empty() && base) {
-			ldap::search_params request{
-				.base = std::move(*base),
-				.scope = ldap::search_scope::base_object,
-				.attributes = { "objectClass", "cn", "displayName", "uid" },
-			};
-			if (active_directory_) {
-				request.attributes.emplace_back("primaryGroupID");
+			std::vector<std::string> attributes{ "objectClass", "cn", "displayName", "uid" };
+			if (active_directory()) {
+				attributes.emplace_back("primaryGroupID");
 			}
-			auto found = co_await find(request);
+			auto found = co_await read_one(*base, std::move(attributes));
 			if (!found && !unreadable(found.error())) {
 				co_return std::unexpected(std::move(found.error()));
 			}
-			if (found && !found->entries.empty()) {
-				const auto &e = found->entries.front();
+			if (found && *found) {
+				const auto &e = **found;
 				if (s.title.empty()) {
 					s.title = display_name(e);
 				}
 				s.uids = values_of(e, "uid");
-				s.primary_group_id = first_of(e, "primaryGroupID");
+				s.primary_group_id = first_of(e, "primaryGroupID").value_or(std::string());
 			}
 		}
 		out.subjects.push_back(std::move(s));

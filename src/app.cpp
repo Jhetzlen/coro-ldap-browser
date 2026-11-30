@@ -13,62 +13,12 @@ namespace browser {
 namespace {
 
 	using detail::assign;
+	using detail::identity;
+	using detail::page_browse;
+	using detail::page_form;
+	using detail::page_welcome;
 	using detail::patch;
 	using detail::to_string;
-
-	// SASL GSSAPI: on Windows, SSPI's Kerberos with the Windows sign-in.
-#ifdef _WIN32
-	constexpr bool on_windows = true;
-	constexpr std::string_view sso_label = "Windows";
-#else
-	constexpr bool on_windows = false;
-	constexpr std::string_view sso_label = "Kerberos";
-#endif
-
-	auto identity(const connect_params &p) -> std::string
-	{
-		switch (p.auth) {
-		case auth_method::anonymous:
-			return "anonymous";
-		case auth_method::simple:
-			return p.bind_dn;
-		case auth_method::external:
-			return "SASL EXTERNAL";
-		case auth_method::scram:
-			return std::format("{} (SCRAM-SHA-256)", p.username);
-		case auth_method::ntlm:
-			return std::format("{} (NTLM)", p.username);
-		case auth_method::gssapi:
-			return p.username.empty() ? std::string(sso_label) : std::format("{} ({})", p.username, sso_label);
-		}
-		return {};
-	}
-
-	constexpr int page_welcome = 0;
-	constexpr int page_form = 1;
-	constexpr int page_browse = 2;
-
-	auto auth_label(auth_method a) -> std::string_view
-	{
-		switch (a) {
-		case auth_method::anonymous:
-			return "Anonymous";
-		case auth_method::simple:
-			return "Password";
-		case auth_method::external:
-			return "Certificate";
-		case auth_method::scram:
-			return "SCRAM";
-		case auth_method::ntlm:
-			return "NTLM";
-		case auth_method::gssapi:
-			return sso_label;
-		}
-		return {};
-	}
-
-	// The dropdowns' key for "from a file"; "" is the default (or none).
-	constexpr std::string_view file_key = "file:";
 
 	// Typed searches start at this many code points.
 	constexpr std::size_t min_search_letters = 2;
@@ -79,8 +29,9 @@ namespace {
 		  std::ranges::count_if(word, [](char c) { return (static_cast<unsigned char>(c) & 0xC0U) != 0x80U; }));
 	}
 
-	auto children_status(const std::string &dn, std::size_t n, const page_token *next) -> std::string
+	auto children_status(const std::string &dn_text, std::size_t n, const page_token *next) -> std::string
 	{
+		const std::string dn = rdn_label(dn_text);// short: the status line is one line
 		if (next == nullptr) {
 			return n == 0 ? std::format("No children under {}", dn) : std::format("{} children under {}", n, dn);
 		}
@@ -89,12 +40,6 @@ namespace {
 		}
 		return std::format("{} children under {}, more to load", next->loaded, dn);
 	}
-
-	constexpr ldap::search_scope scopes[] = {
-		ldap::search_scope::base_object,
-		ldap::search_scope::single_level,
-		ldap::search_scope::whole_subtree,
-	};
 
 }// namespace
 
@@ -109,52 +54,8 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	b.set_connections(tab_model_);
 	b.set_sidebar(sidebar_model_);
 	b.set_profiles(profile_model_);
-	b.set_gssapi_available(gssapi_available());
-	b.set_windows(on_windows);
-	push_profiles();
+	connect_form_callbacks();
 
-	b.on_connection_selected([this](int i) { activate(static_cast<std::size_t>(i)); });
-	b.on_connection_closed([this](int i) { close_tab(static_cast<std::size_t>(i)); });
-	b.on_sidebar_selected([this](int row) { sidebar_selected(row); });
-	b.on_sidebar_activated([this](int row) { sidebar_activated(row); });
-	b.on_profile_saved([this] { save_form_profile(); });
-	b.on_profile_delete_confirmed([this] { delete_form_profile(); });
-	b.set_ca_choices(ca_choices_);
-	b.set_cert_choices(cert_choices_);
-	b.on_is_pkcs12([](const slint::SharedString &file) { return is_pkcs12(std::filesystem::path(to_string(file))); });
-	b.on_ca_picked([this](const slint::SharedString &key) {
-		const auto &b = ui_->global<Browser>();
-		b.set_form_ca_key(key);
-		if (key != file_key.data()) {
-			b.set_form_ca_file("");
-		}
-		push_certificate_choices();
-	});
-	b.on_cert_picked([this](const slint::SharedString &key) {
-		const auto &b = ui_->global<Browser>();
-		b.set_form_cert_key(key);
-		if (key != file_key.data()) {
-			b.set_form_cert_file("");
-			b.set_form_key_file("");
-			b.set_form_cert_password("");
-		}
-		b.set_form_errors({});
-		push_certificate_choices();
-	});
-	b.on_sidebar_closed([this](int row) { sidebar_closed(row); });
-	b.on_new_connection([this] { new_connection(); });
-	b.on_form_submit([this] { submit(); });
-	b.on_form_cancel([this] { cancel_form(); });
-	b.on_profile_opened([this](int i) { open_profile(i); });
-	b.on_profile_deleted([this](int i) { delete_profile(i); });
-
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	b.on_toggle_node(with_active([this](const auto &t, const slint::SharedString &dn) { toggle(t, to_string(dn)); }));
 	b.on_load_more(with_active([this](const auto &t, const slint::SharedString &dn) { load_more(t, to_string(dn)); }));
 	b.on_more_results(with_active([this](const auto &t) { more_results(t); }));
@@ -382,6 +283,14 @@ void app::refresh_tabs()
 		auto info = info_for(t->params, t->title);
 		info.busy = t->pending > 0;
 		info.error = !t->error.empty();
+		// The header's server badge: "OpenLDAP 2.6.7"; vendorName and vendorVersion as its tooltip.
+		const std::string kind(server_kind_name(t->server_type));
+		const std::string vendor = t->server ? t->server->vendor : std::string();
+		const std::string version = t->server ? t->server->version : std::string();
+		const std::string name = kind.empty() ? vendor : kind;
+		const bool short_version = !version.empty() && version.size() <= 12;// longer ones: the tooltip
+		info.server_type = slint::SharedString(name.empty() || !short_version ? name : name + " " + version);
+		info.server_vendor = slint::SharedString(version.empty() ? vendor : vendor + " " + version);
 		infos.push_back(std::move(info));
 	}
 
@@ -452,7 +361,7 @@ void app::fail(tab &t, const ldap::error &e)
 			return;
 		}
 	}
-	auto why = explain(e);
+	auto why = explain(e, ad_family(t.server_type));
 	set_status(t, std::move(why.summary), true, std::move(why.details));
 }
 
@@ -575,6 +484,9 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  }
 		  t->current = *e;
 		  t->has_current = true;
+		  if (t->rights && !same_dn(t->rights->dn, dn)) {
+			  t->rights.reset();// the previous entry's; this one's are read below (load_rights)
+		  }
 		  if (t->editing) {
 			  t->edit.emplace(e->user, t->schema);
 			  attach_rights(*t);
@@ -806,64 +718,23 @@ void app::search(bool typed)
 	for (const auto &w : words) {
 		letters += fold_length(w);
 	}
-	t->query_stop.request_stop();
-	t->query_stop = {};
-	const int query = ++t->query;
+	const int query = new_query(*t);
 	if (typed && !raw && letters < min_search_letters) {
 		if (words.empty()) {
-			t->searched = false;
-			t->note.clear();
-			t->results.next.reset();
-			t->result_cursor = -1;
-			assign(*t->result_model, {});
-			clear_table(*t);
-			push_status(*t);
-			leave_filter(t, true);
+			clear_results(t);
 		}
 		return;
 	}
 	const std::string base = !t->scope_dn.empty() ? t->scope_dn : t->roots.empty() ? std::string() : t->roots.front();
 	t->results = { .base = base, .scope = t->scope, .text = t->search_text, .mode = t->search_mode };
-	t->table.report.reset();// a search of the user's: no longer the report
+	if (t->table.report) {
+		t->table.report.reset();// a search of the user's: no longer the report
+		push_table(*t);// its title and columns gone
+	}
 	const auto columns = t->table.requested();
-	run(
-	  t,
-	  [base,
-		scope = scopes[t->scope],
-		text = t->search_text,
-		mode = static_cast<match_mode>(t->search_mode),
-		stop = t->query_stop.get_token(),
-		columns](std::unique_ptr<session> &s) {
-		  return s->quick_search(base, scope, text, mode, stop, search_size_limit, nullptr, columns);
-	  },
-	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
-		  if (query != t->query) {
-			  return;
-		  }
-		  t->left_tab = 1;
-		  t->searched = true;
-		  t->result_cursor = -1;
-		  if (!hits) {
-			  if (hits.error().code == ldap::cond::canceled) {
-				  return;
-			  }
-			  assign(*t->result_model, {});
-			  clear_table(*t);
-			  t->note.clear();
-			  t->results.next.reset();
-			  push_status(*t);
-			  leave_filter(t, true);
-			  fail(*t, hits.error());
-			  return;
-		  }
-		  prepare_hits(*t, hits->entries, columns);
-		  t->note = hits->note;
-		  t->results.next = hits->next;
-		  set_status(*t,
-			hits->entries.empty() ? std::string("No results") : std::format("{} entries found", hits->entries.size()));
-		  push_results(*t, hits->entries, false);
-		  filter_results(t, hits->entries, false);
-	  });
+	run(t, results_page(*t, false, columns), [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
+		show_query_results(t, query, std::move(hits), columns);
+	});
 }
 
 void app::more_results(const std::shared_ptr<tab> &t)
@@ -877,16 +748,7 @@ void app::more_results(const std::shared_ptr<tab> &t)
 	const auto columns = t->table.requested();
 	run(
 	  t,
-	  [r = t->results, stop = t->query_stop.get_token(), columns](std::unique_ptr<session> &s) {
-		  return s->quick_search(r.base,
-			scopes[r.scope],
-			r.text,
-			static_cast<match_mode>(r.mode),
-			stop,
-			search_size_limit,
-			&*r.next,
-			columns);
-	  },
+	  results_page(*t, true, columns),
 	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
 		  if (query != t->query) {
 			  return;
@@ -900,7 +762,8 @@ void app::more_results(const std::shared_ptr<tab> &t)
 			  return;
 		  }
 		  prepare_hits(*t, hits->entries, columns);
-		  t->note = hits->note;
+		  // Counted after the report post-filter: the rows shown, not the entries read.
+		  t->note = hits->note_for(t->result_model->row_count() + hits->entries.size());
 		  t->results.next = hits->next;
 		  push_results(*t, hits->entries, true);
 		  filter_results(t, hits->entries, true);
@@ -969,7 +832,7 @@ void app::push_scope(const tab &t)
 
 void app::set_search_text(std::string_view text) { ui_->global<Browser>().set_search_text(slint::SharedString(text)); }
 
-void app::close_tab(std::size_t index)
+void app::close_tab(std::size_t index, bool to_form)
 {
 	if (index >= tabs_.size()) {
 		return;
@@ -978,7 +841,23 @@ void app::close_tab(std::size_t index)
 	if (unsaved(*closing) && !shown(*closing)) {
 		activate(index);
 	}
-	leave_entry(closing, [this](const std::shared_ptr<tab> &t) { close_tab_now(t); });
+	leave_entry(closing, [this, to_form](const std::shared_ptr<tab> &t) {
+		// Looked up before the tab goes: a saved one by its name.
+		const profile *p = saved_profile(*t);
+		const int saved = p != nullptr ? static_cast<int>(p - profiles_.data()) : -1;
+		close_tab_now(t);
+		if (!to_form) {
+			return;
+		}
+		if (saved >= 0 && !connecting_) {
+			open_profile(saved);// its password only if remembered
+			return;
+		}
+		new_connection();
+		if (!connecting_) {
+			fill_form(t->params, t->title);// no password: it is not kept
+		}
+	});
 }
 
 void app::close_tab_now(const std::shared_ptr<tab> &closing)
@@ -997,6 +876,7 @@ void app::close_tab_now(const std::shared_ptr<tab> &closing)
 	compare_lost(closing);
 	if (tabs_.empty()) {
 		active_ = -1;
+		ui_->global<Browser>().set_status("");// the closed tab's last message
 		refresh_tabs();
 		if (browsing) {
 			show_welcome();
@@ -1050,749 +930,6 @@ auto app::close_requested() -> slint::CloseRequestResponse
 		return slint::CloseRequestResponse::KeepWindowShown;
 	}
 	return slint::CloseRequestResponse::HideWindow;
-}
-
-auto app::read_form() const -> connect_params
-{
-	const auto &b = ui_->global<Browser>();
-	const std::string ca_key = to_string(b.get_form_ca_key());
-	const std::string cert_key = to_string(b.get_form_cert_key());
-	return {
-		.security = static_cast<transport>(std::clamp(b.get_form_security(), 0, 3)),
-		.host = to_string(b.get_form_host()),
-		.port = to_string(b.get_form_port()),
-		.auth = static_cast<auth_method>(std::clamp(b.get_form_auth(), 0, static_cast<int>(auth_method::gssapi))),
-		.bind_dn = to_string(b.get_form_bind_dn()),
-		.username = to_string(b.get_form_username()),
-		.authz_id = to_string(b.get_form_authz_id()),
-		.password = to_string(b.get_form_password()),
-		.allow_cleartext_passwords = b.get_form_allow_cleartext(),
-		.verify_certificate = b.get_form_verify(),
-		.ca_file = ca_key == file_key ? to_string(b.get_form_ca_file()) : std::string(),
-		.ca_store = ca_key == file_key ? std::string() : ca_key,
-		.cert_file = cert_key == file_key ? to_string(b.get_form_cert_file()) : std::string(),
-		.key_file = cert_key == file_key ? to_string(b.get_form_key_file()) : std::string(),
-		.cert_password = cert_key == file_key ? to_string(b.get_form_cert_password()) : std::string(),
-		.cert_store = cert_key == file_key ? std::string() : cert_key,
-		.base_dn = to_string(b.get_form_base_dn()),
-	};
-}
-
-void app::fill_form(const connect_params &p, std::string_view name)
-{
-	const auto &b = ui_->global<Browser>();
-	b.set_form_name(slint::SharedString(name));
-	b.set_form_security(static_cast<int>(p.security));
-	b.set_form_host(slint::SharedString(p.host));
-	b.set_form_port(slint::SharedString(p.port));
-	b.set_form_auth(static_cast<int>(p.auth));
-	b.set_form_bind_dn(slint::SharedString(p.bind_dn));
-	b.set_form_username(slint::SharedString(p.username));
-	b.set_form_authz_id(slint::SharedString(p.authz_id));
-	b.set_form_password(slint::SharedString(p.password));
-	b.set_form_allow_cleartext(p.allow_cleartext_passwords);
-	b.set_form_verify(p.verify_certificate);
-	b.set_form_ca_file(slint::SharedString(p.ca_file));
-	b.set_form_cert_file(slint::SharedString(p.cert_file));
-	b.set_form_key_file(slint::SharedString(p.key_file));
-	b.set_form_cert_password(slint::SharedString(p.cert_password));
-	b.set_form_ca_key(slint::SharedString(
-	  !p.ca_store.empty() ? p.ca_store : !p.ca_file.empty() ? std::string(file_key) : std::string()));
-	b.set_form_cert_key(slint::SharedString(
-	  !p.cert_store.empty() ? p.cert_store : !p.cert_file.empty() ? std::string(file_key) : std::string()));
-	push_certificate_choices();
-	b.set_form_base_dn(slint::SharedString(p.base_dn));
-	b.set_form_errors({});
-	b.set_form_message("");
-	b.set_form_details("");
-}
-
-void app::reset_form()
-{
-	++form_generation_;
-	fill_form({}, {});
-	const auto &b = ui_->global<Browser>();
-	b.set_profile_index(-1);
-	b.set_form_save(true);
-	b.set_form_remember_password(false);
-}
-
-void app::show_welcome()
-{
-	if (const auto a = active()) {
-		stash(*a);
-	}
-	set_page(profiles_.empty() ? page_form : page_welcome);
-}
-
-void app::new_connection()
-{
-	if (const auto a = active()) {
-		stash(*a);
-	}
-	if (!connecting_) {
-		reset_form();
-	}
-	set_page(page_form);
-	refresh_tabs();
-}
-
-void app::cancel_form()
-{
-	const auto &b = ui_->global<Browser>();
-	if (connecting_) {
-		retire(connecting_);
-		connecting_.reset();
-		reconnecting_ = false;
-		b.set_form_busy(false);
-		b.set_form_message("");
-		refresh_tabs();
-		return;
-	}
-	if (const auto a = active()) {
-		show(*a);
-		return;
-	}
-	set_page(page_welcome);
-}
-
-void app::submit()
-{
-	const auto &b = ui_->global<Browser>();
-	if (connecting_) {
-		return;
-	}
-	auto p = read_form();
-	const auto errors = validate(p);
-	b.set_form_errors({
-	  .auth = slint::SharedString(errors.auth),
-	  .base_dn = slint::SharedString(errors.base_dn),
-	  .bind_dn = slint::SharedString(errors.bind_dn),
-	  .host = slint::SharedString(errors.host),
-	  .password = slint::SharedString(errors.password),
-	  .port = slint::SharedString(errors.port),
-	  .tls = slint::SharedString(errors.tls),
-	  .username = slint::SharedString(errors.username),
-	});
-	b.set_form_details("");
-	if (!errors.ok()) {
-		b.set_form_message("Please fix the fields marked above.");
-		return;
-	}
-	b.set_form_message("");
-	const std::string name = to_string(b.get_form_name());
-	const bool save = b.get_form_save();
-	const int index = b.get_profile_index();
-	const std::string previous =
-	  index >= 0 && static_cast<std::size_t>(index) < profiles_.size() ? profiles_[static_cast<std::size_t>(index)].name : std::string();
-	const bool remember = save && b.get_form_remember_password() && needs_password(p.auth);
-
-	auto t = std::make_shared<tab>();
-	t->title = connection_title(p, name);
-	t->params = p;
-	t->password = p.password;
-	t->params.password.clear();
-	connecting_ = t;
-	b.set_form_busy(true);
-	refresh_tabs();
-	run(
-	  t,
-	  [p, notice = notices_for(t)](std::unique_ptr<session> &s)
-		-> task<ldap::result<std::pair<std::vector<std::string>, std::shared_ptr<const directory_schema>>>> {
-		  auto opened = co_await session::open(p, notice);
-		  if (!opened) {
-			  co_return std::unexpected(std::move(opened.error()));
-		  }
-		  s = std::make_unique<session>(std::move(*opened));
-		  co_return std::pair{ s->roots(), s->schema() };
-	  },
-	  [this, p, name, save, remember, previous](const std::shared_ptr<tab> &t,
-		ldap::result<std::pair<std::vector<std::string>, std::shared_ptr<const directory_schema>>> roots) {
-		  const auto &b = ui_->global<Browser>();
-		  connecting_.reset();
-		  const bool from_sidebar = std::exchange(reconnecting_, false);
-		  b.set_form_busy(false);
-		  if (!roots) {
-			  const auto why = explain(roots.error());
-			  b.set_form_message(slint::SharedString(why.summary));
-			  b.set_form_details(slint::SharedString(why.details));
-			  retire(t);
-			  refresh_tabs();
-			  if (from_sidebar) {
-				  // The form, filled in, says why; Connect tries again.
-				  if (const auto a = active()) {
-					  stash(*a);
-				  }
-				  set_page(page_form);
-			  }
-			  return;
-		  }
-		  t->schema = roots->second;
-		  connected(t, roots->first);
-		  if (save) {
-			  save_profile(t, previous, p, name.empty() ? t->title : name, remember);
-		  }
-	  });
-}
-
-void app::connected(const std::shared_ptr<tab> &t, const std::vector<std::string> &roots)
-{
-	t->roots = roots;
-	t->live.base = roots.empty() ? std::string() : roots.front();
-	t->tree.reset(roots);
-	push_tree(*t);
-	tabs_.push_back(t);
-	activate(tabs_.size() - 1);
-	set_status(*t, std::format("Connected as {}", identity(t->params)));
-	if (roots.size() == 1) {
-		toggle(t, roots.front());
-	}
-}
-
-void app::push_profiles()
-{
-	std::vector<ProfileCard> cards;
-	for (const auto &p : profiles_) {
-		cards.push_back({
-		  .auth = slint::SharedString(auth_label(p.params.auth)),
-		  .initials = slint::SharedString(initials(p.name)),
-		  .name = slint::SharedString(p.name),
-		  .server = slint::SharedString(server_url(p.params)),
-		  .slot = avatar_slot(p.name),
-		});
-	}
-	assign(*profile_model_, std::move(cards));
-	refresh_tabs();
-}
-
-void app::open_profile(int index)
-{
-	if (const auto a = active()) {
-		stash(*a);
-	}
-	select_profile(index);
-	set_page(page_form);
-}
-
-void app::select_profile(int index)
-{
-	if (index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
-		return;
-	}
-	const profile &p = profiles_[static_cast<std::size_t>(index)];
-	fill_form(p.params, p.name);
-	const auto &b = ui_->global<Browser>();
-	b.set_profile_index(index);
-	b.set_form_save(true);
-	b.set_form_remember_password(p.remember_password);
-	const int generation = ++form_generation_;
-	if (!p.remember_password) {
-		return;
-	}
-	++secret_jobs_;
-	secrets_worker_.post([this, id = secret_for(p.params), generation] {
-		auto password = secrets_->load(id);
-		slint::invoke_from_event_loop([this, password = std::move(password), generation] {
-			--secret_jobs_;
-			if (generation != form_generation_) {
-				return;
-			}
-			const auto &b = ui_->global<Browser>();
-			if (!password) {
-				b.set_form_message(
-				  slint::SharedString(std::format("The saved password is not available: {}", password.error())));
-			} else if (*password) {
-				b.set_form_password(slint::SharedString(**password));
-			}
-		});
-	});
-}
-
-void app::delete_profile(int index)
-{
-	if (index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
-		return;
-	}
-	const profile gone = profiles_[static_cast<std::size_t>(index)];
-	profiles_.erase(profiles_.begin() + index);
-	const auto &b = ui_->global<Browser>();
-	if (auto saved = save_profiles(profiles_file_, profiles_); !saved) {
-		b.set_form_message(slint::SharedString(saved.error()));
-	}
-	if (b.get_profile_index() == index) {
-		b.set_profile_index(-1);
-	} else if (b.get_profile_index() > index) {
-		b.set_profile_index(b.get_profile_index() - 1);
-	}
-	push_profiles();
-	if (gone.remember_password) {
-		++secret_jobs_;
-		secrets_worker_.post([this, id = secret_for(gone.params)] {
-			(void)secrets_->erase(id);
-			slint::invoke_from_event_loop([this] { --secret_jobs_; });
-		});
-	}
-}
-
-void app::save_profile(
-  const std::shared_ptr<tab> &t, const std::string &previous, const connect_params &p, std::string name, bool remember)
-{
-	auto stored = store_profile(previous, p, name, remember, [this, weak = std::weak_ptr<tab>(t)](std::string error) {
-		if (const auto t = weak.lock()) {
-			set_status(*t, "Connected; the password was not saved", true, std::move(error));
-		}
-	});
-	if (!stored) {
-		set_status(*t, std::format("Connected, but the connection was not saved: {}", stored.error()), true);
-	}
-}
-
-auto app::store_profile(const std::string &previous,
-  const connect_params &p,
-  const std::string &name,
-  bool remember,
-  std::function<void(std::string)> secret_failed) -> std::expected<void, std::string>
-{
-	auto slot = previous.empty() ? profiles_.end() : std::ranges::find(profiles_, previous, &profile::name);
-	const auto clash = std::ranges::find(profiles_, name, &profile::name);
-	if (slot == profiles_.end()) {
-		slot = clash;
-	} else if (clash != profiles_.end() && clash != slot) {
-		return std::unexpected(std::format("Another saved connection is already named \"{}\"", name));
-	}
-	profile saved{ .name = name, .params = p, .remember_password = remember };
-	if (slot != profiles_.end()) {
-		// its bookmarks, saved searches and columns stay
-		saved.bookmarks = slot->bookmarks;
-		saved.search = slot->search;
-	}
-	saved.params.password.clear();
-	saved.params.cert_password.clear();
-	const auto id = secret_for(p);
-	// Remembered but not typed again: the stored password stays, if it is
-	// still this server's and identity's.
-	const bool store = remember && !p.password.empty();
-	std::optional<secret_id> stale;
-	if (slot != profiles_.end() && slot->remember_password) {
-		const auto old = secret_for(slot->params);
-		if (!remember || old != id) {
-			stale = old;
-		}
-	}
-	const auto before = profiles_;
-	if (slot != profiles_.end()) {
-		*slot = saved;
-	} else {
-		profiles_.push_back(saved);
-	}
-	if (auto written = save_profiles(profiles_file_, profiles_); !written) {
-		profiles_ = before;
-		return std::unexpected(written.error());
-	}
-	push_profiles();
-	if (!store && !stale) {
-		return {};
-	}
-	++secret_jobs_;
-	secrets_worker_.post([this, id, password = p.password, store, stale, secret_failed = std::move(secret_failed)] {
-		std::expected<void, std::string> done{};
-		if (stale) {
-			(void)secrets_->erase(*stale);
-		}
-		if (store) {
-			done = secrets_->store(id, password);
-		}
-		slint::invoke_from_event_loop([this, done = std::move(done), secret_failed] {
-			--secret_jobs_;
-			if (!done && secret_failed) {
-				secret_failed(done.error());
-			}
-		});
-	});
-	return {};
-}
-
-void app::save_form_profile()
-{
-	const auto &b = ui_->global<Browser>();
-	const int index = b.get_profile_index();
-	if (connecting_ || index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
-		return;
-	}
-	const auto p = read_form();
-	auto errors = validate(p);
-	errors.password.clear();// saved without it, asked when connecting
-	b.set_form_errors({
-	  .auth = slint::SharedString(errors.auth),
-	  .base_dn = slint::SharedString(errors.base_dn),
-	  .bind_dn = slint::SharedString(errors.bind_dn),
-	  .host = slint::SharedString(errors.host),
-	  .password = "",
-	  .port = slint::SharedString(errors.port),
-	  .tls = slint::SharedString(errors.tls),
-	  .username = slint::SharedString(errors.username),
-	});
-	b.set_form_details("");
-	if (!errors.ok()) {
-		b.set_form_message("Please fix the fields marked above.");
-		return;
-	}
-	const std::string typed = to_string(b.get_form_name());
-	const std::string name = typed.empty() ? connection_title(p, "") : typed;
-	const bool remember = b.get_form_remember_password() && needs_password(p.auth);
-	const std::string previous = profiles_[static_cast<std::size_t>(index)].name;
-	auto stored = store_profile(previous, p, name, remember, [this](std::string error) {
-		const auto &b = ui_->global<Browser>();
-		b.set_form_message("Saved, but the password was not");
-		b.set_form_details(slint::SharedString(error));
-	});
-	if (!stored) {
-		b.set_form_message(slint::SharedString(stored.error()));
-		return;
-	}
-	const auto at = std::ranges::find(profiles_, name, &profile::name);
-	b.set_profile_index(static_cast<int>(at - profiles_.begin()));
-	b.set_form_name(slint::SharedString(name));
-	b.set_form_message("");
-	b.set_toast(slint::SharedString(std::format("\"{}\" saved", name)));
-}
-
-void app::delete_form_profile()
-{
-	const auto &b = ui_->global<Browser>();
-	const int index = b.get_profile_index();
-	if (connecting_ || index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
-		return;
-	}
-	const std::string name = profiles_[static_cast<std::size_t>(index)].name;
-	delete_profile(index);
-	reset_form();
-	b.set_toast(slint::SharedString(std::format("\"{}\" deleted", name)));
-	if (const auto a = active()) {
-		show(*a);
-	} else {
-		show_welcome();
-	}
-}
-
-void app::sidebar_selected(int row)
-{
-	if (row < 0 || static_cast<std::size_t>(row) >= sidebar_model_->row_count()) {
-		return;
-	}
-	const auto info = *sidebar_model_->row_data(static_cast<std::size_t>(row));
-	if (info.tab >= 0) {
-		activate(static_cast<std::size_t>(info.tab));
-	} else if (info.offline && !info.busy && !connecting_) {
-		open_profile(info.profile);// its settings, to change, save, delete or connect
-	}
-}
-
-void app::sidebar_activated(int row)
-{
-	if (row < 0 || static_cast<std::size_t>(row) >= sidebar_model_->row_count()) {
-		return;
-	}
-	const auto info = *sidebar_model_->row_data(static_cast<std::size_t>(row));
-	if (info.offline && !info.busy) {
-		reconnect(info.profile);
-	}
-}
-
-void app::sidebar_closed(int row)
-{
-	if (row < 0 || static_cast<std::size_t>(row) >= sidebar_model_->row_count()) {
-		return;
-	}
-	const auto info = *sidebar_model_->row_data(static_cast<std::size_t>(row));
-	if (info.tab >= 0) {
-		close_tab(static_cast<std::size_t>(info.tab));
-	}
-}
-
-void app::reconnect(int index)
-{
-	if (connecting_ || index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
-		return;
-	}
-	const profile &p = profiles_[static_cast<std::size_t>(index)];
-	if (!needs_password(p.params.auth)) {
-		connect_saved(index, {});
-		return;
-	}
-	if (!p.remember_password) {
-		open_profile(index);// the password is asked
-		return;
-	}
-	const int generation = ++form_generation_;
-	++secret_jobs_;
-	secrets_worker_.post([this, id = secret_for(p.params), index, generation] {
-		auto password = secrets_->load(id);
-		slint::invoke_from_event_loop([this, password = std::move(password), index, generation] {
-			--secret_jobs_;
-			if (generation != form_generation_ || connecting_) {
-				return;
-			}
-			if (!password || !*password) {
-				open_profile(index);
-				if (!password) {
-					ui_->global<Browser>().set_form_message(
-					  slint::SharedString(std::format("The saved password is not available: {}", password.error())));
-				}
-				return;
-			}
-			connect_saved(index, std::move(**password));
-		});
-	});
-}
-
-void app::connect_saved(int index, std::string password)
-{
-	if (index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
-		return;
-	}
-	const profile &p = profiles_[static_cast<std::size_t>(index)];
-	auto params = p.params;
-	params.password = std::move(password);
-	++form_generation_;
-	fill_form(params, p.name);
-	const auto &b = ui_->global<Browser>();
-	b.set_profile_index(index);
-	b.set_form_save(true);
-	b.set_form_remember_password(p.remember_password);
-	reconnecting_ = true;
-	submit();
-	if (!connecting_) {
-		// The saved fields did not validate: the form shows what to fix.
-		reconnecting_ = false;
-		if (const auto a = active()) {
-			stash(*a);
-		}
-		set_page(page_form);
-	}
-}
-
-void app::load_certificates()
-{
-	++secret_jobs_;
-	secrets_worker_.post([this] {
-		auto stores = trust_stores();
-		auto certificates = client_certificates();
-		slint::invoke_from_event_loop([this, stores = std::move(stores), certificates = std::move(certificates)] {
-			--secret_jobs_;
-			trust_stores_ = stores;
-			client_certificates_ = certificates;
-			certificates_loaded_ = true;
-			push_certificate_choices();
-		});
-	});
-}
-
-void app::push_certificate_choices()
-{
-	const auto &b = ui_->global<Browser>();
-	const auto choice = [](std::string_view key, std::string_view label, std::string_view detail, bool enabled = true) {
-		return DropChoice{
-			.key = slint::SharedString(key),
-			.label = slint::SharedString(label),
-			.detail = slint::SharedString(detail),
-			.enabled = enabled,
-		};
-	};
-
-	std::vector<DropChoice> cas;
-	cas.push_back(choice("",
-	  on_windows ? "Windows default" : "System default",
-	  on_windows ? "The authorities Windows trusts, checked as Windows does" : "The system's trusted certificates"));
-	cas.push_back(choice(file_key, "A PEM file…", "CA certificates in a file"));
-	for (const auto &store : trust_stores_) {
-		cas.push_back(choice(store.name,
-		  store.label,
-		  std::format("Store \"{}\" · {} certificate{}", store.name, store.count, store.count == 1 ? "" : "s")));
-	}
-
-	std::vector<DropChoice> certs;
-	certs.push_back(choice("", "None", ""));
-	certs.push_back(choice(file_key, "A file…", "PEM certificate and key, or .pfx / .p12"));
-	std::size_t protected_keys = 0;
-	for (const auto &c : client_certificates_) {
-		std::string detail = std::format("{} · expires {}", c.issuer, c.expires);
-		if (c.expired) {
-			detail += " (expired)";
-		}
-		if (!c.exportable) {
-			detail += " · key protected, cannot be used";
-			++protected_keys;
-		}
-		certs.push_back(choice(c.thumbprint, c.subject, detail, c.exportable));
-	}
-
-	// The labels shown for the current choices.
-	const std::string ca_key = to_string(b.get_form_ca_key());
-	const auto ca = std::ranges::find(cas, slint::SharedString(ca_key), &DropChoice::key);
-	if (ca != cas.end()) {
-		b.set_ca_label(ca->label);
-		b.set_ca_detail(ca->detail);
-	} else {
-		b.set_ca_label(slint::SharedString(std::format("Store \"{}\"", ca_key)));
-		b.set_ca_detail(certificates_loaded_ ? "Not found on this computer" : "");
-	}
-	const std::string cert_key = to_string(b.get_form_cert_key());
-	const auto cert = std::ranges::find(certs, slint::SharedString(cert_key), &DropChoice::key);
-	if (cert != certs.end()) {
-		b.set_cert_label(cert->label);
-		b.set_cert_detail(cert->detail);
-	} else {
-		b.set_cert_label("A personal certificate");
-		b.set_cert_detail(
-		  certificates_loaded_ ? slint::SharedString(std::format("{} · not in your personal store", cert_key)) : "");
-	}
-	if (protected_keys > 0) {
-		certs.push_back(choice("-",
-		  std::format("{} certificate{} with a protected key", protected_keys, protected_keys == 1 ? "" : "s"),
-		  "Smart card, TPM or non-exportable keys: not supported yet",
-		  false));
-	}
-	assign(*ca_choices_, std::move(cas));
-	assign(*cert_choices_, std::move(certs));
-}
-
-void app::upgrade_tls(const std::shared_ptr<tab> &t)
-{
-	const auto &b = ui_->global<Browser>();
-	if (t->params.security != transport::plain || b.get_upgrading()) {
-		return;
-	}
-	auto base = t->params;
-	base.password = t->password;
-	auto start_tls = base;
-	start_tls.security = transport::start_tls;
-	std::optional<connect_params> ldaps;
-	if (base.port.empty() || base.port == "389") {
-		ldaps = base;
-		ldaps->security = transport::ldaps;
-		ldaps->port.clear();
-	}
-	b.set_upgrading(true);
-	set_status(*t, "Encrypting the connection…");
-	run(
-	  t,
-	  [start_tls, ldaps, notice = notices_for(t)](
-		std::unique_ptr<session> &s) -> task<std::expected<connect_params, std::string>> {
-		  auto opened = co_await session::open(start_tls, notice);
-		  if (opened) {
-			  s = std::make_unique<session>(std::move(*opened));
-			  co_return start_tls;
-		  }
-		  std::string why = "StartTLS: " + explain(opened.error()).summary;
-		  if (ldaps) {
-			  auto secure = co_await session::open(*ldaps, notice);
-			  if (secure) {
-				  s = std::make_unique<session>(std::move(*secure));
-				  co_return *ldaps;
-			  }
-			  why += "\nLDAPS (port 636): " + explain(secure.error()).summary;
-		  }
-		  co_return std::unexpected(why);
-	  },
-	  [this](const std::shared_ptr<tab> &t, std::expected<connect_params, std::string> used) {
-		  const auto &b = ui_->global<Browser>();
-		  b.set_upgrading(false);
-		  if (!used) {
-			  set_status(*t, std::format("Connected as {}", identity(t->params)));
-			  set_status(*t, "Could not encrypt the connection: it stays as it was", true, used.error());
-			  return;
-		  }
-		  const std::string how = used->security == transport::start_tls ? "StartTLS" : "LDAPS";
-		  t->params = *used;
-		  t->params.password.clear();
-		  t->error.clear();
-		  t->details.clear();
-		  // A saved connection stays encrypted next time; a remembered
-		  // password follows the new address.
-		  bool saved = false;
-		  if (const auto it = std::ranges::find(profiles_, t->title, &profile::name); it != profiles_.end()) {
-			  auto stored = store_profile(t->title, *used, t->title, it->remember_password, {});
-			  saved = stored.has_value();
-		  }
-		  set_status(*t, std::format("Connection encrypted with {}{}", how, saved ? "; the saved connection now uses it" : ""));
-		  b.set_toast(slint::SharedString(std::format("Encrypted with {}", how)));
-		  refresh_tabs();
-	  });
-}
-
-void app::schedule_reconnect(const std::shared_ptr<tab> &t, std::string why)
-{
-	t->reconnecting = true;
-	const auto delay = backoff_delay(t->reconnect_attempt);
-	const int serial = ++t->reconnect_serial;
-	set_status(*t,
-	  std::format("Connection lost: reconnecting in {} s (attempt {}) — Refresh tries now",
-		delay.count(),
-		t->reconnect_attempt + 1),
-	  true,
-	  std::move(why));
-	slint::Timer::single_shot(delay, [this, weak = std::weak_ptr<tab>(t), serial] {
-		const auto t = weak.lock();
-		if (t && t->reconnecting && t->reconnect_serial == serial && t->pending == 0) {
-			reconnect_tab(t);
-		}
-	});
-}
-
-void app::reconnect_tab(const std::shared_ptr<tab> &t)
-{
-	++t->reconnect_serial;// a scheduled attempt is no longer needed
-	auto params = t->params;
-	params.password = t->password;
-	set_status(*t, "Reconnecting…");
-	run(
-	  t,
-	  [params, notice = notices_for(t)](std::unique_ptr<session> &s) -> task<ldap::result<void>> {
-		  if (s) {
-			  co_return co_await s->ping();// the pool connects again, binds, backs off
-		  }
-		  auto opened = co_await session::open(params, notice);
-		  if (!opened) {
-			  co_return std::unexpected(std::move(opened.error()));
-		  }
-		  s = std::make_unique<session>(std::move(*opened));
-		  co_return ldap::result<void>{};
-	  },
-	  [this](const std::shared_ptr<tab> &t, ldap::result<void> r) {
-		  if (!r) {
-			  if (worth_retrying(r.error())) {
-				  ++t->reconnect_attempt;
-				  auto why = explain(r.error());
-				  schedule_reconnect(t, why.summary + (why.details.empty() ? "" : "\n" + why.details));
-				  return;
-			  }
-			  // Refused (credentials, certificate…): no point in retrying.
-			  t->reconnecting = false;
-			  t->reconnect_attempt = 0;
-			  auto why = explain(r.error());
-			  set_status(*t, "Could not reconnect: " + why.summary, true, std::move(why.details));
-			  return;
-		  }
-		  t->reconnecting = false;
-		  t->reconnect_attempt = 0;
-		  t->error.clear();
-		  t->details.clear();
-		  set_status(*t, std::format("Reconnected as {}", identity(t->params)));
-		  refresh(t);
-	  });
-}
-
-auto app::notices_for(const std::shared_ptr<tab> &t) -> std::function<void(std::string)>
-{
-	return [this, weak = std::weak_ptr<tab>(t)](std::string text) {
-		// On the pool's I/O thread: the status line is the UI thread's.
-		(void)slint::invoke_from_event_loop([this, weak, text = std::move(text)] {
-			if (const auto t = weak.lock()) {
-				set_status(*t, text);
-			}
-		});
-	};
 }
 
 }// namespace browser

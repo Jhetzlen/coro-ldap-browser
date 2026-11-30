@@ -137,6 +137,47 @@ TEST_CASE("root DSE OIDs get friendly names")
 	CHECK(values.front().value == "42");
 }
 
+TEST_CASE("the server's kind from its root DSE")
+{
+	const auto dse = [](std::initializer_list<std::pair<std::string_view, std::initializer_list<std::string_view>>> attributes) {
+		ldap::entry root;
+		for (const auto &[type, values] : attributes) {
+			root.attributes.emplace_back(ldap::attribute_description::unchecked(type), values);
+		}
+		return root;
+	};
+	const auto ad = dse({ { "supportedCapabilities",
+							{ "1.2.840.113556.1.4.800", "1.2.840.113556.1.4.1670", "1.2.840.113556.1.4.1791" } },
+	  { "dsServiceName", { "CN=NTDS Settings,CN=DC1,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,DC=corp,DC=example,DC=com" } } });
+	CHECK(detect_server(ad) == server_kind::active_directory);
+	CHECK(describe_root_dse(ad).vendor == "Microsoft Active Directory");
+	CHECK(describe_root_dse(ad).kind == server_kind::active_directory);
+
+	const auto lds = dse({ { "supportedCapabilities",
+		{ "1.2.840.113556.1.4.1851", "1.2.840.113556.1.4.1670", "1.2.840.113556.1.4.1791" } } });
+	CHECK(detect_server(lds) == server_kind::ad_lds);
+	CHECK(server_kind_name(server_kind::ad_lds) == "Microsoft AD LDS");
+
+	const auto samba = dse({ { "supportedCapabilities", { "1.2.840.113556.1.4.800" } }, { "vendorName", { "Samba Team (https://www.samba.org)" } } });
+	CHECK(detect_server(samba) == server_kind::samba_ad);
+	CHECK(describe_root_dse(samba).vendor == "Samba Team (https://www.samba.org)");// vendorName first
+
+	CHECK(detect_server(dse({ { "objectClass", { "top", "OpenLDAProotDSE" } } })) == server_kind::openldap);
+	CHECK(detect_server(dse({ { "vendorName", { "389 Project" } }, { "vendorVersion", { "389-Directory/2.4.5" } } }))
+		  == server_kind::ds389);
+	CHECK(detect_server(dse({ { "vendorName", { "Red Hat, Inc." } } })) == server_kind::ds389);
+	const auto other = dse({ { "vendorName", { "ForgeRock AS." } } });
+	CHECK(detect_server(other) == server_kind::unknown);
+	CHECK(describe_root_dse(other).vendor == "ForgeRock AS.");
+	CHECK(server_kind_name(server_kind::unknown).empty());
+	CHECK(detect_server(ldap::entry{}) == server_kind::unknown);
+
+	CHECK(domain_controller(server_kind::active_directory));
+	CHECK(domain_controller(server_kind::samba_ad));
+	CHECK_FALSE(domain_controller(server_kind::ad_lds));
+	CHECK(ad_family(server_kind::ad_lds));
+	CHECK_FALSE(ad_family(server_kind::openldap));
+}
 TEST_CASE("session reads the server's schema and root DSE")
 {
 	const char *host = std::getenv("BROWSER_TEST_HOST");// NOLINT(concurrency-mt-unsafe): read-only

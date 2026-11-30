@@ -1,6 +1,7 @@
 #include "ldif.hpp"
 
 #include "model.hpp"
+#include "text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,14 +14,6 @@ namespace browser {
 namespace {
 
 	constexpr std::size_t fold_width = 76;
-
-	auto iequals(std::string_view a, std::string_view b) noexcept -> bool
-	{
-		return std::ranges::equal(a, b, [](char x, char y) {
-			const auto low = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
-			return low(x) == low(y);
-		});
-	}
 
 	struct logical_line
 	{
@@ -115,7 +108,8 @@ namespace {
 
 	void add_value(std::vector<edit_attribute> &attributes, std::string name, std::string value)
 	{
-		const auto it = std::ranges::find_if(attributes, [&name](const auto &a) { return iequals(a.name, name); });
+		const auto it =
+		  std::ranges::find_if(attributes, [&name](const auto &a) { return text::iequals(a.name, name); });
 		if (it != attributes.end()) {
 			it->values.push_back(std::move(value));
 			return;
@@ -132,7 +126,7 @@ namespace {
 		if (!dn) {
 			return std::unexpected(dn.error());
 		}
-		if (!iequals(dn->name, "dn")) {
+		if (!text::iequals(dn->name, "dn")) {
 			return std::unexpected(
 			  bad_record{ lines[0].number, std::format("expected \"dn:\", found \"{}\"", dn->name) });
 		}
@@ -188,15 +182,15 @@ namespace {
 				if (!v) {
 					return std::unexpected(v.error());
 				}
-				if (iequals(v->name, "newrdn")) {
+				if (text::iequals(v->name, "newrdn")) {
 					r.new_rdn = std::move(v->value);
 					has_rdn = true;
-				} else if (iequals(v->name, "deleteoldrdn")) {
+				} else if (text::iequals(v->name, "deleteoldrdn")) {
 					if (v->value != "0" && v->value != "1") {
 						return std::unexpected(bad_record{ at, "deleteoldrdn is 0 or 1" });
 					}
 					r.delete_old_rdn = v->value == "1";
-				} else if (iequals(v->name, "newsuperior")) {
+				} else if (text::iequals(v->name, "newsuperior")) {
 					r.new_superior = std::move(v->value);
 				} else {
 					return std::unexpected(bad_record{ at, std::format("unexpected \"{}\" in a modrdn", v->name) });
@@ -215,13 +209,13 @@ namespace {
 					return std::unexpected(op.error());
 				}
 				ldif_modification m{ .attribute = op->value };
-				if (iequals(op->name, "add")) {
+				if (text::iequals(op->name, "add")) {
 					m.operation = ldif_operation::add;
-				} else if (iequals(op->name, "delete")) {
+				} else if (text::iequals(op->name, "delete")) {
 					m.operation = ldif_operation::remove;
-				} else if (iequals(op->name, "replace")) {
+				} else if (text::iequals(op->name, "replace")) {
 					m.operation = ldif_operation::replace;
-				} else if (iequals(op->name, "increment")) {
+				} else if (text::iequals(op->name, "increment")) {
 					m.operation = ldif_operation::increment;
 				} else {
 					return std::unexpected(bad_record{
@@ -233,7 +227,7 @@ namespace {
 					if (!v) {
 						return std::unexpected(v.error());
 					}
-					if (!iequals(v->name, m.attribute)) {
+					if (!text::iequals(v->name, m.attribute)) {
 						return std::unexpected(bad_record{ value_at,
 						  std::format("\"{}\" in the {} of {}: end it with \"-\"", v->name, op->name, m.attribute) });
 					}
@@ -454,11 +448,16 @@ auto to_csv(std::span<const ldap::entry> entries) -> std::string
 	std::vector<std::string> columns;
 	for (const auto &e : entries) {
 		for (const auto &a : e.attributes) {
-			if (std::ranges::none_of(columns, [&a](const std::string &c) { return iequals(c, a.type.text()); })) {
+			if (std::ranges::none_of(columns, [&a](const std::string &c) { return text::iequals(c, a.type.text()); })) {
 				columns.emplace_back(a.type.text());
 			}
 		}
 	}
+	return to_csv(entries, columns);
+}
+
+auto to_csv(std::span<const ldap::entry> entries, std::span<const std::string> columns) -> std::string
+{
 	std::string out = "\xEF\xBB\xBF";
 	out += "dn";
 	for (const auto &c : columns) {

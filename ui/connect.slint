@@ -1,0 +1,656 @@
+// The welcome page (saved connections) and the connect form.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Avatar, Banner, Button, Card, Checkbox, Dropdown, Field, Hint, Icon, IconButton, LoadingDot, SectionTitle, Segmented, TextField } from "widgets.slint";
+import { Browser, ProfileCard } from "state.slint";
+import { Account } from "account.slint";
+
+// ---------------------------------------------------------------- welcome
+
+component Bubble inherits Rectangle {
+    in property <image> icon;
+    in property <color> tint;
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 10px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: #10182818;
+    Icon {
+        source: root.icon;
+        tint: root.tint;
+    }
+}
+
+component Hero inherits Rectangle {
+    width: 140px;
+    height: 108px;
+    Rectangle {
+        x: 30px;
+        y: 12px;
+        width: 80px;
+        height: 80px;
+        border-radius: 24px;
+        background: @linear-gradient(135deg, Theme.accent 0%, Theme.accent-hover.darker(0.25) 100%);
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.accent.with-alpha(0.35);
+        Icon {
+            width: 38px;
+            height: 38px;
+            source: Icons.database;
+            tint: Theme.on-accent;
+        }
+    }
+    Bubble {
+        x: 0px;
+        y: 58px;
+        icon: Icons.person;
+        tint: Theme.kind-colors[0];
+    }
+    Bubble {
+        x: 104px;
+        y: 0px;
+        icon: Icons.group;
+        tint: Theme.kind-colors[1];
+    }
+    Bubble {
+        x: 102px;
+        y: 72px;
+        icon: Icons.folder;
+        tint: Theme.kind-colors[2];
+    }
+}
+
+component ProfileTile inherits Rectangle {
+    in property <ProfileCard> card;
+    callback opened();
+    callback deleted();
+    height: 64px;
+    border-radius: Theme.radius-lg;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: area.has-hover ? Theme.accent.with-alpha(0.5) : Theme.border;
+    drop-shadow-blur: area.has-hover ? 12px : 4px;
+    drop-shadow-offset-y: area.has-hover ? 3px : 1px;
+    drop-shadow-color: Theme.dark ? #00000040 : #1018280f;
+    animate border-color, drop-shadow-blur { duration: 150ms; }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.opened(); }
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 12px;
+        Avatar {
+            y: (parent.height - self.height) / 2;
+            size: 36px;
+            radius: 10px;
+            initials: root.card.initials;
+            slot: root.card.slot;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.card.name;
+                font-size: Theme.text-md;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.card.server + "  ·  " + root.card.auth;
+                font-size: Theme.text-sm;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+        if area.has-hover: IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: Icons.trash;
+            clicked => { root.deleted(); }
+        }
+        Icon {
+            y: (parent.height - self.height) / 2;
+            source: Icons.chevron-right;
+            tint: area.has-hover ? Theme.accent : Theme.text-muted;
+        }
+    }
+}
+
+export component WelcomePage inherits Rectangle {
+    background: Theme.background;
+    VerticalLayout {
+        alignment: center;
+        padding: Theme.space-6;
+        spacing: Theme.space-5;
+        HorizontalLayout {
+            alignment: center;
+            Hero { }
+        }
+        VerticalLayout {
+            spacing: 8px;
+            Text {
+                text: "Connect to a directory";
+                font-size: Theme.text-2xl;
+                font-weight: 600;
+                color: Theme.text;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                Text {
+                    width: 440px;
+                    text: "Browse the tree, search and inspect entries of any LDAP server. Open as many connections side by side as you like.";
+                    font-size: Theme.text-md;
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            Button {
+                text: "New connection";
+                kind: "primary";
+                has-icon: true;
+                icon: Icons.plus;
+                clicked => { Browser.new-connection(); }
+            }
+        }
+        if Browser.profiles.length > 0: HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                width: 460px;
+                spacing: 8px;
+                padding-top: 8px;
+                SectionTitle {
+                    text: "SAVED CONNECTIONS";
+                }
+                for p[i] in Browser.profiles: ProfileTile {
+                    card: p;
+                    opened => { Browser.profile-opened(i); }
+                    // Confirmed in the form, as its "Delete…" asks: nothing is lost on a stray click.
+                    deleted => {
+                        Browser.form-delete-asked = true;
+                        Browser.profile-opened(i);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- connect
+
+component FormSection inherits VerticalLayout {
+    in property <string> title;
+    spacing: 12px;
+    SectionTitle {
+        text: root.title;
+    }
+    @children
+}
+
+// The trust anchors: Windows default, a PEM file, or a certificate store.
+component CaPicker inherits VerticalLayout {
+    spacing: 10px;
+    Field {
+        label: "Trusted certificate authorities";
+        Dropdown {
+            items: Browser.ca-choices;
+            selected: Browser.form-ca-key;
+            label: Browser.ca-label;
+            detail: Browser.ca-detail;
+            picked(key) => { Browser.ca-picked(key); }
+        }
+    }
+    if Browser.form-ca-key == "file:": Field {
+        label: "CA certificates file (PEM)";
+        TextField {
+            text <=> Browser.form-ca-file;
+            mono: true;
+            placeholder: Browser.windows ? "C:\\certs\\corp-ca.pem" : "/etc/ssl/certs/my-ca.pem";
+        }
+    }
+}
+
+// The client certificate: none, a file (PEM pair or PKCS#12), or one of the
+// user's personal certificates.
+component ClientCertPicker inherits VerticalLayout {
+    in property <string> title;
+    spacing: 10px;
+    Field {
+        label: root.title;
+        error: Browser.form-errors.tls;
+        Dropdown {
+            items: Browser.cert-choices;
+            selected: Browser.form-cert-key;
+            label: Browser.cert-label;
+            detail: Browser.cert-detail;
+            invalid: Browser.form-errors.tls != "";
+            picked(key) => { Browser.cert-picked(key); }
+        }
+    }
+    if Browser.form-cert-key == "file:": Field {
+        label: "Certificate file (PEM, or .pfx / .p12)";
+        TextField {
+            text <=> Browser.form-cert-file;
+            mono: true;
+            placeholder: "client.pem or client.pfx";
+            invalid: Browser.form-errors.tls != "";
+        }
+    }
+    if Browser.form-cert-key == "file:" && !Browser.is-pkcs12(Browser.form-cert-file): Field {
+        label: "Private key file (PEM)";
+        TextField {
+            text <=> Browser.form-key-file;
+            mono: true;
+            placeholder: "client.key";
+            invalid: Browser.form-errors.tls != "";
+        }
+    }
+    if Browser.form-cert-key == "file:" && Browser.is-pkcs12(Browser.form-cert-file): Field {
+        label: "File password";
+        hint: "Not saved: asked again when connecting.";
+        TextField {
+            text <=> Browser.form-cert-password;
+            password: true;
+            accepted => { Browser.form-submit(); }
+        }
+    }
+}
+
+export component ConnectPage inherits Rectangle {
+    property <bool> tls: Browser.form-security == 1 || Browser.form-security == 2;
+    property <bool> ldapi: Browser.form-security == 3;
+    property <bool> password-auth: Browser.form-auth == 1 || Browser.form-auth == 3 || Browser.form-auth == 4;
+    // SASL EXTERNAL, SCRAM and GSSAPI take an authorization identity.
+    property <bool> authz-auth: Browser.form-auth == 2 || Browser.form-auth == 3 || Browser.form-auth == 5;
+    // The advanced options: CA file, client certificate, authorization identity.
+    property <bool> has-advanced: root.tls || root.authz-auth;
+    // NTLM over TLS: the channel binding choice.
+    property <bool> ntlm-tls: root.tls && Browser.form-auth == 4;
+    // Set away from the default: always shown, no toggle.
+    property <bool> advanced-set: (root.tls && (Browser.form-ca-key != ""
+        || (Browser.form-auth != 2 && Browser.form-cert-key != "")))
+        || (root.ntlm-tls && Browser.form-ntlm-binding != 0)
+        || (root.authz-auth && Browser.form-authz-id != "") || Browser.form-errors.tls != "";
+    property <bool> advanced-open;
+    property <bool> deleting;// the delete confirmation is shown
+    init => {
+        root.deleting = Browser.form-delete-asked;
+        Browser.form-delete-asked = false;
+    }
+    property <bool> show-advanced: root.advanced-set || root.advanced-open;
+    property <string> advanced-summary: root.tls && root.authz-auth ? "certificates, authorization identity"
+        : root.ntlm-tls ? "trusted CAs, client certificate, channel binding"
+        : root.tls ? "trusted CAs, client certificate" : "authorization identity";
+    background: Theme.background;
+
+    scroll := ScrollView {
+        VerticalLayout {
+            width: scroll.visible-width;
+            padding: Theme.space-6;
+            alignment: start;
+            HorizontalLayout {
+                alignment: center;
+                Card {
+                    width: 620px;
+                    VerticalLayout {
+                        padding: 28px;
+                        spacing: 22px;
+                        HorizontalLayout {
+                            spacing: 14px;
+                            Rectangle {
+                                width: 40px;
+                                height: 40px;
+                                border-radius: 12px;
+                                background: Theme.accent-soft;
+                                Icon {
+                                    width: 20px;
+                                    height: 20px;
+                                    source: Icons.server;
+                                    tint: Theme.accent;
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 2px;
+                                horizontal-stretch: 1;
+                                // The title is the connection's name, edited in place; empty,
+                                // it shows the name it will get (the host).
+                                name-row := Rectangle {
+                                    height: 32px;
+                                    border-radius: Theme.radius-sm;
+                                    background: name-input.has-focus || name-area.has-hover ? Theme.hover : transparent;
+                                    animate background { duration: 120ms; }
+                                    name-area := TouchArea {
+                                        mouse-cursor: MouseCursor.text;
+                                        clicked => { name-input.focus(); }
+                                    }
+                                    HorizontalLayout {
+                                        padding-left: 6px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        Rectangle {
+                                            horizontal-stretch: 1;
+                                            clip: true;
+                                            name-input := TextInput {
+                                                width: 100%;
+                                                height: 100%;
+                                                vertical-alignment: center;
+                                                single-line: true;
+                                                text <=> Browser.form-name;
+                                                font-size: Theme.text-xl;
+                                                font-weight: 600;
+                                                color: Theme.text;
+                                                selection-background-color: Theme.accent-soft;
+                                                selection-foreground-color: Theme.text;
+                                                accepted => { Browser.form-submit(); }
+                                            }
+                                            if name-input.text == "": Text {
+                                                width: 100%;
+                                                height: 100%;
+                                                vertical-alignment: center;
+                                                text: Browser.form-host != "" ? Browser.form-host : "New connection";
+                                                font-size: Theme.text-xl;
+                                                font-weight: 600;
+                                                color: Theme.text-muted;
+                                                overflow: elide;
+                                            }
+                                        }
+                                        Icon {
+                                            y: (parent.height - self.height) / 2;
+                                            width: 15px;
+                                            height: 15px;
+                                            source: Icons.pencil;
+                                            tint: name-input.has-focus ? Theme.accent : Theme.text-muted;
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 6px;// under the name's text
+                                    Text {
+                                        text: Browser.profile-index >= 0
+                                            ? "A saved connection: change it, then Save or Connect."
+                                            : "Name it above; then where the directory is and how to sign in.";
+                                        font-size: Theme.text-md;
+                                        color: Theme.text-muted;
+                                    }
+                                }
+                            }
+                        }
+
+                        FormSection {
+                            title: "SERVER";
+                            Segmented {
+                                options: ["LDAP", "LDAP + StartTLS", "LDAPS", "Local socket"];
+                                current <=> Browser.form-security;
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Field {
+                                    label: root.ldapi ? "Socket path" : "Host";
+                                    error: Browser.form-errors.host;
+                                    horizontal-stretch: 1;
+                                    TextField {
+                                        text <=> Browser.form-host;
+                                        placeholder: root.ldapi ? "/run/slapd/ldapi" : "ldap.example.org";
+                                        invalid: Browser.form-errors.host != "";
+                                        accepted => { Browser.form-submit(); }
+                                    }
+                                }
+                                if !root.ldapi: Field {
+                                    label: "Port";
+                                    error: Browser.form-errors.port;
+                                    width: 110px;
+                                    TextField {
+                                        text <=> Browser.form-port;
+                                        placeholder: Browser.form-security == 2 ? "636" : "389";
+                                        invalid: Browser.form-errors.port != "";
+                                        accepted => { Browser.form-submit(); }
+                                    }
+                                }
+                            }
+                            Field {
+                                label: "Base DN";
+                                hint: "Leave empty to start from the server's naming contexts.";
+                                error: Browser.form-errors.base-dn;
+                                TextField {
+                                    text <=> Browser.form-base-dn;
+                                    mono: true;
+                                    placeholder: "dc=example,dc=org";
+                                    invalid: Browser.form-errors.base-dn != "";
+                                    accepted => { Browser.form-submit(); }
+                                }
+                            }
+                            if root.tls: Checkbox {
+                                text: "Verify the server certificate";
+                                checked <=> Browser.form-verify;
+                            }
+                        }
+
+                        FormSection {
+                            title: "AUTHENTICATION";
+                            // The index is the auth method: NTLM 4, GSSAPI 5 (last, absent without GSSAPI).
+                            Segmented {
+                                options: Browser.gssapi-available
+                                    ? ["Anonymous", "Password", "Certificate", "SCRAM", "NTLM", Browser.windows ? "Windows" : "Kerberos"]
+                                    : ["Anonymous", "Password", "Certificate", "SCRAM", "NTLM"];
+                                current <=> Browser.form-auth;
+                            }
+                            if Browser.form-errors.auth != "": Text {
+                                text: Browser.form-errors.auth;
+                                font-size: Theme.text-xs;
+                                color: Theme.danger;
+                                wrap: word-wrap;
+                            }
+                            if Browser.form-auth == 0: Hint {
+                                text: "No credentials: you see what the server shows to anyone.";
+                            }
+                            if Browser.form-auth == 4: Hint {
+                                text: "Your domain account and password (NTLMv2), as Active Directory accepts them.";
+                            }
+                            if Browser.form-auth == 5 && Browser.windows: Hint {
+                                text: "Single sign-on with your Windows account (Kerberos): no password. Use the server's full host name, such as dc1.corp.example.com.";
+                            }
+                            if Browser.form-auth == 2: Hint {
+                                text: root.ldapi ? "SASL EXTERNAL: the server knows you by the socket's peer credentials." : "SASL EXTERNAL: the server knows you by your TLS client certificate.";
+                            }
+                            if Browser.form-auth == 2 && root.tls: ClientCertPicker {
+                                title: "Client certificate";
+                            }
+                            if Browser.form-auth == 1: Field {
+                                label: "Bind DN";
+                                error: Browser.form-errors.bind-dn;
+                                TextField {
+                                    text <=> Browser.form-bind-dn;
+                                    mono: true;
+                                    placeholder: "cn=admin,dc=example,dc=org";
+                                    invalid: Browser.form-errors.bind-dn != "";
+                                    accepted => { Browser.form-submit(); }
+                                }
+                            }
+                            if Browser.form-auth >= 3: Field {
+                                label: Browser.form-auth == 5 ? (Browser.windows ? "Account (optional)" : "Principal") : "User name";
+                                hint: Browser.form-auth != 5 ? ""
+                                    : Browser.windows ? "Empty: the account you are signed in to Windows with."
+                                    : "Empty: your default Kerberos credentials.";
+                                error: Browser.form-errors.username;
+                                TextField {
+                                    text <=> Browser.form-username;
+                                    placeholder: Browser.form-auth == 3 ? "jdoe"
+                                        : Browser.form-auth == 4 ? "CORP\\jdoe or jdoe@corp.example.com"
+                                        : "jdoe@EXAMPLE.ORG";
+                                    invalid: Browser.form-errors.username != "";
+                                    accepted => { Browser.form-submit(); }
+                                }
+                            }
+                            if root.password-auth: Field {
+                                label: "Password";
+                                error: Browser.form-errors.password;
+                                TextField {
+                                    text <=> Browser.form-password;
+                                    password: true;
+                                    invalid: Browser.form-errors.password != "";
+                                    accepted => { Browser.form-submit(); }
+                                }
+                            }
+                            if root.password-auth: Checkbox {
+                                text: "Remember the password";
+                                checked <=> Browser.form-remember-password;
+                            }
+                            if Browser.form-security == 0 && Browser.form-auth == 1: Checkbox {
+                                text: "Allow the password over an unencrypted connection";
+                                checked <=> Browser.form-allow-cleartext;
+                            }
+                        }
+
+                        // Advanced: closed unless asked for, or something in it differs from the default.
+                        if root.has-advanced: VerticalLayout {
+                            spacing: 14px;
+                            if !root.advanced-set: HorizontalLayout {
+                                alignment: start;
+                                advanced-area := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.advanced-open = !root.advanced-open; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        Icon {
+                                            y: (parent.height - self.height) / 2;
+                                            width: 14px;
+                                            height: 14px;
+                                            source: root.advanced-open ? Icons.chevron-down : Icons.chevron-right;
+                                            tint: advanced-area.has-hover ? Theme.accent-hover : Theme.accent;
+                                        }
+                                        Text {
+                                            text: "Advanced: " + root.advanced-summary;
+                                            font-size: Theme.text-sm;
+                                            font-weight: 500;
+                                            color: advanced-area.has-hover ? Theme.accent-hover : Theme.accent;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                            if root.show-advanced: FormSection {
+                                title: "ADVANCED";
+                                if root.tls: CaPicker { }
+                                if root.tls && Browser.form-auth != 2: ClientCertPicker {
+                                    title: "Client certificate (optional)";
+                                }
+                                if root.ntlm-tls: Field {
+                                    label: "Channel binding";
+                                    hint: Browser.form-ntlm-binding == 0
+                                        ? "Ties the NTLM sign-in to this TLS connection (tls-server-end-point), as domain controllers that enforce LDAP channel binding require."
+                                        : "No channel binding: for testing a domain controller that refuses it; one that enforces it refuses this.";
+                                    Segmented {
+                                        options: ["Automatic", "None"];
+                                        current <=> Browser.form-ntlm-binding;
+                                    }
+                                }
+                                if root.authz-auth: Field {
+                                    label: "Authorization identity (optional)";
+                                    TextField {
+                                        text <=> Browser.form-authz-id;
+                                        mono: true;
+                                        placeholder: "dn:uid=jdoe,dc=example,dc=org";
+                                        accepted => { Browser.form-submit(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Every connection is saved (Browser.form-save stays true), under the name in the title.
+
+                        if Browser.form-message != "": Banner {
+                            message: Browser.form-message;
+                            details: Browser.form-details;
+                            dismissible: false;
+                        }
+
+                        if root.deleting: Rectangle {
+                            border-radius: Theme.radius-md;
+                            background: Theme.danger-soft;
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                Text {
+                                    text: "Delete \"" + Browser.form-name + "\"? Its remembered password goes too.";
+                                    font-size: Theme.text-md;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    text: "Keep it";
+                                    kind: "ghost";
+                                    clicked => { root.deleting = false; }
+                                }
+                                Button {
+                                    text: "Delete";
+                                    kind: "destructive";
+                                    clicked => {
+                                        root.deleting = false;
+                                        Browser.profile-delete-confirmed();
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            if Browser.profile-index >= 0 && !Browser.form-busy && !root.deleting: Button {
+                                text: "Delete…";
+                                kind: "danger";
+                                has-icon: true;
+                                icon: Icons.trash;
+                                clicked => { root.deleting = true; }
+                            }
+                            if Browser.form-busy: HorizontalLayout {
+                                spacing: 8px;
+                                LoadingDot {
+                                    y: (parent.height - self.height) / 2;
+                                }
+                                Text {
+                                    text: "Connecting…";
+                                    font-size: Theme.text-md;
+                                    color: Theme.text-muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                            }
+                            if Browser.form-busy || Browser.connections.length > 0 || Browser.profiles.length > 0: Button {
+                                text: "Cancel";
+                                kind: "ghost";
+                                clicked => { Browser.form-cancel(); }
+                            }
+                            if Browser.profile-index >= 0: Button {
+                                text: "Save";
+                                kind: "secondary";
+                                enabled: !Browser.form-busy;
+                                clicked => { Browser.profile-saved(); }
+                            }
+                            Button {
+                                text: "Connect";
+                                kind: "primary";
+                                enabled: !Browser.form-busy;
+                                clicked => { Browser.form-submit(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

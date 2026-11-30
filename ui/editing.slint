@@ -1,9 +1,7 @@
-import { ListView, ScrollView } from "std-widgets.slint";
-import { Theme, Icons, Changes } from "theme.slint";
-import { Browser, Clipboard, AttrRow, DiffRow, NewField, Choice, ImportRow } from "state.slint";
-import { Banner, Button, Card, Checkbox, Chip, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
-import { MembershipDialog } from "membership.slint";
-import { AccountPasswordDialog } from "account.slint";
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Browser, AttrRow, DiffRow } from "state.slint";
+import { Banner, Button, Chip, Icon, IconButton, LoadingDot, SectionTitle, TextField } from "widgets.slint";
 import { Rights } from "rights.slint";
 
 // One row of the attribute list in edit mode.
@@ -62,6 +60,10 @@ export component AttributeEditor inherits Rectangle {
             horizontal-stretch: 1;
             font-size: Theme.text-md;
             text: root.item.full;
+            // Typing breaks the binding above: a row the ListView reuses for
+            // another value (scrolling, a refresh) gets that value's text back.
+            property <string> shown: root.item.name + "|" + root.item.index + "|" + root.item.full;
+            changed shown => { self.text = root.item.full; }
             placeholder: root.item.hint != "" ? root.item.hint : "Value";
             edited => { Browser.value-edited(root.item.name, root.item.index, self.text); }
         }
@@ -151,62 +153,101 @@ export component AttributeEditor inherits Rectangle {
     }
 }
 
+// Why "Set password…" is disabled, under the actions.
+export component PasswordRefusal inherits HorizontalLayout {
+    spacing: 6px;
+    alignment: start;
+    Icon {
+        y: (parent.height - self.height) / 2;
+        width: 12px;
+        height: 12px;
+        source: Icons.key;
+        tint: Theme.text-muted;
+    }
+    Text {
+        text: Browser.password-refused;
+        font-size: Theme.text-sm;
+        color: Theme.text-secondary;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
 // The entry card's actions in edit mode.
 export component EditActions inherits HorizontalLayout {
+    // A narrow entry card: icons only, the names as tooltips.
+    in property <bool> icon-only;
+    property <string> password-tip: Browser.password-refused != "" ? Browser.password-refused : "Set password…";
     spacing: 4px;
     alignment: start;
     if Browser.has-password: Button {
         height: 30px;
         kind: "ghost";
         font-size: Theme.text-sm;
-        text: "Set password…";
+        text: root.icon-only ? "" : "Set password…";
         has-icon: true;
         icon: Icons.key;
+        enabled: Browser.password-refused == "";
         clicked => { Browser.open-dialog("password", ""); }
+        if root.icon-only || Browser.password-refused != "": Tooltip {
+            text: @markdown("\{root.password-tip}");
+        }
     }
     Button {
         height: 30px;
         kind: "ghost";
         font-size: Theme.text-sm;
-        text: "Rename…";
+        text: root.icon-only ? "" : "Rename…";
         has-icon: true;
         icon: Icons.rename;
         enabled: Rights.rename-refused == "";
         clicked => { Browser.open-dialog("rename", ""); }
+        if root.icon-only: Tooltip {
+            text: @markdown("Rename…");
+        }
     }
     Button {
         height: 30px;
         kind: "ghost";
         font-size: Theme.text-sm;
-        text: "Move to…";
+        text: root.icon-only ? "" : "Move to…";
         has-icon: true;
         icon: Icons.move;
         enabled: Rights.rename-refused == "";
         clicked => { Browser.open-dialog("move", ""); }
+        if root.icon-only: Tooltip {
+            text: @markdown("Move to…");
+        }
     }
     Button {
         height: 30px;
         kind: "ghost";
         font-size: Theme.text-sm;
-        text: "Add attribute";
+        text: root.icon-only ? "" : "Add attribute";
         has-icon: true;
         icon: Icons.plus;
         clicked => { Browser.open-dialog("add-attribute", ""); }
+        if root.icon-only: Tooltip {
+            text: @markdown("Add attribute");
+        }
     }
     Button {
         height: 30px;
         kind: "danger";
         font-size: Theme.text-sm;
-        text: "Delete…";
+        text: root.icon-only ? "" : "Delete…";
         has-icon: true;
         icon: Icons.trash;
         enabled: Rights.delete-refused == "";
         opacity: self.enabled ? 1 : 0.45;
         clicked => { Browser.open-dialog("delete", ""); }
+        if root.icon-only: Tooltip {
+            text: @markdown("Delete…");
+        }
     }
 }
 
-component DiffLine inherits HorizontalLayout {
+export component DiffLine inherits HorizontalLayout {
     in property <DiffRow> line;
     spacing: 8px;
     height: 22px;
@@ -310,950 +351,6 @@ export component PendingPanel inherits Rectangle {
                     line: line;
                 }
             }
-        }
-    }
-}
-
-component ChoiceList inherits Rectangle {
-    in property <[Choice]> items;
-    in property <bool> checks;
-    in property <string> selected;
-    callback picked(string);
-    border-radius: Theme.radius-md;
-    border-width: 1px;
-    border-color: Theme.border;
-    background: Theme.surface;
-    ListView {
-        for c in root.items: Rectangle {
-            height: c.detail != "" ? 40px : 30px;
-            border-radius: Theme.radius-sm;
-            background: c.name == root.selected ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
-            area := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.picked(c.name); }
-            }
-            HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 10px;
-                spacing: 8px;
-                if root.checks: Rectangle {
-                    y: (parent.height - self.height) / 2;
-                    width: 16px;
-                    height: 16px;
-                    border-radius: 4px;
-                    background: c.checked ? Theme.accent : Theme.surface;
-                    border-width: c.checked ? 0px : 1px;
-                    border-color: Theme.border-strong;
-                    if c.checked: Icon {
-                        width: 12px;
-                        height: 12px;
-                        source: Icons.check;
-                        tint: Theme.on-accent;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 1px;
-                    Text {
-                        text: c.name;
-                        font-size: Theme.text-md;
-                        color: c.name == root.selected ? Theme.accent : Theme.text;
-                        overflow: elide;
-                    }
-                    if c.detail != "": Text {
-                        text: c.detail;
-                        font-size: Theme.text-xs;
-                        color: Theme.text-muted;
-                        overflow: elide;
-                    }
-                }
-            }
-        }
-    }
-}
-
-component DialogHeader inherits HorizontalLayout {
-    in property <string> title;
-    in property <string> subtitle;
-    in property <image> icon;
-    in property <color> tint: Theme.accent;
-    spacing: 12px;
-    Rectangle {
-        width: 36px;
-        height: 36px;
-        border-radius: 10px;
-        background: root.tint.with-alpha(0.14);
-        Icon {
-            width: 18px;
-            height: 18px;
-            source: root.icon;
-            tint: root.tint;
-        }
-    }
-    VerticalLayout {
-        alignment: center;
-        spacing: 2px;
-        Text {
-            text: root.title;
-            font-size: Theme.text-lg;
-            font-weight: 600;
-            color: Theme.text;
-            overflow: elide;
-        }
-        if root.subtitle != "": Text {
-            text: root.subtitle;
-            font-size: Theme.text-sm;
-            font-family: Theme.mono;
-            color: Theme.text-muted;
-            overflow: elide;
-        }
-    }
-    Rectangle {
-        horizontal-stretch: 1;
-    }
-    IconButton {
-        icon: Icons.close;
-        clicked => { Browser.dialog-closed(); }
-    }
-}
-
-component DialogFooter inherits HorizontalLayout {
-    in property <string> action;
-    in property <string> kind: "primary";
-    in property <bool> enabled: true;
-    in property <bool> cancel: true;
-    callback act();
-    spacing: 10px;
-    if Browser.dialog-busy: LoadingDot {
-        y: (parent.height - self.height) / 2;
-    }
-    Rectangle {
-        horizontal-stretch: 1;
-    }
-    if root.cancel: Button {
-        text: "Cancel";
-        kind: "ghost";
-        clicked => { Browser.dialog-closed(); }
-    }
-    if root.action != "": Button {
-        text: root.action;
-        kind: root.kind;
-        enabled: root.enabled && !Browser.dialog-busy;
-        clicked => { root.act(); }
-    }
-}
-
-component DialogError inherits Text {
-    text: Browser.dialog-error;
-    font-size: Theme.text-sm;
-    color: Theme.danger;
-    wrap: word-wrap;
-}
-
-component NewEntryDialog inherits VerticalLayout {
-    spacing: 14px;
-    DialogHeader {
-        title: "New entry";
-        subtitle: "under " + Browser.new-parent;
-        icon: Icons.file-plus;
-    }
-    Segmented {
-        options: ["Person", "Group", "Organizational unit", "Custom"];
-        current <=> Browser.new-template;
-        changed => { Browser.new-template-changed(); }
-    }
-    if Browser.new-template == 3: HorizontalLayout {
-        spacing: 12px;
-        height: 170px;
-        VerticalLayout {
-            spacing: 6px;
-            Label {
-                text: "Structural class";
-            }
-            TextField {
-                height: 30px;
-                font-size: Theme.text-sm;
-                has-icon: true;
-                icon: Icons.search;
-                placeholder: "Filter classes";
-                text <=> Browser.picker-filter;
-                edited => { Browser.picker-filter-changed(); }
-            }
-            ChoiceList {
-                vertical-stretch: 1;
-                items: Browser.new-structural;
-                checks: true;
-                picked(name) => { Browser.new-class-toggled(name); }
-            }
-        }
-        VerticalLayout {
-            spacing: 6px;
-            Label {
-                text: "Auxiliary classes";
-            }
-            ChoiceList {
-                vertical-stretch: 1;
-                items: Browser.new-auxiliary;
-                checks: true;
-                picked(name) => { Browser.new-class-toggled(name); }
-            }
-        }
-    }
-    HorizontalLayout {
-        spacing: 12px;
-        Field {
-            label: "Named by";
-            HorizontalLayout {
-                spacing: 6px;
-                height: 36px;
-                for c[i] in Browser.new-rdn-choices: Rectangle {
-                    y: (parent.height - self.height) / 2;
-                    height: 28px;
-                    width: rdn-text.preferred-width + 22px;
-                    border-radius: 14px;
-                    background: i == Browser.new-rdn ? Theme.accent : rdn-area.has-hover ? Theme.hover : Theme.sunken;
-                    border-width: i == Browser.new-rdn ? 0px : 1px;
-                    border-color: Theme.border;
-                    rdn-area := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            Browser.new-rdn = i;
-                            Browser.new-rdn-changed();
-                        }
-                    }
-                    rdn-text := Text {
-                        text: c.name;
-                        font-family: Theme.mono;
-                        font-size: Theme.text-sm;
-                        color: i == Browser.new-rdn ? Theme.on-accent : Theme.text-secondary;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-        }
-        Field {
-            label: "DN";
-            horizontal-stretch: 1;
-            Rectangle {
-                height: 36px;
-                border-radius: Theme.radius-md;
-                background: Theme.sunken;
-                Text {
-                    x: 10px;
-                    width: parent.width - 20px;
-                    text: Browser.new-dn != "" ? Browser.new-dn : "fill in the naming attribute";
-                    font-family: Theme.mono;
-                    font-size: Theme.text-sm;
-                    color: Browser.new-dn != "" ? Theme.text : Theme.text-muted;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-        }
-    }
-    scroll := ScrollView {
-        height: min(fields.preferred-height, 250px);
-        fields := VerticalLayout {
-            width: scroll.visible-width - 8px;
-            spacing: 10px;
-            for f[i] in Browser.new-fields: Field {
-                label: f.required ? f.name + " *" : f.name;
-                TextField {
-                    text: f.value;
-                    placeholder: f.hint;
-                    edited => { Browser.new-field-edited(i, self.text); }
-                    accepted => { Browser.create-entry(); }
-                }
-            }
-        }
-    }
-    VerticalLayout {
-        spacing: 6px;
-        Label {
-            text: "Add an optional attribute";
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            alignment: start;
-            TextField {
-                width: 160px;
-                height: 26px;
-                font-size: Theme.text-xs;
-                has-icon: true;
-                icon: Icons.search;
-                placeholder: "Find";
-                text <=> Browser.optional-filter;
-                edited => { Browser.optional-filter-changed(); }
-            }
-            for c[i] in Browser.new-optional: Rectangle {
-                height: 26px;
-                width: opt.preferred-width + 30px;
-                border-radius: 13px;
-                background: opt-area.has-hover ? Theme.accent-soft : Theme.hover;
-                opt-area := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { Browser.new-optional-added(c.name); }
-                }
-                HorizontalLayout {
-                    padding-left: 8px;
-                    spacing: 4px;
-                    Icon {
-                        y: (parent.height - self.height) / 2;
-                        width: 12px;
-                        height: 12px;
-                        source: Icons.plus;
-                        tint: Theme.accent;
-                    }
-                    opt := Text {
-                        text: c.name;
-                        font-size: Theme.text-xs;
-                        color: Theme.text-secondary;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-        }
-    }
-    if Browser.dialog-error != "": DialogError { }
-    DialogFooter {
-        action: "Create";
-        enabled: Browser.new-dn != "";
-        act => { Browser.create-entry(); }
-    }
-}
-
-component RenameDialog inherits VerticalLayout {
-    spacing: 14px;
-    DialogHeader {
-        title: "Rename " + Browser.target-label;
-        subtitle: Browser.target-dn;
-        icon: Icons.rename;
-    }
-    Field {
-        label: "New RDN";
-        hint: "attribute=value, e.g. cn=Jane Doe";
-        TextField {
-            mono: true;
-            text <=> Browser.rename-rdn;
-            accepted => { Browser.rename-entry(); }
-        }
-    }
-    Checkbox {
-        text: "Remove the old naming value from the entry";
-        checked <=> Browser.rename-delete-old;
-    }
-    if Browser.dialog-error != "": DialogError { }
-    DialogFooter {
-        action: "Rename";
-        enabled: Browser.rename-rdn != "";
-        act => { Browser.rename-entry(); }
-    }
-}
-
-component MoveDialog inherits VerticalLayout {
-    spacing: 14px;
-    DialogHeader {
-        title: "Move " + Browser.target-label;
-        subtitle: Browser.target-dn;
-        icon: Icons.move;
-    }
-    Label {
-        text: "New parent";
-    }
-    ChoiceList {
-        height: 220px;
-        items: Browser.move-targets;
-        selected: Browser.move-superior;
-        picked(name) => { Browser.move-superior = name; }
-    }
-    TextField {
-        mono: true;
-        font-size: Theme.text-sm;
-        placeholder: "or type a DN";
-        text <=> Browser.move-superior;
-        accepted => { Browser.move-entry(); }
-    }
-    if Browser.dialog-error != "": DialogError { }
-    DialogFooter {
-        action: "Move here";
-        enabled: Browser.move-superior != "";
-        act => { Browser.move-entry(); }
-    }
-}
-
-component DeleteDialog inherits VerticalLayout {
-    property <bool> subtree: Browser.delete-count > 1;
-    property <bool> finished: Browser.delete-result != "";
-    spacing: 14px;
-    DialogHeader {
-        title: "Delete " + Browser.target-label + "?";
-        subtitle: Browser.target-dn;
-        icon: Icons.trash;
-        tint: Theme.danger;
-    }
-    if Browser.delete-count < 0: HorizontalLayout {
-        spacing: 8px;
-        LoadingDot { }
-        Text {
-            text: "Looking for entries below it…";
-            color: Theme.text-muted;
-        }
-    }
-    if Browser.delete-count == 1 && !root.finished: Text {
-        text: "The entry is removed from the directory. This cannot be undone.";
-        color: Theme.text-secondary;
-        wrap: word-wrap;
-    }
-    if root.subtree && !Browser.delete-confirmed-subtree: Rectangle {
-        border-radius: Theme.radius-md;
-        background: Theme.warning-soft;
-        HorizontalLayout {
-            padding: 12px;
-            spacing: 10px;
-            Icon {
-                source: Icons.warning;
-                tint: Theme.warning;
-            }
-            Text {
-                text: "It has \{Browser.delete-count - 1} entries below it. Deleting it deletes them all.";
-                color: Theme.text;
-                wrap: word-wrap;
-                horizontal-stretch: 1;
-            }
-        }
-    }
-    if root.subtree && Browser.delete-confirmed-subtree && !root.finished: Rectangle {
-        border-radius: Theme.radius-md;
-        background: Theme.danger-soft;
-        HorizontalLayout {
-            padding: 12px;
-            spacing: 10px;
-            Icon {
-                source: Icons.warning;
-                tint: Theme.danger;
-            }
-            Text {
-                text: "\{Browser.delete-count} entries will be deleted, the deepest first. This cannot be undone.";
-                color: Theme.text;
-                font-weight: 500;
-                wrap: word-wrap;
-                horizontal-stretch: 1;
-            }
-        }
-    }
-    if Browser.dialog-busy: VerticalLayout {
-        spacing: 6px;
-        Rectangle {
-            height: 6px;
-            border-radius: 3px;
-            background: Theme.hover;
-            Rectangle {
-                x: 0px;
-                width: parent.width * Browser.delete-done / max(1, Browser.delete-count);
-                border-radius: 3px;
-                background: Theme.danger;
-            }
-        }
-        Hint {
-            text: "Deleted \{Browser.delete-done} of \{Browser.delete-count}";
-        }
-    }
-    if root.finished: Banner {
-        message: Browser.delete-result;
-        dismissible: false;
-    }
-    DialogFooter {
-        cancel: !root.finished;
-        kind: root.finished ? "secondary" : root.subtree && !Browser.delete-confirmed-subtree ? "danger" : "destructive";
-        action: root.finished ? "Close" : Browser.delete-count < 0 ? "" : !root.subtree ? "Delete" : Browser.delete-confirmed-subtree ? "Delete \{Browser.delete-count} entries" : "Continue";
-        act => {
-            if root.finished {
-                Browser.dialog-closed();
-            } else if root.subtree && !Browser.delete-confirmed-subtree {
-                Browser.delete-confirmed-subtree = true;
-            } else {
-                Browser.delete-entry();
-            }
-        }
-    }
-}
-
-component PasswordDialog inherits VerticalLayout {
-    spacing: 14px;
-    DialogHeader {
-        title: "Set password";
-        subtitle: Browser.target-dn;
-        icon: Icons.key;
-    }
-    Hint {
-        text: "Sent with the Password Modify operation (RFC 3062): the server hashes it as it is configured to.";
-    }
-    Checkbox {
-        text: "Let the server generate one";
-        checked <=> Browser.generate-password;
-    }
-    if !Browser.generate-password: Field {
-        label: "New password";
-        TextField {
-            password: true;
-            text <=> Browser.new-password;
-        }
-    }
-    if !Browser.generate-password: Field {
-        label: "Confirm";
-        error: Browser.confirm-password != "" && Browser.confirm-password != Browser.new-password ? "The passwords differ" : "";
-        TextField {
-            password: true;
-            text <=> Browser.confirm-password;
-            accepted => { Browser.set-password(); }
-        }
-    }
-    if Browser.generated-password != "": Rectangle {
-        border-radius: Theme.radius-md;
-        background: Theme.success-soft;
-        HorizontalLayout {
-            padding: 10px;
-            spacing: 8px;
-            Text {
-                text: "Generated:";
-                color: Theme.text-secondary;
-                vertical-alignment: center;
-            }
-            Text {
-                text: Browser.generated-password;
-                font-family: Theme.mono;
-                color: Theme.text;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            IconButton {
-                icon: Icons.copy;
-                clicked => { Clipboard.copy(Browser.generated-password); }
-            }
-        }
-    }
-    if Browser.dialog-error != "": DialogError { }
-    DialogFooter {
-        action: Browser.generated-password != "" ? "" : "Set password";
-        enabled: Browser.generate-password || (Browser.new-password != "" && Browser.new-password == Browser.confirm-password);
-        act => { Browser.set-password(); }
-    }
-}
-
-component FileDialog inherits VerticalLayout {
-    spacing: 14px;
-    DialogHeader {
-        title: "Replace " + Browser.file-attribute;
-        subtitle: Browser.target-dn;
-        icon: Icons.upload;
-    }
-    Field {
-        label: "File";
-        hint: "The whole file becomes the value.";
-        TextField {
-            mono: true;
-            placeholder: "/home/me/photo.jpg";
-            text <=> Browser.file-path;
-            edited => { Browser.file-path-changed(); }
-            accepted => { Browser.file-chosen(); }
-        }
-    }
-    HorizontalLayout {
-        spacing: 12px;
-        if Browser.file-has-preview: Rectangle {
-            width: 96px;
-            height: 96px;
-            border-radius: 12px;
-            clip: true;
-            background: Theme.hover;
-            Image {
-                width: 96px;
-                height: 96px;
-                source: Browser.file-preview;
-                image-fit: cover;
-            }
-        }
-        Text {
-            text: Browser.file-info;
-            font-size: Theme.text-sm;
-            color: Theme.text-secondary;
-            vertical-alignment: center;
-            wrap: word-wrap;
-            horizontal-stretch: 1;
-        }
-    }
-    if Browser.dialog-error != "": DialogError { }
-    DialogFooter {
-        action: "Use this file";
-        enabled: Browser.file-path != "";
-        act => { Browser.file-chosen(); }
-    }
-}
-
-component AddAttributeDialog inherits VerticalLayout {
-    spacing: 14px;
-    DialogHeader {
-        title: "Add an attribute";
-        subtitle: "allowed by this entry's object classes";
-        icon: Icons.plus;
-    }
-    TextField {
-        has-icon: true;
-        icon: Icons.search;
-        placeholder: "Filter";
-        text <=> Browser.picker-filter;
-        edited => { Browser.picker-filter-changed(); }
-    }
-    ChoiceList {
-        height: 300px;
-        items: Browser.addable;
-        picked(name) => { Browser.attribute-added(name); }
-    }
-    if Browser.addable.length == 0: Hint {
-        text: "Nothing more is allowed, or the schema is unknown.";
-    }
-    DialogFooter {
-        action: "";
-    }
-}
-
-// Re-adds a deleted entry from the live feed's copy, and the memberships it lost.
-component RestoreDialog inherits VerticalLayout {
-    spacing: 14px;
-    DialogHeader {
-        title: "Restore " + Browser.target-label;
-        subtitle: Browser.target-dn;
-        icon: Icons.undo;
-    }
-    Text {
-        text: "Adds the entry again with the user attributes the live feed saw last. Operational attributes (entryUUID, timestamps…) are left to the server; the password is kept only if the feed could read it.";
-        color: Theme.text-secondary;
-        wrap: word-wrap;
-    }
-    if Browser.restore-groups.length > 0: Text {
-        text: "Also re-add to \{Browser.restore-groups.length} " + (Browser.restore-groups.length == 1 ? "group" : "groups") + " that dropped it when it was deleted:";
-        font-weight: 600;
-        color: Theme.text;
-        wrap: word-wrap;
-    }
-    if Browser.restore-groups.length > 0: ChoiceList {
-        height: min(Browser.restore-groups.length * 42px + 8px, 220px);
-        items: Browser.restore-groups;
-        checks: true;
-        picked(name) => { Browser.restore-group-toggled(name); }
-    }
-    if Browser.dialog-error != "": DialogError { }
-    DialogFooter {
-        action: "Restore";
-        act => { Browser.restore-entry(); }
-    }
-}
-
-// Pending edits before leaving the entry: apply them, drop them, or stay.
-component UnsavedDialog inherits VerticalLayout {
-    spacing: 14px;
-    DialogHeader {
-        title: "Unsaved changes to " + Browser.target-label;
-        subtitle: Browser.target-dn;
-        icon: Icons.warning;
-        tint: Theme.warning;
-    }
-    Text {
-        text: (Browser.pending.length == 1 ? "1 change is" : "\{Browser.pending.length} changes are") + " not applied yet. Apply them before leaving the entry, or discard them.";
-        color: Theme.text-secondary;
-        wrap: word-wrap;
-    }
-    Rectangle {
-        border-radius: Theme.radius-md;
-        background: Theme.sunken;
-        border-width: 1px;
-        border-color: Theme.border;
-        height: min(Browser.pending.length * 24px, 144px) + 20px;
-        Flickable {
-            x: 10px;
-            y: 10px;
-            width: parent.width - 20px;
-            height: parent.height - 20px;
-            content-height: unsaved-lines.preferred-height;
-            unsaved-lines := VerticalLayout {
-                spacing: 2px;
-                for line in Browser.pending: DiffLine {
-                    line: line;
-                }
-            }
-        }
-    }
-    if Browser.dialog-error != "": DialogError { }
-    HorizontalLayout {
-        spacing: 10px;
-        if Browser.dialog-busy: LoadingDot {
-            y: (parent.height - self.height) / 2;
-        }
-        Rectangle {
-            horizontal-stretch: 1;
-        }
-        Button {
-            text: "Cancel";
-            kind: "ghost";
-            clicked => { Browser.dialog-closed(); }
-        }
-        Button {
-            text: "Discard";
-            kind: "danger";
-            has-icon: true;
-            icon: Icons.undo;
-            enabled: !Browser.dialog-busy;
-            clicked => { Browser.guard-discard(); }
-        }
-        Button {
-            text: Browser.dialog-busy ? "Applying…" : "Apply";
-            kind: "primary";
-            enabled: !Browser.dialog-busy;
-            clicked => { Browser.guard-apply(); }
-        }
-    }
-}
-
-component ExportDialog inherits VerticalLayout {
-    spacing: 14px;
-    DialogHeader {
-        title: "Export";
-        subtitle: Browser.export-scope == 2 ? "\{Browser.export-results} search results" : Browser.target-dn;
-        icon: Icons.download;
-    }
-    Field {
-        label: "What";
-        Segmented {
-            options: ["This entry", "Entry and everything below", "Search results"];
-            current <=> Browser.export-scope;
-        }
-    }
-    Field {
-        label: "Format";
-        hint: Browser.export-format == 0 ? "RFC 2849: base64 for binary and non-ASCII values, lines folded at 76 columns" : "UTF-8, one row per entry, one column per attribute; several values on separate lines of a cell";
-        Segmented {
-            options: ["LDIF", "CSV"];
-            current <=> Browser.export-format;
-            changed => { Browser.export-format-changed(); }
-        }
-    }
-    Field {
-        label: "File";
-        TextField {
-            mono: true;
-            text <=> Browser.export-path;
-            accepted => { Browser.run-export(); }
-        }
-    }
-    if Browser.dialog-error != "": DialogError { }
-    DialogFooter {
-        action: "Export";
-        enabled: Browser.export-path != "";
-        act => { Browser.run-export(); }
-    }
-}
-
-component ImportRecord inherits Rectangle {
-    in property <ImportRow> record;
-    height: record.message != "" ? 48px : 34px;
-    border-radius: Theme.radius-sm;
-    background: record.status == 2 ? Theme.danger-soft : transparent;
-    HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 10px;
-        Rectangle {
-            y: 8px;
-            width: 64px;
-            height: 18px;
-            border-radius: 4px;
-            background: Changes.color(root.record.kind == 2 ? 3 : root.record.kind == 3 ? 2 : root.record.kind).with-alpha(0.14);
-            Text {
-                text: root.record.label;
-                font-size: Theme.text-xs;
-                font-weight: 600;
-                color: Changes.color(root.record.kind == 2 ? 3 : root.record.kind == 3 ? 2 : root.record.kind);
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            spacing: 2px;
-            horizontal-stretch: 1;
-            HorizontalLayout {
-                spacing: 8px;
-                Text {
-                    text: root.record.dn;
-                    font-family: Theme.mono;
-                    font-size: Theme.text-sm;
-                    color: Theme.text;
-                    overflow: elide;
-                    horizontal-stretch: 1;
-                }
-                Text {
-                    text: root.record.summary;
-                    font-size: Theme.text-xs;
-                    color: Theme.text-muted;
-                    overflow: elide;
-                    horizontal-alignment: right;
-                    max-width: 220px;
-                }
-            }
-            if root.record.message != "": Text {
-                text: root.record.message;
-                font-size: Theme.text-xs;
-                color: Theme.danger;
-                overflow: elide;
-            }
-        }
-        Rectangle {
-            width: 18px;
-            if root.record.status == 1: Icon {
-                width: 14px;
-                height: 14px;
-                source: Icons.check;
-                tint: Theme.success;
-            }
-            if root.record.status == 2: Icon {
-                width: 14px;
-                height: 14px;
-                source: Icons.alert;
-                tint: Theme.danger;
-            }
-        }
-    }
-}
-
-component ImportDialog inherits VerticalLayout {
-    spacing: 14px;
-    DialogHeader {
-        title: "Import LDIF";
-        subtitle: "content records are added; change records add, modify, delete or rename";
-        icon: Icons.upload;
-    }
-    HorizontalLayout {
-        spacing: 8px;
-        TextField {
-            horizontal-stretch: 1;
-            mono: true;
-            placeholder: "~/changes.ldif";
-            text <=> Browser.import-path;
-            accepted => { Browser.import-read(); }
-        }
-        Button {
-            text: "Read";
-            enabled: Browser.import-path != "" && Browser.import-state != 2;
-            clicked => { Browser.import-read(); }
-        }
-    }
-    if Browser.import-problems != "": Rectangle {
-        border-radius: Theme.radius-md;
-        background: Theme.warning-soft;
-        height: min(problem-text.preferred-height + 20px, 96px);
-        Flickable {
-            x: 10px;
-            y: 10px;
-            width: parent.width - 20px;
-            height: parent.height - 20px;
-            content-height: problem-text.preferred-height;
-            problem-text := Text {
-                width: parent.width;
-                text: "Left out:\n" + Browser.import-problems;
-                font-size: Theme.text-sm;
-                color: Theme.text;
-                wrap: word-wrap;
-            }
-        }
-    }
-    if Browser.import-records.length > 0: Rectangle {
-        height: 260px;
-        border-radius: Theme.radius-md;
-        border-width: 1px;
-        border-color: Theme.border;
-        background: Theme.surface;
-        ListView {
-            for r in Browser.import-records: ImportRecord {
-                record: r;
-            }
-        }
-    }
-    if Browser.import-state >= 2: ProgressBar {
-        running: Browser.import-state == 2;
-    }
-    if Browser.import-result != "": Text {
-        text: Browser.import-result;
-        font-weight: 600;
-        color: Theme.text;
-        wrap: word-wrap;
-    }
-    if Browser.import-state == 2: Text {
-        text: "\{Browser.import-done} of \{Browser.import-records.length}…";
-        color: Theme.text-muted;
-    }
-    if Browser.dialog-error != "": DialogError { }
-    HorizontalLayout {
-        spacing: 10px;
-        Checkbox {
-            text: "Stop at the first error";
-            checked <=> Browser.import-stop-on-error;
-        }
-        if Browser.dialog-busy || Browser.import-state == 2: LoadingDot {
-            y: (parent.height - self.height) / 2;
-        }
-        Rectangle {
-            horizontal-stretch: 1;
-        }
-        Button {
-            text: Browser.import-state == 3 && !Browser.import-dry ? "Close" : "Cancel";
-            kind: "ghost";
-            enabled: Browser.import-state != 2;
-            clicked => { Browser.dialog-closed(); }
-        }
-        Button {
-            text: "Dry run";
-            has-icon: true;
-            icon: Icons.check;
-            enabled: Browser.import-records.length > 0 && Browser.import-state != 2;
-            clicked => { Browser.import-run(true); }
-        }
-        Button {
-            text: "Apply";
-            kind: "primary";
-            enabled: Browser.import-records.length > 0 && Browser.import-state != 2;
-            clicked => { Browser.import-run(false); }
-        }
-    }
-}
-
-// The open dialog, over a dimmed window.
-export component Dialogs inherits Rectangle {
-    background: #0a0d1499;
-    TouchArea { }
-    Card {
-        x: (parent.width - self.width) / 2;
-        y: max(24px, (parent.height - self.height) / 2);
-        width: Browser.dialog == "new-entry" ? 640px : Browser.dialog == "import" ? 720px : Browser.dialog == "export" || Browser.dialog == "membership" ? 600px : 520px;
-        height: content.preferred-height;
-        drop-shadow-blur: 40px;
-        drop-shadow-offset-y: 12px;
-        drop-shadow-color: #00000055;
-        content := VerticalLayout {
-            padding: 22px;
-            if Browser.dialog == "new-entry": NewEntryDialog { }
-            if Browser.dialog == "rename": RenameDialog { }
-            if Browser.dialog == "move": MoveDialog { }
-            if Browser.dialog == "delete": DeleteDialog { }
-            if Browser.dialog == "password": PasswordDialog { }
-            if Browser.dialog == "ad-password": AccountPasswordDialog { }
-            if Browser.dialog == "file": FileDialog { }
-            if Browser.dialog == "add-attribute": AddAttributeDialog { }
-            if Browser.dialog == "unsaved": UnsavedDialog { }
-            if Browser.dialog == "restore": RestoreDialog { }
-            if Browser.dialog == "export": ExportDialog { }
-            if Browser.dialog == "import": ImportDialog { }
-            if Browser.dialog == "membership": MembershipDialog { }
         }
     }
 }

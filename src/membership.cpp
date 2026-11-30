@@ -1,6 +1,7 @@
 #include "membership.hpp"
 
 #include "groups.hpp"
+#include "text.hpp"
 
 #include "jhetz/ldap/operations.hpp"
 
@@ -13,29 +14,14 @@ namespace browser {
 
 namespace {
 
-	auto iequals(std::string_view a, std::string_view b) noexcept -> bool
-	{
-		return a.size() == b.size()
-			   && std::ranges::equal(a, b, [](char x, char y) { return (x | 0x20) == (y | 0x20); });
-	}
-
 	auto has_class(std::span<const std::string> classes, std::string_view name) -> bool
 	{
-		return std::ranges::any_of(classes, [name](const std::string &c) { return iequals(c, name); });
+		return std::ranges::any_of(classes, [name](const std::string &c) { return text::iequals(c, name); });
 	}
 
 	auto plural(std::size_t n, std::string_view one, std::string_view many) -> std::string
 	{
 		return std::format("{} {}", n, n == 1 ? one : many);
-	}
-
-	auto join(const std::vector<std::string> &items) -> std::string
-	{
-		std::string out;
-		for (const auto &i : items) {
-			out += out.empty() ? i : ", " + i;
-		}
-		return out;
 	}
 
 	// A member value found in a group, with the attribute it is in.
@@ -290,7 +276,8 @@ auto describe_change(const membership_change &c, membership_op op) -> std::strin
 		if (!out.empty()) {
 			out += "; ";
 		}
-		out += std::format("{} {}: {}", op == membership_op::add ? "add" : "remove", a.attribute, join(a.values));
+		out +=
+		  std::format("{} {}: {}", op == membership_op::add ? "add" : "remove", a.attribute, text::joined(a.values));
 	}
 	return out;
 }
@@ -328,7 +315,7 @@ auto summarize(const membership_plan &plan,
 	std::size_t notes = 0;
 	for (const auto &c : plan.changes) {
 		const auto it = std::ranges::find_if(outcomes, [&c](const membership_outcome &o) { return same_dn(o.group, c.group); });
-		const std::string who = join(c.subjects);
+		const std::string who = text::joined(c.subjects);
 		if (it == outcomes.end()) {
 			out.lines.push_back({ .group_title = c.group_title, .kind = line_kind::note, .text = "not sent" });
 			++notes;

@@ -1,5 +1,7 @@
 #include "cert_store.hpp"
 
+#include "text.hpp"
+
 #include <openssl/bio.h>
 #include <openssl/crypto.h>
 #include <openssl/err.h>
@@ -10,7 +12,6 @@
 #include <openssl/x509.h>
 
 #include <algorithm>
-#include <cctype>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -359,8 +360,7 @@ namespace {
 
 auto is_pkcs12(const std::filesystem::path &file) -> bool
 {
-	auto ext = file.extension().string();
-	std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	const auto ext = text::ascii_lower(file.extension().string());
 	return ext == ".pfx" || ext == ".p12";
 }
 

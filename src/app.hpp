@@ -72,6 +72,17 @@ class app
 	[[nodiscard]] static auto unsaved(const tab &t) -> bool;
 
 	template<class Work, class Done> void run(const std::shared_ptr<tab> &t, Work work, Done done);
+	// Runs work(secret store) on the secrets worker, then done(its result)
+	// on the UI thread; idle() waits for it.
+	template<class Work, class Done> void run_secret(Work work, Done done);
+
+	struct always
+	{
+		auto operator()(const tab & /*unused*/) const noexcept -> bool { return true; }
+	};
+	// A UI callback's handler: f(active tab, args...) when a tab is active
+	// and `when(tab)` holds, else nothing.
+	template<class F, class When = always> auto with_active(F f, When when = {});
 
 	[[nodiscard]] auto active() const -> std::shared_ptr<tab>;
 	[[nodiscard]] auto shown(const tab &t) const -> bool;
@@ -149,7 +160,9 @@ class app
 	// The saved connection's bookmarks (by the tab's title), else the tab's own.
 	[[nodiscard]] auto bookmarks_of(tab &t) -> std::vector<std::string> &;
 	[[nodiscard]] auto bookmarks_of(const tab &t) const -> const std::vector<std::string> &;
+	// The saved connection of the tab (by its title), else none.
 	[[nodiscard]] auto saved_profile(const tab &t) const -> const profile *;
+	[[nodiscard]] auto saved_profile(const tab &t) -> profile *;
 	void save_bookmarks(tab &t);
 	void open_palette(const std::shared_ptr<tab> &t);
 	void match_palette();
@@ -190,6 +203,15 @@ class app
 	  const std::vector<std::string> &requested);
 	// The search or report shown, again (a column added).
 	void requery(const std::shared_ptr<tab> &t);
+	// A new search or report: the one running stopped and its answer
+	// ignored; the new one's number (tab::query).
+	static auto new_query(tab &t) -> int;
+	// No results shown and the tree unfiltered. `failed`: a search or report
+	// that failed, still the one shown (searched, its report kept).
+	void clear_results(const std::shared_ptr<tab> &t, bool failed = false);
+	// The work reading the search shown (tab::results) with `columns`: from
+	// the first page, or (`next`) its next page.
+	[[nodiscard]] static auto results_page(const tab &t, bool next, std::vector<std::string> columns);
 	// Writes the results as the table shows them (columns, order); false when
 	// the Results tab is not a table.
 	[[nodiscard]] auto export_table(tab &t, const std::string &path, bool csv) -> bool;
@@ -199,8 +221,6 @@ class app
 	void toggle_column(const std::shared_ptr<tab> &t, const std::string &name);
 	void remove_column(const std::shared_ptr<tab> &t, int index);
 	void save_table_settings(tab &t);
-	// The saved connection of the tab (by its title), else none.
-	[[nodiscard]] auto saved_profile(const tab &t) -> profile *;
 	void push_saved_searches(const tab &t);
 	void confirm_saved_search(const std::shared_ptr<tab> &t);
 	void run_saved_search(const std::shared_ptr<tab> &t, int index);
@@ -294,15 +314,22 @@ class app
 	[[nodiscard]] auto reveal_filtered(const std::shared_ptr<tab> &t) -> bool;
 	void tree_key(const std::shared_ptr<tab> &t, std::string_view key);
 	void refresh(const std::shared_ptr<tab> &t);
-	void close_tab(std::size_t index);
+	// After leave_entry(); to_form (the header's Disconnect): then the form,
+	// filled in with the connection's settings (a saved one's, as when opened).
+	void close_tab(std::size_t index, bool to_form = false);
 	void close_tab_now(const std::shared_ptr<tab> &t);
 	void retire(const std::shared_ptr<tab> &t);
 
+	// The form's and the sidebar's callbacks, from the constructor.
+	void connect_form_callbacks();
 	[[nodiscard]] auto read_form() const -> connect_params;
 	void reset_form();
 	void cancel_form();
 	void connected(const std::shared_ptr<tab> &t, const std::vector<std::string> &roots);
 	void select_profile(int index);
+	// The form filled in as saved connection `index` (with `params`, its
+	// settings and perhaps a password); the form's new generation.
+	auto fill_saved_form(int index, const connect_params &params) -> int;
 	void open_profile(int index);
 	void delete_profile(int index);
 	void save_profile(

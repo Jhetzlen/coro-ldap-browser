@@ -1,23 +1,15 @@
 #include "schema_catalog.hpp"
 
+#include "text.hpp"
+
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <format>
 #include <unordered_set>
 
 namespace browser {
 
 namespace {
-
-	auto lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		for (char &c : out) {
-			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-		}
-		return out;
-	}
 
 	// Links listed in a field at most; the rest is counted.
 	constexpr std::size_t max_links = 300;
@@ -27,9 +19,9 @@ namespace {
 	template<class T> void index(std::vector<T> &items, std::unordered_map<std::string, std::size_t> &by_name, T item)
 	{
 		const std::size_t n = items.size();
-		by_name.emplace(lower(item.oid), n);
+		by_name.emplace(text::ascii_lower(item.oid), n);
 		for (const auto &name : item.names) {
-			by_name.emplace(lower(name), n);
+			by_name.emplace(text::ascii_lower(name), n);
 		}
 		items.push_back(std::move(item));
 	}
@@ -39,7 +31,7 @@ namespace {
 	  const std::unordered_map<std::string, std::size_t> &by_name,
 	  std::string_view name) -> const T *
 	{
-		const auto it = by_name.find(lower(name));
+		const auto it = by_name.find(text::ascii_lower(name));
 		return it == by_name.end() ? nullptr : &items[it->second];
 	}
 
@@ -56,7 +48,9 @@ namespace {
 
 	auto sorted(std::vector<schema_ref> refs) -> std::vector<schema_ref>
 	{
-		std::ranges::sort(refs, [](const schema_ref &a, const schema_ref &b) { return lower(a.name) < lower(b.name); });
+		std::ranges::sort(refs, [](const schema_ref &a, const schema_ref &b) {
+			return text::ascii_lower(a.name) < text::ascii_lower(b.name);
+		});
 		return refs;
 	}
 
@@ -310,7 +304,7 @@ auto schema_catalog::class_details(const schema_class &c) const -> schema_detail
 			for (const auto &n : k->*which) {
 				const auto *a = find_attribute(n);
 				const std::string shown = a != nullptr ? name_of(*a) : n;
-				const auto key = lower(shown);
+				const auto key = text::ascii_lower(shown);
 				if (!seen.insert(key).second || (!must && must_seen.contains(key)) || key == "objectclass") {
 					continue;
 				}

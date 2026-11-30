@@ -42,6 +42,10 @@ struct entry_rights
 	// every attribute left out of allowedAttributesEffective is refused.
 	std::vector<std::string> writable{};
 	std::vector<std::string> read_only{};
+	// Active Directory's allowedAttributes: what the entry's object classes
+	// allow, rights aside; "Add attribute" falls back on it without a schema.
+	bool class_allowed_known = false;
+	std::vector<std::string> class_allowed{};
 	// allowedChildClassesEffective (Active Directory only).
 	bool child_classes_known = false;
 	std::vector<std::string> child_classes{};

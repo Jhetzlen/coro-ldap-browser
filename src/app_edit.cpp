@@ -1,11 +1,10 @@
 // The editing half of app: edit mode, pending changes and the dialogs.
 #include "app_detail.hpp"
+#include "file_io.hpp"
+#include "text.hpp"
 
-#include <cctype>
 #include <filesystem>
 #include <format>
-#include <fstream>
-#include <iterator>
 #include <unordered_set>
 #include <utility>
 
@@ -16,19 +15,9 @@ namespace {
 	using detail::assign;
 	using detail::to_string;
 
-	auto lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		for (char &c : out) {
-			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-		}
-		return out;
-	}
-
-	auto contains_ci(std::string_view text, std::string_view needle) -> bool
-	{
-		return lower(text).find(lower(needle)) != std::string::npos;
-	}
+	using text::ascii_lower;
+	using text::contains_ci;
+	using text::iequals;
 
 	// Replaces the whole model, so repeated text fields start from the new data.
 	template<class T> void replace(slint::VectorModel<T> &model, std::vector<T> rows)
@@ -39,21 +28,6 @@ namespace {
 
 	constexpr std::uintmax_t max_file_size = 16U << 20U;
 	constexpr std::size_t max_optional_chips = 3;
-
-	auto read_file(const std::filesystem::path &path) -> std::optional<std::string>
-	{
-		std::error_code ec;
-		const auto size = std::filesystem::file_size(path, ec);
-		if (ec || size > max_file_size) {
-			return std::nullopt;
-		}
-		std::ifstream in(path, std::ios::binary);
-		std::string bytes{ std::istreambuf_iterator<char>(in), {} };
-		if (!in.good() && !in.eof()) {
-			return std::nullopt;
-		}
-		return bytes;
-	}
 
 }// namespace
 
@@ -123,6 +97,8 @@ void app::push_attributes(tab &t)
 		AttrRow v{};
 		v.binary = r.binary;
 		v.first = r.first;
+		v.index = static_cast<int>(r.index);
+		v.count = static_cast<int>(r.count);
 		v.full = slint::SharedString(r.full);
 		v.name = slint::SharedString(r.name);
 		v.value = slint::SharedString(r.value);
@@ -154,28 +130,27 @@ void app::push_edit(const tab &t)
 		}
 	}
 	b.set_pending(std::make_shared<slint::VectorModel<DiffRow>>(std::move(lines)));
+	const auto *classes = t.has_current ? t.current.user.find("objectClass") : nullptr;
+	const std::vector<std::string> names =
+	  classes ? std::vector<std::string>(classes->begin(), classes->end()) : std::vector<std::string>{};
+	const auto route = choose_password_route(t.server_type, t.password_modify, names, t.account && t.account->encrypted);
+	// Offered where a password belongs: an AD account, else an entry with or allowing userPassword.
 	bool password = t.has_current && t.current.user.find("userPassword") != nullptr;
 	if (!password && t.has_current && t.schema) {
-		const auto *classes = t.current.user.find("objectClass");
-		const std::vector<std::string> names =
-		  classes ? std::vector<std::string>(classes->begin(), classes->end()) : std::vector<std::string>{};
 		const auto allowed = t.schema->allowed(names);
-		password = std::ranges::any_of(allowed.may, [](const auto &n) { return lower(n) == "userpassword"; })
-				   || std::ranges::any_of(allowed.must, [](const auto &n) { return lower(n) == "userpassword"; });
+		password = std::ranges::any_of(allowed.may, [](const auto &n) { return iequals(n, "userpassword"); })
+				   || std::ranges::any_of(allowed.must, [](const auto &n) { return iequals(n, "userpassword"); });
 	}
-	b.set_has_password(password || t.account.has_value());
+	if (ad_family(t.server_type)) {
+		password = t.has_current && (password || route.route == password_route::unicode_pwd);
+	}
+	b.set_has_password(password);
+	b.set_password_refused(slint::SharedString(password ? route.reason : std::string()));
 }
 
 void app::connect_edit_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	b.on_edit_toggled(with_active([this](const auto &t) {
 		if (t->editing) {
 			leave_entry(t, [this](const std::shared_ptr<tab> &t) { toggle_editing(t); });
@@ -369,7 +344,7 @@ void app::apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then)
 		  t->applying = false;
 		  if (!done) {
 			  t->conflict = done.error().code == ldap::errc::assertion_failed;
-			  t->edit_error = t->conflict ? std::string() : explain(done.error()).summary;
+			  t->edit_error = t->conflict ? std::string() : explain(done.error(), ad_family(t->server_type)).summary;
 			  push_edit(*t);
 			  if (then) {
 				  const auto &b = ui_->global<Browser>();
@@ -405,7 +380,7 @@ void app::reload_entry(const std::shared_ptr<tab> &t)
 	  [dn = t->selected](std::unique_ptr<session> &s) { return s->read(dn); },
 	  [this](const std::shared_ptr<tab> &t, ldap::result<entry_data> e) {
 		  if (!e) {
-			  t->edit_error = explain(e.error()).summary;
+			  t->edit_error = explain(e.error(), ad_family(t->server_type)).summary;
 			  push_edit(*t);
 			  return;
 		  }
@@ -426,8 +401,23 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 		return;
 	}
 	const auto &b = ui_->global<Browser>();
-	if (kind == "password" && t->account) {
-		kind = "ad-password";// Active Directory has no Password Modify: unicodePwd
+	if (kind == "password") {
+		const auto *classes = t->has_current ? t->current.user.find("objectClass") : nullptr;
+		const std::vector<std::string> names =
+		  classes ? std::vector<std::string>(classes->begin(), classes->end()) : std::vector<std::string>{};
+		const auto route =
+		  choose_password_route(t->server_type, t->password_modify, names, t->account && t->account->encrypted);
+		if (route.route == password_route::refused) {
+			set_status(*t, route.reason, true);
+			return;
+		}
+		if (route.route == password_route::unicode_pwd) {
+			if (!t->account) {
+				set_status(*t, "The account is still being read: try again in a moment", true);
+				return;
+			}
+			kind = "ad-password";// Active Directory has no Password Modify: unicodePwd
+		}
 	}
 	if (kind == "file") {
 		const auto nl = dn.find('\n');
@@ -557,7 +547,8 @@ void app::dialog_failed(const ldap::error &e)
 {
 	const auto &b = ui_->global<Browser>();
 	b.set_dialog_busy(false);
-	const auto why = explain(e);
+	const auto t = active();
+	const auto why = explain(e, t && ad_family(t->server_type));
 	b.set_dialog_error(slint::SharedString(why.summary));
 }
 
@@ -566,10 +557,12 @@ void app::push_addable(const tab &t)
 	std::vector<Choice> items;
 	if (t.edit) {
 		const std::string filter = to_string(ui_->global<Browser>().get_picker_filter());
-		for (const auto &name : t.edit->addable()) {
-			if (!filter.empty() && !contains_ci(name, filter)) {
-				continue;
-			}
+		auto names = t.edit->addable();
+		std::erase_if(names, [&filter](const std::string &n) { return !filter.empty() && !contains_ci(n, filter); });
+		// Those starting with the filter first ("mail" before "altSecurityIdentities"...).
+		std::ranges::stable_partition(
+		  names, [&filter](const std::string &n) { return ascii_lower(n).starts_with(ascii_lower(filter)); });
+		for (const auto &name : names) {
 			std::string detail = t.edit->syntax_hint(name);
 			if (t.edit->required(name)) {
 				detail = detail.empty() ? std::string("required") : std::format("{} · required", detail);
@@ -609,11 +602,11 @@ void app::build_new_entry(const tab &t, bool reset)
 		std::vector<new_field> fields;
 		const auto keep = [this](std::string_view name) {
 			const auto old =
-			  std::ranges::find_if(new_fields_, [&](const new_field &f) { return lower(f.name) == lower(name); });
+			  std::ranges::find_if(new_fields_, [&](const new_field &f) { return iequals(f.name, name); });
 			return old == new_fields_.end() ? std::string() : old->value;
 		};
 		const auto add = [&](const std::string &name, bool required) {
-			if (std::ranges::none_of(fields, [&](const new_field &f) { return lower(f.name) == lower(name); })) {
+			if (std::ranges::none_of(fields, [&](const new_field &f) { return iequals(f.name, name); })) {
 				fields.push_back({ .name = canonical(name), .value = keep(name), .required = required });
 			}
 		};
@@ -622,7 +615,7 @@ void app::build_new_entry(const tab &t, bool reset)
 			add(m, true);
 		}
 		for (const auto &s : template_suggested(kind)) {
-			if (lower(s) != lower(rdn)) {
+			if (!iequals(s, rdn)) {
 				add(s, false);
 			}
 		}
@@ -653,8 +646,8 @@ void app::build_new_entry(const tab &t, bool reset)
 				break;
 			}
 			if ((wanted.empty() || contains_ci(m, wanted))
-				&& std::ranges::none_of(new_fields_, [&m](const new_field &f) { return lower(f.name) == lower(m); })
-				&& lower(m) != "userpassword") {
+				&& std::ranges::none_of(new_fields_, [&m](const new_field &f) { return iequals(f.name, m); })
+				&& !iequals(m, "userpassword")) {
 				optional.push_back({ .checked = false, .detail = {}, .name = slint::SharedString(m) });
 			}
 		}
@@ -675,7 +668,7 @@ void app::build_new_entry(const tab &t, bool reset)
 		b.set_new_auxiliary(class_list(ldap::object_class_kind::auxiliary));
 	}
 	const auto value =
-	  std::ranges::find_if(new_fields_, [&rdn](const new_field &f) { return lower(f.name) == lower(rdn); });
+	  std::ranges::find_if(new_fields_, [&rdn](const new_field &f) { return iequals(f.name, rdn); });
 	b.set_new_dn(
 	  slint::SharedString(child_dn(rdn, value == new_fields_.end() ? std::string() : value->value, dialog_dn_)));
 	check_new_entry_rights(t, classes);
@@ -840,11 +833,7 @@ void app::preview_file()
 		b.set_file_has_preview(false);
 		return;
 	}
-	std::ifstream in(path, std::ios::binary);
-	std::string head(16, '\0');
-	in.read(head.data(), static_cast<std::streamsize>(head.size()));
-	head.resize(static_cast<std::size_t>(in.gcount()));
-	const auto media = sniff_media_type(head);
+	const auto media = sniff_media_type(read_head(path, 16));
 	b.set_file_info(slint::SharedString(
 	  size > max_file_size ? std::string("Too large (16 MB at most)")
 						   : std::format("{} · {} bytes", media.empty() ? std::string_view("file") : media, size)));
@@ -857,7 +846,7 @@ void app::preview_file()
 void app::use_file(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
-	const auto bytes = read_file(to_string(b.get_file_path()));
+	const auto bytes = read_file(to_string(b.get_file_path()), max_file_size);
 	if (!bytes) {
 		b.set_dialog_error("Cannot read that file (16 MB at most)");
 		return;
@@ -866,7 +855,7 @@ void app::use_file(const std::shared_ptr<tab> &t)
 		return;
 	}
 	const bool present = std::ranges::any_of(
-	  t->edit->attributes(), [this](const edit_attribute &x) { return lower(x.name) == lower(file_attribute_); });
+	  t->edit->attributes(), [this](const edit_attribute &x) { return iequals(x.name, file_attribute_); });
 	const std::string error = present && file_index_ >= 0
 								? t->edit->set_value(file_attribute_, static_cast<std::size_t>(file_index_), *bytes)
 								: t->edit->add_value(file_attribute_, *bytes);

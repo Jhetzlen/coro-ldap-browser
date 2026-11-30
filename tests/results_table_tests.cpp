@@ -105,6 +105,9 @@ TEST_CASE("the table's export: the columns shown, in order")
 			 "dn,mail,cn,jpegPhoto\r\n"
 			 "\"cn=Zoé,dc=x\",\"z@x.org\nzoe@x.org\",,AQID\r\n"
 			 "\"cn=a,b,dc=x\",\"\"\"q\"\"\",a,\r\n");
+	// The same writer as the LDIF export's CSV: leading and trailing spaces quoted.
+	const std::vector<ldap::entry> padded{ table_entry(hit("p", { {}, { " padded " }, {} }), columns) };
+	CHECK(table_csv(padded, columns).ends_with(",,\" padded \",\r\n"));
 }
 
 TEST_CASE("the column picker: shown, then seen, then the schema; a typed name")

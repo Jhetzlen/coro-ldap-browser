@@ -45,13 +45,6 @@ namespace {
 void app::connect_report_callbacks()
 {
 	const auto &r = ui_->global<Reports>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	r.on_opened(with_active([this](const auto &t) {
 		if (!t->table.kind_known) {
 			read_server_kind(t);
@@ -136,9 +129,7 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 	v.report_error.clear();
 	v.running = index;
 	push_reports(*t);
-	t->query_stop.request_stop();
-	t->query_stop = {};
-	const int query = ++t->query;
+	const int query = new_query(*t);
 	const report_context context{ .now = now_seconds() };
 	const std::string base = t->roots.front();
 	run(
@@ -190,6 +181,7 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 			  .days = days,
 			  .title = titled(d.title, days),
 			  .query = *answer.query,
+			  .columns = answer.query->columns,
 			  .context = std::move(ctx),
 		  };
 		  v.sort = -2;

@@ -1,5 +1,8 @@
 #include "ad_account.hpp"
+#include "app_report_request.hpp"
 #include "reports.hpp"
+
+#include "jhetz/ldap/ad/filetime.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -33,33 +36,22 @@ auto kinds(const std::vector<report_definition> &reports) -> std::vector<report_
 	return out;
 }
 
+// A time as AD's FILETIME ticks.
+auto to_filetime(sys_seconds t) -> std::int64_t
+{
+	return ldap::ad::filetime_clock::from_sys(t).time_since_epoch().count();
+}
+
 // 2026-11-27 12:00:00 UTC
 const sys_seconds now = sys_days(year(2026) / 11 / 27) + hours(12);
 
 }// namespace
 
-TEST_CASE("FILETIME converts both ways, with AD's never values")
+TEST_CASE("generalized_time writes UTC")
 {
-	// 1970-01-01 is 11644473600 s after 1601-01-01.
+	// 1970-01-01 is 11644473600 s after 1601-01-01 (coro-ldap's filetime_clock, used by the reports).
 	CHECK(to_filetime(sys_seconds{}) == 116'444'736'000'000'000);
-	CHECK(to_filetime(now) == (now.time_since_epoch().count() + 11'644'473'600) * 10'000'000);
-	CHECK(from_filetime(to_filetime(now)) == now);
-	CHECK(from_filetime(to_filetime(now) + 9'999'999) == now);// ticks below a second dropped
-	CHECK_FALSE(from_filetime(0).has_value());
-	CHECK_FALSE(from_filetime(std::numeric_limits<std::int64_t>::max()).has_value());
-	CHECK_FALSE(from_filetime(-1).has_value());
-	CHECK_FALSE(from_filetime(1).has_value());// 1601: before 1970
-	CHECK(parse_filetime("133000000000000000") == 133'000'000'000'000'000);
-	CHECK_FALSE(parse_filetime("12a").has_value());
-	CHECK_FALSE(parse_filetime("").has_value());
 	CHECK(generalized_time(now) == "20261127120000Z");
-}
-
-TEST_CASE("bit filters use LDAP_MATCHING_RULE_BIT_AND")
-{
-	CHECK(bit_filter("userAccountControl", 2) == "(userAccountControl:1.2.840.113556.1.4.803:=2)");
-	CHECK(bit_filter("userAccountControl", uac_dont_expire_password)
-		  == "(userAccountControl:1.2.840.113556.1.4.803:=65536)");
 }
 
 TEST_CASE("only the reports that apply to the server are offered")
@@ -205,4 +197,43 @@ TEST_CASE("password policies: parsed, and the default one found")
 	CHECK(default_policy(two) == &two[1]);
 	const std::vector<password_policy> none{ { .dn = "cn=a,dc=x", .max_age = 1 }, { .dn = "cn=b,dc=x", .max_age = 2 } };
 	CHECK(default_policy(none) == nullptr);
+}
+
+TEST_CASE("a report's search keeps what its post-filter reads, whatever the columns")
+{
+	report_context context{ .now = now, .policies = { { .dn = "cn=default,ou=policies,dc=example,dc=org", .max_age = 90 * 86400 } } };
+	const std::pair<report_kind, std::vector<std::string>> needs[] = {
+		{ report_kind::ad_locked_out, { "msDS-User-Account-Control-Computed" } },
+		{ report_kind::ad_password_expiring, { "msDS-UserPasswordExpiryTimeComputed" } },
+		{ report_kind::ppolicy_password_expiring, { "pwdChangedTime", "pwdPolicySubentry" } },
+	};
+	for (const auto &[kind, attributes] : needs) {
+		const auto q = build_report(kind, 14, context).value();
+		REQUIRE(q.post_filter);
+		// The columns as built, then each one removed, then all removed and one added.
+		std::vector<std::vector<std::string>> layouts{ q.columns };
+		for (std::size_t i = 0; i < q.columns.size(); ++i) {
+			auto shown = q.columns;
+			shown.erase(shown.begin() + static_cast<std::ptrdiff_t>(i));
+			layouts.push_back(std::move(shown));
+		}
+		layouts.push_back({ "mail" });
+		for (const auto &shown : layouts) {
+			const auto requested = report_request(q, shown);
+			for (const auto &a : attributes) {
+				CHECK(std::ranges::contains(requested, a));
+			}
+			for (const auto &a : q.attributes) {
+				CHECK(std::ranges::contains(requested, a));
+			}
+			// A computed column is not an attribute to ask for.
+			CHECK_FALSE(std::ranges::contains(requested, std::string(password_expires_column)));
+		}
+		CHECK(std::ranges::contains(report_request(q, { "mail" }), std::string("mail")));
+		// Added once, in any case.
+		auto twice = q.columns;
+		twice.push_back("MAIL");
+		twice.push_back("mail");
+		CHECK(std::ranges::count_if(report_request(q, twice), [](const std::string &a) { return text::iequals(a, "mail"); }) == 1);
+	}
 }

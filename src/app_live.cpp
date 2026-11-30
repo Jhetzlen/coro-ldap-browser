@@ -1,11 +1,11 @@
 #include "app.hpp"
 #include "app_detail.hpp"
+#include "file_io.hpp"
 #include "values.hpp"
 
 #include <algorithm>
 #include <cstdlib>
 #include <format>
-#include <fstream>
 #include <utility>
 
 namespace browser {
@@ -22,12 +22,6 @@ namespace {
 	constexpr std::size_t row_changes = 4;
 	constexpr std::size_t row_values = 3;
 	constexpr std::chrono::milliseconds flash_time{ 1500 };
-
-	constexpr ldap::search_scope scopes[] = {
-		ldap::search_scope::base_object,
-		ldap::search_scope::single_level,
-		ldap::search_scope::whole_subtree,
-	};
 
 	auto values_text(std::string_view name, const std::vector<std::string> &values) -> std::string
 	{
@@ -94,13 +88,6 @@ namespace {
 void app::connect_live_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	b.on_live_start(with_active([this](const auto &t) { start_live(t); }));
 	b.on_live_stop(with_active([this](const auto &t) {
 		stop_live(*t);
@@ -210,7 +197,7 @@ void app::start_live(const std::shared_ptr<tab> &t)
 	}
 	live_query q{
 		.base = v.base.empty() && !t->roots.empty() ? t->roots.front() : v.base,
-		.scope = scopes[v.scope],
+		.scope = detail::scope_of(v.scope),
 		.filter = v.query_filter,
 	};
 	v.base = q.base;
@@ -342,10 +329,7 @@ void app::export_live(tab &t)
 	}
 	const auto path = expand_home(t.live.export_path);
 	const std::vector<live_event> oldest_first(t.live.events.rbegin(), t.live.events.rend());
-	std::ofstream file(path, std::ios::binary | std::ios::trunc);
-	file << to_json(oldest_first);
-	file.close();
-	if (!file) {
+	if (!write_file(path, to_json(oldest_first))) {
 		set_status(t, std::format("Could not write {}", path), true);
 		return;
 	}

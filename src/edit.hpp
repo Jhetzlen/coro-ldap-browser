@@ -42,7 +42,6 @@ class entry_edit
 	entry_edit(const ldap::entry &user, std::shared_ptr<const directory_schema> schema);
 
 	[[nodiscard]] auto dn() const noexcept -> const std::string & { return dn_; }
-	[[nodiscard]] auto object_classes() const noexcept -> const std::vector<std::string> & { return object_classes_; }
 	[[nodiscard]] auto attributes() const noexcept -> const std::vector<edit_attribute> & { return current_; }
 
 	// Each returns an error sentence, empty on success.
@@ -62,7 +61,10 @@ class entry_edit
 	[[nodiscard]] auto single_value(std::string_view attribute) const -> bool;
 	[[nodiscard]] auto binary(std::string_view attribute) const -> bool;
 	[[nodiscard]] auto syntax_hint(std::string_view attribute) const -> std::string;
-	// Allowed by the object classes and not present yet; empty without a schema.
+	// Allowed by the object classes (the schema's MUST/MAY, MUST first; else
+	// Active Directory's allowedAttributes, else the writable attributes,
+	// sorted), not present yet, editable and not refused by the rights.
+	// Empty with neither a schema nor rights.
 	[[nodiscard]] auto addable() const -> std::vector<std::string>;
 
 	// Delete/add of the values that changed, replace for a single-valued

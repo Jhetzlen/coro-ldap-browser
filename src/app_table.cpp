@@ -2,13 +2,13 @@
 // saved connection, sorted by a header click) and the saved searches.
 #include "app.hpp"
 #include "app_detail.hpp"
+#include "file_io.hpp"
 #include "ldif.hpp"
+#include "text.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <format>
-#include <fstream>
 #include <utility>
 
 namespace browser {
@@ -18,31 +18,13 @@ namespace {
 	using detail::assign;
 	using detail::to_string;
 
-	constexpr ldap::search_scope scopes[] = {
-		ldap::search_scope::base_object,
-		ldap::search_scope::single_level,
-		ldap::search_scope::whole_subtree,
-	};
-
 	// What a new connection's table shows until the user picks.
 	const std::vector<std::string> default_columns{ "mail", "telephoneNumber" };
 
-	auto lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		return out;
-	}
-
 	auto index_of(const std::vector<std::string> &names, std::string_view name) -> int
 	{
-		const auto key = lower(name);
-		for (std::size_t i = 0; i < names.size(); ++i) {
-			if (lower(names[i]) == key) {
-				return static_cast<int>(i);
-			}
-		}
-		return -1;
+		const auto it = std::ranges::find_if(names, [name](const std::string &n) { return text::iequals(n, name); });
+		return it != names.end() ? static_cast<int>(it - names.begin()) : -1;
 	}
 
 	auto collator() -> const text_collator &
@@ -56,25 +38,11 @@ namespace {
 		return scope == 0 ? "base" : scope == 1 ? "one level" : "subtree";
 	}
 
-	auto write_file(const std::string &path, const std::string &bytes) -> bool
-	{
-		std::ofstream out(path, std::ios::binary | std::ios::trunc);
-		out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-		return static_cast<bool>(out.flush());
-	}
-
 }// namespace
 
 void app::connect_table_callbacks()
 {
 	const auto &rt = ui_->global<ResultsTable>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	rt.on_view_toggled(with_active([this](const auto &t) {
 		t->table.table = ui_->global<ResultsTable>().get_view() == 1;
 		t->table.picker_open = false;
@@ -98,17 +66,8 @@ void app::connect_table_callbacks()
 	}));
 	rt.on_column_removed(with_active([this](const auto &t, int index) { remove_column(t, index); }));
 	rt.on_report_closed(with_active([this](const auto &t) {
-		t->query_stop.request_stop();
-		t->query_stop = {};
-		++t->query;
-		t->searched = false;
-		t->note.clear();
-		t->results.next.reset();
-		t->result_cursor = -1;
-		assign(*t->result_model, {});
-		clear_table(*t);
-		push_status(*t);
-		leave_filter(t, true);
+		(void)new_query(*t);
+		clear_results(t);
 	}));
 	rt.on_picker_opened(with_active([this](const auto &t) {
 		t->table.picker_open = true;
@@ -147,12 +106,6 @@ void app::connect_table_callbacks()
 	ss.on_confirmed(with_active([this](const auto &t) { confirm_saved_search(t); }));
 	ss.on_run(with_active([this](const auto &t, int index) { run_saved_search(t, index); }));
 	ss.on_remove(with_active([this](const auto &t, int index) { delete_saved_search(t, index); }));
-}
-
-auto app::saved_profile(const tab &t) -> profile *
-{
-	const auto it = std::ranges::find(profiles_, t.title, &profile::name);
-	return it != profiles_.end() ? &*it : nullptr;
 }
 
 void app::push_table(tab &t)
@@ -360,9 +313,6 @@ void app::toggle_column(const std::shared_ptr<tab> &t, const std::string &name)
 		return;
 	}
 	v.shown().push_back(name);
-	if (v.report) {
-		v.report->query.attributes.push_back(name);
-	}
 	save_table_settings(*t);
 	push_table_columns(*t);
 	push_column_choices(*t);
@@ -387,11 +337,6 @@ void app::remove_column(const std::shared_ptr<tab> &t, int index)
 		return;
 	}
 	const auto at = static_cast<std::size_t>(index);
-	if (v.report) {
-		if (const int a = index_of(v.report->query.attributes, shown[at]); a >= 0) {
-			v.report->query.attributes.erase(v.report->query.attributes.begin() + a);
-		}
-	}
 	shown.erase(shown.begin() + index);
 	for (auto &h : v.hits) {
 		if (at < h.cells.size()) {
@@ -433,26 +378,39 @@ void app::requery(const std::shared_ptr<tab> &t)
 	if (t->results.next) {
 		t->results.next.reset();// read again from the first page
 	}
-	const int query = ++t->query;
-	t->query_stop.request_stop();
-	t->query_stop = {};
+	const int query = new_query(*t);
 	const auto requested = t->table.requested();
-	const auto r = t->results;
 	run(
 	  t,
-	  [r, requested, stop = t->query_stop.get_token()](std::unique_ptr<session> &s) {
-		  return s->quick_search(r.base,
-			scopes[std::clamp(r.scope, 0, 2)],
-			r.text,
-			static_cast<match_mode>(r.mode),
-			stop,
-			search_size_limit,
-			nullptr,
-			requested);
-	  },
+	  results_page(*t, false, requested),
 	  [this, query, requested](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
 		  show_query_results(t, query, std::move(hits), requested);
 	  });
+}
+
+auto app::new_query(tab &t) -> int
+{
+	t.query_stop.request_stop();
+	t.query_stop = {};
+	return ++t.query;
+}
+
+void app::clear_results(const std::shared_ptr<tab> &t, bool failed)
+{
+	t->searched = failed;
+	t->note.clear();
+	t->results.next.reset();
+	t->result_cursor = -1;
+	assign(*t->result_model, {});
+	if (failed) {
+		t->table.hits.clear();
+		t->table.texts.clear();
+		push_table_rows(*t, true);
+	} else {
+		clear_table(*t);
+	}
+	push_status(*t);
+	leave_filter(t, true);
 }
 
 void app::show_query_results(const std::shared_ptr<tab> &t,
@@ -470,19 +428,13 @@ void app::show_query_results(const std::shared_ptr<tab> &t,
 		if (hits.error().code == ldap::cond::canceled) {
 			return;
 		}
-		assign(*t->result_model, {});
-		t->note.clear();
-		t->results.next.reset();
-		t->table.hits.clear();
-		t->table.texts.clear();
-		push_table_rows(*t, true);
-		push_status(*t);
-		leave_filter(t, true);
+		clear_results(t, true);
 		fail(*t, hits.error());
 		return;
 	}
 	prepare_hits(*t, hits->entries, requested);
-	t->note = hits->note;
+	// Counted after the report post-filter: the rows shown, not the entries read.
+	t->note = hits->note_for(hits->entries.size());
 	t->results.next = hits->next;
 	set_status(*t,
 	  hits->entries.empty() ? std::string("No results") : std::format("{} entries found", hits->entries.size()));

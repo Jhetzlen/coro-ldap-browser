@@ -1,12 +1,14 @@
 // Active Directory accounts: the state an entry's attributes say (disabled,
 // locked out, password expiry) and the modifications that change it
-// (unlock, enable / disable, must change password, password reset or
-// change through unicodePwd), with AD's errors in words. No I/O.
+// (unlock, enable / disable, must change password), with AD's errors in
+// words; password resets and changes are coro-ldap's ldap::ad ones. No I/O.
 #pragma once
 
 #include "connect_params.hpp"
+#include "server_info.hpp"
 #include "time_format.hpp"
 
+#include "jhetz/ldap/ad/user_account_control.hpp"
 #include "jhetz/ldap/entry.hpp"
 #include "jhetz/ldap/error.hpp"
 #include "jhetz/ldap/message.hpp"
@@ -14,22 +16,16 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <expected>
 #include <iterator>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 namespace browser {
-
-// userAccountControl bits used here (MS-ADTS 2.2.16).
-inline constexpr std::uint32_t uac_account_disable = 0x0000'0002;
-inline constexpr std::uint32_t uac_lockout = 0x0000'0010;
-inline constexpr std::uint32_t uac_dont_expire_password = 0x0001'0000;
-inline constexpr std::uint32_t uac_password_expired = 0x0080'0000;
 
 // The constructed attributes AD returns only when asked for by name.
 inline constexpr std::string_view computed_account_control = "msDS-User-Account-Control-Computed";
@@ -48,7 +44,7 @@ struct account_state
 {
 	bool applies = false;// an AD user or computer: objectClass user and a userAccountControl
 	bool computer = false;
-	std::uint32_t control = 0;// userAccountControl
+	ldap::ad::user_account_control control{};// userAccountControl
 	std::string control_value{};// as read, for the assertion of a change
 	bool disabled = false;
 	bool locked = false;
@@ -92,12 +88,14 @@ struct account_change
 };
 
 // userAccountControl with ACCOUNTDISABLE set or cleared, every other bit kept.
-[[nodiscard]] constexpr auto with_disabled(std::uint32_t control, bool disabled) noexcept -> std::uint32_t
+[[nodiscard]] constexpr auto with_disabled(ldap::ad::user_account_control control, bool disabled) noexcept
+  -> ldap::ad::user_account_control
 {
-	return disabled ? control | uac_account_disable : control & ~uac_account_disable;
+	using enum ldap::ad::user_account_control;
+	return disabled ? control | account_disable : control & ~account_disable;
 }
 // AD's spelling of userAccountControl: a signed 32-bit decimal.
-[[nodiscard]] auto account_control_text(std::uint32_t control) -> std::string;
+[[nodiscard]] auto account_control_text(ldap::ad::user_account_control control) -> std::string;
 
 // Replaces userAccountControl, asserting the value read.
 [[nodiscard]] auto set_disabled_change(const account_state &s, bool disabled) -> account_change;
@@ -106,15 +104,38 @@ struct account_change
 // pwdLastSet replaced with 0 (must change) or -1 (now: no longer must).
 [[nodiscard]] auto must_change_change(bool must_change) -> account_change;
 
-// The unicodePwd value (MS-ADTS 3.1.1.3.1.5): the password in double quotes,
-// UTF-16LE; an error for ill-formed UTF-8.
-[[nodiscard]] auto unicode_password(std::string_view password) -> std::expected<std::string, std::string>;
-// An administrator's reset: unicodePwd replaced.
-[[nodiscard]] auto reset_password_change(std::string_view password) -> std::expected<account_change, std::string>;
-// A user's own change: the old value deleted and the new one added, in one
-// request; needs no reset right, only the current password.
-[[nodiscard]] auto change_password_change(std::string_view old_password, std::string_view new_password)
-  -> std::expected<account_change, std::string>;
+// What is missing from the password dialog before anything is sent: the
+// current password of a change (old_password given), the new one; empty
+// when both are there. The request itself is ldap::ad::reset_password or
+// change_password (session_account.cpp).
+[[nodiscard]] auto password_input_error(std::optional<std::string_view> old_password, std::string_view new_password)
+  -> std::string;
+
+// How "Set password…" sets this entry's password, from what the server
+// advertises: AD DS, Samba AD and AD LDS through unicodePwd on user and
+// computer accounts (ldap::ad::reset_password / change_password), others
+// through Password Modify (RFC 3062) when the root DSE lists it; never by
+// writing userPassword.
+enum class password_route : std::uint8_t { password_modify, unicode_pwd, refused };
+
+struct password_choice
+{
+	password_route route = password_route::refused;
+	std::string reason{};// refused: why, for the disabled action
+	std::string note{};// allowed, but the dialog will say this first (unicodePwd unencrypted)
+};
+
+// classes: the entry's objectClass values; ncrypted: TLS or a SASL
+// confidentiality layer on the connection.
+[[nodiscard]] auto choose_password_route(server_kind kind,
+  bool password_modify,
+  std::span<const std::string> classes,
+  bool encrypted) -> password_choice;
+// objectClass user (computer is one too): what AD sets a password on.
+[[nodiscard]] auto is_account_class(std::span<const std::string> classes) -> bool;
+
+inline constexpr std::string_view unencrypted_password_refusal =
+  "Active Directory sets passwords only over an encrypted connection: use LDAPS or StartTLS";
 
 // A strong password: `length` characters (at least 4) with upper and lower
 // case letters, digits and symbols, none of the look-alikes (0 O 1 l I).
@@ -130,8 +151,11 @@ enum class account_action : std::uint8_t { unlock, enable, disable, must_change,
 
 // The leading Win32 code of an AD diagnosticMessage ("0000052D: ..."); nullopt without one.
 [[nodiscard]] auto ad_error_code(std::string_view diagnostic) -> std::optional<std::uint32_t>;
-// One sentence for an action's failure, from the result code and AD's code.
+// One sentence for an action's failure, from the result code and AD's code:
+// which right or policy the action needed, else ldap::ad::explain()'s words.
 [[nodiscard]] auto explain_account_error(const ldap::error &e, account_action action) -> std::string;
+// "the account is locked out" as a sentence: "The account is locked out".
+[[nodiscard]] auto sentence(std::string_view text) -> std::string;
 
 // ---- implementation of the template
 

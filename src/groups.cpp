@@ -1,5 +1,7 @@
 #include "groups.hpp"
 
+#include "text.hpp"
+
 #include <algorithm>
 #include <format>
 #include <unordered_set>
@@ -111,12 +113,6 @@ namespace {
 		}
 	}
 
-	auto iequals(std::string_view a, std::string_view b) noexcept -> bool
-	{
-		return a.size() == b.size()
-			   && std::ranges::equal(a, b, [](char x, char y) { return (x | 0x20) == (y | 0x20); });
-	}
-
 }// namespace
 
 auto expand_members(std::string group, member_lookup lookup, group_limits limits) -> task<ldap::result<group_listing>>
@@ -136,6 +132,9 @@ auto expand_members(std::string group, member_lookup lookup, group_limits limits
 	}
 	walk.out.note = note_for(walk.rows_cut, walk.lookups_cut, walk.depth_cut, limits);
 	count(walk.out);
+	if (const auto all = (*root)->members.size() + (*root)->unresolved.size(); walk.rows_cut && all > walk.out.direct) {
+		walk.out.note = std::format("Showing the first {} rows of {} direct members — the rest is not listed", limits.rows, all);
+	}
 	co_return std::move(walk.out);
 }
 
@@ -226,7 +225,7 @@ auto is_group(const ldap::entry &e) -> bool
 	}
 	return std::ranges::any_of(e.attributes, [](const auto &a) {
 		const auto n = a.type.text();
-		return iequals(n, "member") || iequals(n, "uniqueMember") || iequals(n, "memberUid");
+		return text::iequals(n, "member") || text::iequals(n, "uniqueMember") || text::iequals(n, "memberUid");
 	});
 }
 

@@ -1,5 +1,6 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { DropChoice } from "state.slint";
+import { Browser, DropChoice } from "state.slint";
 
 export component Icon inherits Image {
     in property <color> tint: Theme.text-secondary;
@@ -41,7 +42,9 @@ export component Button inherits Rectangle {
     height: 34px;
     min-width: layout.preferred-width;
     border-radius: Theme.radius-md;
-    background: !enabled ? (primary ? Theme.accent.with-alpha(0.45) : transparent)
+    // Disabled: primary and destructive keep a faded fill (white text on
+    // nothing would vanish), the others go flat.
+    background: !enabled ? (primary ? Theme.accent.with-alpha(0.45) : kind == "destructive" ? Theme.danger.with-alpha(0.45) : transparent)
         : primary ? (area.pressed ? Theme.accent-hover.darker(0.1) : area.has-hover ? Theme.accent-hover : Theme.accent)
         : kind == "destructive" ? (area.pressed ? Theme.danger.darker(0.2) : area.has-hover ? Theme.danger.darker(0.1) : Theme.danger)
         : kind == "danger" ? (area.has-hover ? Theme.danger-soft : transparent)
@@ -467,6 +470,46 @@ export component EmptyState inherits VerticalLayout {
     }
 }
 
+// A filter chip that shows or hides one kind of row: a colored dot, the
+// label and its count (compare's diff kinds, live's change kinds).
+export component ToggleChip inherits Rectangle {
+    in property <color> tint;
+    in property <string> label;
+    in property <int> count;
+    in property <bool> shown;
+    callback toggled();
+    height: 24px;
+    min-width: row.preferred-width;
+    border-radius: 12px;
+    background: shown ? tint.with-alpha(Theme.dark ? 0.18 : 0.12) : area.has-hover ? Theme.hover : transparent;
+    border-width: 1px;
+    border-color: shown ? tint.with-alpha(0.35) : Theme.border-strong;
+    animate background { duration: 120ms; }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 9px;
+        spacing: 5px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: root.shown ? root.tint : Theme.text-muted;
+        }
+        Text {
+            text: root.label + " " + root.count;
+            font-size: Theme.text-xs;
+            font-weight: 500;
+            color: root.shown ? Theme.text : Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
 // An error with its details behind a disclosure.
 export component Banner inherits Rectangle {
     in property <string> message;
@@ -603,37 +646,44 @@ export component Dropdown inherits Rectangle {
             drop-shadow-color: #10182828;
             VerticalLayout {
                 padding: 4px;
-                spacing: 1px;
-                for c in root.items: Rectangle {
-                    height: c.detail != "" ? 42px : 30px;
-                    border-radius: Theme.radius-sm;
-                    background: c.key == root.selected ? Theme.accent-soft : item-area.has-hover && c.enabled ? Theme.hover : transparent;
-                    item-area := TouchArea {
-                        mouse-cursor: c.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
-                        clicked => {
-                            if c.enabled {
-                                root.picked(c.key);
-                                popup.close();
+                // Many certificates: a list that scrolls, not one past the window.
+                scroll := ScrollView {
+                    height: min(list.preferred-height, 300px);
+                    list := VerticalLayout {
+                        width: scroll.visible-width;
+                        spacing: 1px;
+                        for c in root.items: Rectangle {
+                            height: c.detail != "" ? 42px : 30px;
+                            border-radius: Theme.radius-sm;
+                            background: c.key == root.selected ? Theme.accent-soft : item-area.has-hover && c.enabled ? Theme.hover : transparent;
+                            item-area := TouchArea {
+                                mouse-cursor: c.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
+                                clicked => {
+                                    if c.enabled {
+                                        root.picked(c.key);
+                                        popup.close();
+                                    }
+                                }
                             }
-                        }
-                    }
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 1px;
-                            Text {
-                                text: c.label;
-                                font-size: Theme.text-md;
-                                color: !c.enabled ? Theme.text-muted : c.key == root.selected ? Theme.accent : Theme.text;
-                                overflow: elide;
-                            }
-                            if c.detail != "": Text {
-                                text: c.detail;
-                                font-size: Theme.text-xs;
-                                color: Theme.text-muted;
-                                overflow: elide;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 1px;
+                                    Text {
+                                        text: c.label;
+                                        font-size: Theme.text-md;
+                                        color: !c.enabled ? Theme.text-muted : c.key == root.selected ? Theme.accent : Theme.text;
+                                        overflow: elide;
+                                    }
+                                    if c.detail != "": Text {
+                                        text: c.detail;
+                                        font-size: Theme.text-xs;
+                                        color: Theme.text-muted;
+                                        overflow: elide;
+                                    }
+                                }
                             }
                         }
                     }
@@ -641,4 +691,86 @@ export component Dropdown inherits Rectangle {
             }
         }
     }
+}
+
+// The parts of a modal dialog (Browser.dialog): the title row with its close
+// button, the error line and the Cancel / action row.
+export component DialogHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> icon;
+    in property <color> tint: Theme.accent;
+    spacing: 12px;
+    Rectangle {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        background: root.tint.with-alpha(0.14);
+        Icon {
+            width: 18px;
+            height: 18px;
+            source: root.icon;
+            tint: root.tint;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.title;
+            font-size: Theme.text-lg;
+            font-weight: 600;
+            color: Theme.text;
+            overflow: elide;
+        }
+        if root.subtitle != "": Text {
+            text: root.subtitle;
+            font-size: Theme.text-sm;
+            font-family: Theme.mono;
+            color: Theme.text-muted;
+            overflow: elide;
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+    IconButton {
+        icon: Icons.close;
+        clicked => { Browser.dialog-closed(); }
+    }
+}
+
+export component DialogFooter inherits HorizontalLayout {
+    in property <string> action;
+    in property <string> kind: "primary";
+    in property <bool> enabled: true;
+    in property <bool> cancel: true;
+    callback act();
+    spacing: 10px;
+    if Browser.dialog-busy: LoadingDot {
+        y: (parent.height - self.height) / 2;
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+    // Extra buttons, before Cancel (membership's Back).
+    @children
+    if root.cancel: Button {
+        text: "Cancel";
+        kind: "ghost";
+        clicked => { Browser.dialog-closed(); }
+    }
+    if root.action != "": Button {
+        text: root.action;
+        kind: root.kind;
+        enabled: root.enabled && !Browser.dialog-busy;
+        clicked => { root.act(); }
+    }
+}
+
+export component DialogError inherits Text {
+    text: Browser.dialog-error;
+    font-size: Theme.text-sm;
+    color: Theme.danger;
+    wrap: word-wrap;
 }

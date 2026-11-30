@@ -112,7 +112,14 @@ class blocking_session
 	{
 		return wait([&] { return s_->group_memberships(dn, limits); });
 	}
-	[[nodiscard]] auto read_server_info() { return wait([&] { return s_->read_server_info(); }); }
+	[[nodiscard]] auto membership_state(std::vector<std::string> groups, std::vector<member_subject> subjects = {})
+	{
+		return wait([&] { return s_->membership_state(std::move(groups), std::move(subjects)); });
+	}
+	[[nodiscard]] auto reset_password(std::string dn, std::string password)
+	{
+		return wait([&] { return s_->reset_password(std::move(dn), std::move(password)); });
+	}	[[nodiscard]] auto read_server_info() { return wait([&] { return s_->read_server_info(); }); }
 	[[nodiscard]] auto read_schema() { return wait([&] { return s_->read_schema(); }); }
 	void close()
 	{

@@ -31,7 +31,10 @@ connection has its own tree, search and entry view. C++23 with the
   Credential Manager on Windows); without one, it is not saved anywhere.
 - **Connections side by side**: each has its own session; all of them share one
   I/O thread, where their calls are coroutines, so a slow server never holds up
-  another one or the window. Closing one disconnects it.
+  another one or the window. Closing one (its × in the sidebar) disconnects it;
+  the header's Disconnect then shows the connect form with its settings, to change
+  them or connect again, while the others stay open. The sidebar's title goes back to
+  the saved connections.
 - **Tree**: loaded on expand, a spinner per loading node, arrow keys
   (↑↓ move, → expand, ← collapse or go to the parent, Enter toggles), Refresh (F5).
   Large containers come 1000 children at a time with a "Show more · 1000 of 50000 loaded"
@@ -102,16 +105,23 @@ connection has its own tree, search and entry view. C++23 with the
   fingerprint, key); on Active Directory objectSid, objectGUID, FILETIMEs
   (lastLogon, pwdLastSet, accountExpires… with "Never" and "Must change at next
   logon"), intervals (maxPwdAge) and userAccountControl / groupType flags by name.
+  An attribute with many values shows their count under its name. On Active Directory,
+  an attribute past MaxValRange (1500 values: `member;range=0-1499`) is read to the end
+  (ranged retrieval, coro-ldap's `ldap::ad::read_all_values`) wherever an entry is read:
+  the entry, the Members view, membership changes, LDIF export and compare.
 - **Groups** (the entry's "Member of" or, for a group, "Members" view): a group's members
   with display names and nested groups expanded below them (member, uniqueMember,
   memberUid by uid), or every group an entry is in, directly or through other groups
   ("via …"): by memberOf where the server keeps it, else member / uniqueMember /
   memberUid searches, on Active Directory LDAP_MATCHING_RULE_IN_CHAIN. Cycles stop
-  ("listed above"); depth, rows and reads are capped, with a note. A click opens the entry.
+  ("listed above"); depth, rows and reads are capped, with a note (naming a large group's
+  full count of direct members). A click opens the entry.
 - **Editing**, off until "Edit" is pressed in the header (an accent bar and an
   "Editing" badge show it): change, add and remove values in place, add the attributes
-  the entry's object classes allow (schema MUST/MAY through SUP chains and auxiliary
-  classes), with SINGLE-VALUE, required attributes and the naming value enforced and
+  the entry's object classes allow (schema MUST/MAY through SUP chains, auxiliary
+  classes and DIT content rules, as Active Directory publishes them; without a schema,
+  AD's allowedAttributes) from a picker filtered as you type, each with its syntax (Enter
+  adds the first match), with SINGLE-VALUE, required attributes and the naming value enforced and
   each attribute's syntax as a hint. Changes collect as a diff (+ / − / ~) and "Apply"
   sends one modify request asserting the entry's entryCSN (or modifyTimestamp) as read:
   if someone else changed it, the edits stay and "Reload" lets you apply them again.
@@ -128,7 +138,7 @@ connection has its own tree, search and entry view. C++23 with the
   critical) when the root DSE lists it: entryLevelRights and attributeLevelRights for the
   entry's attributes and those its classes allow (389-DS). Edit mode then locks what you
   can't write ("You can't change this attribute"), "Add attribute" offers only writable
-  ones (on AD, without a schema read, the writable ones themselves), New entry offers only
+  ones (without a schema read, the writable ones themselves), New entry offers only
   the allowed child classes, and Delete, Rename and Move are disabled with the reason when
   refused. Without either source: "Rights unknown", and editing works as before.
 - **Group membership**, in edit mode, from the Members / Member of view: "Add to group…" on
@@ -152,8 +162,13 @@ connection has its own tree, search and entry view. C++23 with the
   checks each record against the server and the file's earlier records without
   writing, then Apply with a result per record, stopping at the first error or not.
 - **Set password…** with the Password Modify operation (RFC 3062), typed or generated
-  by the server; userPassword is never written through a modify. On Active Directory,
-  through unicodePwd instead (below).
+  by the server, when the root DSE lists it (supportedExtension 1.3.6.1.4.1.4203.1.11.1);
+  otherwise the action is disabled with the reason ("This server doesn't offer the
+  Password Modify operation"): userPassword is never written through a modify. On Active
+  Directory, Samba AD and AD LDS (supportedCapabilities 1.2.840.113556.1.4.800 or 1.4.1851),
+  through unicodePwd instead (below), and only on user and computer accounts (objectClass
+  user); on other entries the action is disabled ("Active Directory sets passwords only on
+  user and computer accounts"), never sent as Password Modify.
 - **Active Directory accounts** (users, and computers where it applies): the state as
   chips in the entry header: Enabled / Disabled, Locked out (until when, from
   msDS-User-Account-Control-Computed, else lockoutTime and the domain's lockoutDuration),
@@ -162,15 +177,20 @@ connection has its own tree, search and entry view. C++23 with the
   DONT_EXPIRE_PASSWD), Must change password at next logon (pwdLastSet = 0). In edit
   mode: Unlock (lockoutTime 0), Enable / Disable (ACCOUNTDISABLE toggled, asserting the
   userAccountControl read), "User must change password at next logon" (pwdLastSet 0 / -1).
-  Set password… either resets (unicodePwd replaced with the quoted UTF-16LE password:
-  typed twice, or generated, shown once with copy; optionally "must change at next logon")
-  or changes the account's own password without any reset right (the old value deleted
-  and the new one added in one request; offered first when the entry is the connection's
-  identity). Both need an encrypted connection (LDAPS, StartTLS or a SASL confidentiality
-  layer): otherwise the dialog says so. After an own change the open connection binds
-  with the new password, and a saved connection that remembers it is updated on request.
-  AD's refusals in words (password policy 0000052D, wrong current password 00000056,
-  insufficient rights, not encrypted); the entry is read again afterwards.
+  Set password… either resets (coro-ldap's `ldap::ad::reset_password`: unicodePwd
+  replaced; typed twice, or generated, shown once with copy; optionally "must change at
+  next logon") or changes the account's own password without any reset right
+  (`ldap::ad::change_password`: the old value deleted and the new one added in one
+  request; offered first when the entry is the connection's identity). Both need an
+  encrypted connection (LDAPS, StartTLS or a SASL confidentiality layer): the dialog says
+  so before sending, and the library refuses too. After an own change the open connection
+  binds with the new password, and a saved connection that remembers it is updated on
+  request. AD's refusals in words: which right or policy the action needed (reset right,
+  "User cannot change password", lockoutTime, userAccountControl, pwdLastSet; a password
+  the policy refuses when enabling), else `ldap::ad::explain` for its Win32 codes (password
+  policy 0000052D, wrong current password 00000056, locked out 00000775), not encrypted;
+  the entry is read again afterwards. Any other error on Active Directory with one of
+  those codes is worded the same way.
 - **New entry…** (header, or right-click a tree node): Person, Group or Organizational
   unit templates, or any structural class plus auxiliaries; required attributes first,
   optional ones on demand, the DN built live under the parent.
@@ -196,7 +216,10 @@ connection has its own tree, search and entry view. C++23 with the
 - **Server** (header, "Server"): vendor and version, naming contexts, LDAP versions,
   SASL mechanisms, supported controls, extended operations and features by name
   (the OID beside), Active Directory capabilities, the root DSE's other attributes,
-  and OpenLDAP's cn=Monitor counters when the identity can read them.
+  and OpenLDAP's cn=Monitor counters when the identity can read them. Without a
+  vendorName, the vendor is the kind the root DSE tells (`detect_server`: Active
+  Directory or AD LDS by capability, Samba AD by its vendorName, OpenLDAP, 389 Directory
+  Server), which the rest of the browser also goes by (anr search, DirSync, passwords).
 - **Compare** (header, "Compare", or right-click a tree node): an entry, a level or a
   subtree of this connection against another open one (prod vs staging) or the same one.
   Entries are matched by their DN below each side's base and values by their equality
@@ -215,7 +238,8 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/ldif.*`: LDIF read and written (content and change records), CSV export
 - `src/values.*`: what a value means: DN links, times, certificates, AD decoders
 - `src/rights.*`: effective rights parsed (AD's constructed attributes, Get Effective Rights) and checked against the schema's MUST/MAY; `src/session_rights.cpp`: their read; `src/app_rights.cpp`, `ui/rights.slint`: the indicator, its popover, edit mode's locks
-- `src/ad_account.*`: AD account state from its attributes, the modifications of the account actions and passwords (unicodePwd), AD's errors in words; `src/session_account.cpp`: their reads
+- `src/ad_account.*`: AD account state from its attributes, the modifications of the account actions, AD's errors in words; `src/session_account.cpp`: their reads, and password resets and changes through `ldap::ad`
+- `src/ranged.*`: AD's ranged attributes (`member;range=0-1499`) found in an entry and merged once read to the end (`session::complete_ranges`)
 - `src/groups.*`: nested members and memberships, cycle-safe; `src/session_groups.cpp`: their lookups
 - `src/membership.*`: membership changes: the attribute and value per group class, the modify per group, notes and result; `src/session_membership.cpp`: the pickers' search, the reads and modifies
 - `src/search.*`: the quick search: schema-based attribute choice, filter, match highlight; the RFC 4512 description parser
@@ -223,7 +247,7 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/nav.*`: back and forward (the history of a tab, capped), bookmarks, the palette's matching and ranking; `src/app_nav.cpp` and `ui/nav.slint`: their glue and UI
 - `src/saved_search.*`: saved searches and the table's columns in profiles.conf; `src/results_table.*`: the results table's cells, locale-aware sort, column choices and export; `src/reports.*`: the reports' filters (bit filters, FILETIME and GeneralizedTime math) and the checks on what they return; `src/session_reports.cpp`: the ppolicy reads; `src/app_table.cpp`, `src/app_reports.cpp`: their glue
 - `src/compare.*`: entries keyed by relative DN, values by equality rule, attribute and subtree diffs
-- `src/schema_catalog.*`: the schema browser's model; `src/server_info.*`: root DSE and cn=Monitor, OID names; `src/session_info.cpp`: their reads
+- `src/schema_catalog.*`: the schema browser's model; `src/server_info.*`: root DSE and cn=Monitor, OID names, the server's kind (`detect_server`); `src/session_info.cpp`: their reads
 - `src/connect_params.*`: transport, authentication and TLS choices, validation
 - `src/live.*`: the live feed's model: entry cache and diffs, syncrepl and DirSync trackers, filter, JSON
 - `src/live_feed.*`: the live feed's coroutine and connection, reconnecting with backoff
@@ -231,13 +255,13 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/runtime.*`: the one io_context and I/O thread every session and live feed runs on
 - `src/profiles.*`, `src/secret_store*`: saved connections and the keyring
 - `src/worker.*`: a thread that runs jobs one at a time (the keyring's)
-- `src/app.*`, `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`, `src/app_info.cpp`, `src/app_compare.cpp`, `src/app_membership.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import, the schema and server pages, the compare page, membership changes; `src/main.cpp`: options
-- `src/dump.*`: `--dump`; `src/screenshot.*`: offscreen rendering for `--screenshot`
-- `ui/app.slint`: the window; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode and dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/compare.slint`: the compare page; `ui/membership.slint`: the membership picker and dialog; `ui/account.slint`: AD account chips, actions and password dialog (glue in `src/app_account.cpp`); `ui/results_table.slint`, `ui/saved_searches.slint`, `ui/reports.slint`: the results table and column picker, the saved searches, the Reports page; `ui/theme.slint`: colour, spacing and type tokens, icons;
+- `src/app.*`, `src/app_connect.cpp` (the connect form, saved connections, the sidebar), `src/app_reconnect.cpp` (TLS upgrade, reconnecting), `src/app_edit.cpp`, `src/app_live.cpp`, `src/app_io.cpp`, `src/app_info.cpp`, `src/app_compare.cpp`, `src/app_membership.cpp`: the UI glue, one tab per connection, editing and dialogs, the Live tab, export and import, the schema and server pages, the compare page, membership changes; `src/main.cpp`: options
+- `src/dump.*`: `--dump`; `src/screenshot.*`: offscreen rendering and the scenes for `--screenshot`; `src/app_demo.cpp`: the made-up AD data some scenes show
+- `ui/app.slint`: the window and the sidebar; `ui/connect.slint`: the welcome page and the connect form; `ui/header.slint`: the browse page's header and search row; `ui/browse.slint`: the navigator and the entry card; `ui/state.slint`: what C++ reads and writes; `ui/editing.slint`: edit mode; `ui/dialogs.slint`: the dialogs; `ui/live.slint`: the Live tab; `ui/server.slint`: the schema and server pages; `ui/compare.slint`: the compare page; `ui/membership.slint`: the membership picker and dialog; `ui/account.slint`: AD account chips, actions and password dialog (glue in `src/app_account.cpp`); `ui/results_table.slint`, `ui/saved_searches.slint`, `ui/reports.slint`: the results table and column picker, the saved searches, the Reports page; `ui/theme.slint`: colour, spacing and type tokens, icons;
   `ui/widgets.slint`: buttons, fields, segmented control, avatar, banner...
 - `ui/icons/` (Lucide, ISC) and `ui/fonts/` (Inter and JetBrains Mono, SIL OFL 1.1),
   each with its licence file
-- `tests/`: Catch2 tests, and `run_test_server.sh` for a throwaway slapd
+- `tests/`: Catch2 tests, and `run_test_server.sh` for a throwaway slapd; `fake_ranged_ad.py`, a fake Active Directory with a group of 3200 members for `ranged_server_tests.cpp` (`python tests/fake_ranged_ad.py 3899`, then `BROWSER_TEST_RANGED_HOST=127.0.0.1 BROWSER_TEST_RANGED_PORT=3899 browser_tests "[ranged-server]"`)
 
 The Slint event loop owns the main thread. Every LDAP call of every tab is a
 coroutine on coro-ldap's async client, all on one io_context run by one I/O
@@ -262,7 +286,7 @@ cmake --build build -j6
 ```
 
 coro-ldap 0.3 is an external library: an installed copy when `find_package(jhetz_ldap 0.3)`
-finds one (`-DCMAKE_PREFIX_PATH=...`), else the v0.3.0 release fetched from GitHub. To build
+finds one (`-DCMAKE_PREFIX_PATH=...`), else the v0.3.1 release fetched from GitHub. To build
 against a local checkout instead, use FetchContent's override:
 `-DFETCHCONTENT_SOURCE_DIR_CORO_LDAP=/path/to/coro-ldap`.
 `-DBROWSER_BUILD_GUI=OFF` builds only the model layer and its tests, without Slint.
@@ -293,7 +317,7 @@ and its `.zip`.
 The script checks every import with `dumpbin`, refuses Debug builds and Debug runtimes,
 and starts the packaged exe once headless (`--screenshot`). `-Test` also builds the
 tests and runs ctest first; `-CoroLdapSourceDir <path>` builds a local coro-ldap
-(`FETCHCONTENT_SOURCE_DIR_CORO_LDAP`) instead of fetching v0.3.0; `-SkipSmokeTest`,
+(`FETCHCONTENT_SOURCE_DIR_CORO_LDAP`) instead of fetching v0.3.1; `-SkipSmokeTest`,
 `-Clean`, `-VsInstallDir` and `-BuildDir` adjust the rest.
 
 #### Code signing
@@ -348,7 +372,7 @@ Options: `URL`, `-D binddn`, `-w password`, `-Y EXTERNAL|SCRAM-SHA-256|GSSAPI`,
 `-U user`, `-b base`, `-Z` (StartTLS), `--allow-cleartext`, `--insecure`,
 `--ca file`, `--cert file`, `--key file`, `--name tab`, `--profiles file`,
 `--connect`, `--dump`, `--dark`, and `--screenshot file.ppm [--scene
-welcome|connect|browse|search|search-tree|edit|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|ad-rights|palette|results-table|reports|report] [--select dn] [--search text]` (renders offscreen;
+welcome|connect|browse|disconnect|home|search|search-tree|edit|add-attribute|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|ad-rights|palette|results-table|reports|report] [--select dn] [--search text]` (renders offscreen;
 `palette`: --select and its parent bookmarked, then Ctrl+K with --search typed;
 `ad-account`, `ad-password` and `ad-rights` show a made-up Active Directory user, without a server,
 `ad-rights` with a helpdesk's rights on it: attributes locked in edit mode, the rights popover open;

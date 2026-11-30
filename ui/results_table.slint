@@ -272,9 +272,11 @@ component ColumnPicker inherits Rectangle {
 }
 
 export component ResultsTableView inherits Rectangle {
-    property <length> name-width: Math.min(220px, root.width * 0.4);
+    property <length> name-width: Math.max(150px, Math.min(220px, root.width * 0.4));
+    // At least 120px a column: more than fit scroll sideways (header and rows together).
     property <length> column-width: ResultsTable.columns.length == 0 ? 0px
-        : Math.max(96px, (root.width - root.name-width - 12px) / ResultsTable.columns.length);
+        : Math.max(120px, (root.width - root.name-width - 12px) / ResultsTable.columns.length);
+    property <length> table-width: Math.max(root.width, root.name-width + ResultsTable.columns.length * root.column-width + 12px);
     clip: true;
     VerticalLayout {
         // Header
@@ -282,9 +284,11 @@ export component ResultsTableView inherits Rectangle {
             height: 30px;
             background: Theme.sunken;
             border-radius: Theme.radius-sm;
-            // Placed by x, not by a layout: the widths come from the table's own.
+            clip: true;
+            // Placed by x, not by a layout: the widths come from the table's own;
+            // shifted with the rows when the table scrolls sideways.
             HeaderCell {
-                x: 0px;
+                x: list.viewport-x;
                 width: root.name-width;
                 text: "Name";
                 sort: ResultsTable.name-sort;
@@ -292,7 +296,7 @@ export component ResultsTableView inherits Rectangle {
                 clicked => { ResultsTable.sort-clicked(-1); }
             }
             for c[i] in ResultsTable.columns: HeaderCell {
-                x: root.name-width + i * root.column-width;
+                x: list.viewport-x + root.name-width + i * root.column-width;
                 width: root.column-width;
                 text: c.name;
                 sort: c.sort;
@@ -300,8 +304,9 @@ export component ResultsTableView inherits Rectangle {
                 removed => { ResultsTable.column-removed(i); }
             }
         }
-        ListView {
+        list := ListView {
             vertical-stretch: 1;
+            viewport-width: root.table-width;
             for row in ResultsTable.rows: Rectangle {
                 property <bool> selected: row.dn == Browser.selected-dn;
                 property <bool> cursor: Browser.result-cursor >= 0 && Browser.result-cursor < Browser.results.length

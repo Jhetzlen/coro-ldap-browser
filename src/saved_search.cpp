@@ -1,7 +1,8 @@
 #include "saved_search.hpp"
 
+#include "text.hpp"
+
 #include <algorithm>
-#include <cctype>
 #include <charconv>
 #include <format>
 #include <utility>
@@ -9,13 +10,6 @@
 namespace browser {
 
 namespace {
-
-	auto lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		return out;
-	}
 
 	auto to_int(std::string_view text, int fallback, int low, int high) -> int
 	{
@@ -25,15 +19,6 @@ namespace {
 			return fallback;
 		}
 		return std::clamp(v, low, high);
-	}
-
-	auto trim(std::string_view s) -> std::string_view
-	{
-		const auto b = s.find_first_not_of(" \t\r\n");
-		if (b == std::string_view::npos) {
-			return {};
-		}
-		return s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1);
 	}
 
 }// namespace
@@ -107,12 +92,12 @@ auto split_columns(std::string_view text) -> std::vector<std::string>
 	std::vector<std::string> seen;
 	while (!text.empty()) {
 		const auto comma = text.find(',');
-		const auto name = trim(text.substr(0, comma));
+		const auto name = text::trim(text.substr(0, comma));
 		text = comma == std::string_view::npos ? std::string_view() : text.substr(comma + 1);
-		if (name.empty() || std::ranges::contains(seen, lower(name))) {
+		if (name.empty() || std::ranges::contains(seen, text::ascii_lower(name))) {
 			continue;
 		}
-		seen.push_back(lower(name));
+		seen.push_back(text::ascii_lower(name));
 		out.emplace_back(name);
 	}
 	return out;
@@ -120,10 +105,10 @@ auto split_columns(std::string_view text) -> std::vector<std::string>
 
 auto unique_search_name(std::span<const saved_search> searches, std::string_view wanted, int except) -> std::string
 {
-	const std::string base(trim(wanted).empty() ? std::string_view("Search") : trim(wanted));
+	const std::string base(text::trim(wanted).empty() ? std::string_view("Search") : text::trim(wanted));
 	const auto taken = [&](const std::string &name) {
 		for (std::size_t i = 0; i < searches.size(); ++i) {
-			if (static_cast<int>(i) != except && lower(searches[i].name) == lower(name)) {
+			if (static_cast<int>(i) != except && text::iequals(searches[i].name, name)) {
 				return true;
 			}
 		}
@@ -139,7 +124,7 @@ auto unique_search_name(std::span<const saved_search> searches, std::string_view
 auto suggested_search_name(std::string_view text) -> std::string
 {
 	constexpr std::size_t most = 40;
-	text = trim(text);
+	text = text::trim(text);
 	if (text.size() <= most) {
 		return std::string(text);
 	}
@@ -147,7 +132,7 @@ auto suggested_search_name(std::string_view text) -> std::string
 	while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0U) == 0x80U) {
 		--cut;// not inside a UTF-8 sequence
 	}
-	return std::string(trim(text.substr(0, cut))) + "…";
+	return std::string(text::trim(text.substr(0, cut))) + "…";
 }
 
 }// namespace browser

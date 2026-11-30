@@ -59,6 +59,8 @@ struct attribute_row
 	std::string full{};
 	bool binary = false;
 	bool first = true;
+	std::size_t index = 0;// the value's position within its attribute
+	std::size_t count = 1;// the attribute's values
 	section group = section::other;
 	std::string summary{};// what the value means ("3 days ago · …"), empty: none
 	std::string details{};// more of it, for the value panel
@@ -74,6 +76,10 @@ using row_describer = std::function<void(attribute_row &row, std::string_view ra
   const ldap::entry *operational = nullptr,
   const row_describer &describe = {}) -> std::vector<attribute_row>;
 
+// The values of `type` in `e`; none when it is absent.
+[[nodiscard]] auto values_of(const ldap::entry &e, std::string_view type) -> std::vector<std::string>;
+// The first value of `type` in `e`; nullopt when it has none.
+[[nodiscard]] auto first_of(const ldap::entry &e, std::string_view type) -> std::optional<std::string>;
 // displayName, else cn, else the leftmost RDN's value.
 [[nodiscard]] auto display_name(const ldap::entry &e) -> std::string;
 // Up to two capital initials of `name`'s words ("JM" for "Jürgen Müller").
@@ -83,22 +89,18 @@ using row_describer = std::function<void(attribute_row &row, std::string_view ra
 // The parent's DN text, empty for a single RDN.
 [[nodiscard]] auto parent_text(std::string_view dn) -> std::string;
 
-// The search box's text as a filter: an RFC 4515 filter as given if it starts
-// with '(', else a substring search over common naming attributes.
-[[nodiscard]] auto quick_filter(std::string_view text) -> std::string;
-
 // The rows whose attribute name contains `needle`, ignoring ASCII case.
 [[nodiscard]] auto filter_rows(const std::vector<attribute_row> &rows, std::string_view needle)
   -> std::vector<attribute_row>;
 
-// The same DN, compared on its RFC 4514 form ignoring ASCII case.
+// The same DN: equal dn_key()s.
 [[nodiscard]] auto same_dn(std::string_view a, std::string_view b) -> bool;
 // `dn` is `base` or below it.
 [[nodiscard]] auto dn_within(std::string_view dn, std::string_view base) -> bool;
 
 // A DN as a lookup key: types in lower case, values case folded with
-// LDAPprep (RFC 4518), each RDN's AVAs sorted; the text itself when it does
-// not parse. Equal keys name the same entry.
+// LDAPprep (RFC 4518), each RDN's AVAs sorted; the text in ASCII lower case
+// when it does not parse. Equal keys name the same entry.
 [[nodiscard]] auto dn_key(std::string_view dn) -> std::string;
 
 // The leftmost RDN with its values unescaped ("cn=Jürgen Müller"); the text

@@ -14,6 +14,7 @@ namespace {
 	using detail::to_string;
 
 	auto explain_summary(const ldap::error &e) -> std::string { return explain(e).summary; }
+	auto explain_ad_summary(const ldap::error &e) -> std::string { return explain(e, true).summary; }
 
 	auto plan_lines(const membership_plan &plan) -> std::vector<PlanLine>
 	{
@@ -47,13 +48,6 @@ namespace {
 void app::connect_membership_callbacks()
 {
 	const auto &m = ui_->global<Membership>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	m.on_add_clicked(with_active([this](const auto &t) { open_membership_picker(t); }));
 	m.on_remove_clicked(with_active([this](const auto &t, const slint::SharedString &dn, const slint::SharedString &title) {
 		open_membership_removal(t, to_string(dn), to_string(title));
@@ -314,7 +308,7 @@ void app::run_membership(const std::shared_ptr<tab> &t)
 	  [plan = *membership_.plan](std::unique_ptr<session> &s) { return s->apply_membership(plan); },
 	  [this, generation = membership_.generation, plan = *membership_.plan](
 		const std::shared_ptr<tab> &t, std::vector<membership_outcome> outcomes) {
-		  const auto summary = summarize(plan, outcomes, &explain_summary);
+		  const auto summary = summarize(plan, outcomes, ad_family(t->server_type) ? &explain_ad_summary : &explain_summary);
 		  set_status(*t, summary.headline, false);
 		  // The views read again: this entry's groups, or the group's members.
 		  if (!unsaved(*t)) {
