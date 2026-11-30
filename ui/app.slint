@@ -1615,6 +1615,33 @@ component NavigatorPane inherits Card {
         if Browser.left-tab == 2: LivePane {
             vertical-stretch: 1;
         }
+        // What the last action did ("12 entries found", "Created …"); errors go to the banner.
+        if Browser.status != "": Rectangle {
+            height: 18px;
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 6px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    width: 12px;
+                    height: 12px;
+                    source: Icons.info;
+                    tint: Theme.text-muted;
+                }
+                Text {
+                    text: Browser.status;
+                    font-size: Theme.text-xs;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+            Tooltip {
+                text: @markdown("\{Browser.status}");
+            }
+        }
     }
 }
 
