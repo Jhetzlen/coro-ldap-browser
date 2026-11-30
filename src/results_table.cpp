@@ -1,5 +1,6 @@
 #include "results_table.hpp"
 
+#include "ldif.hpp"
 #include "text.hpp"
 #include "values.hpp"
 
@@ -34,21 +35,6 @@ namespace {
 			}
 		}
 		return {};
-	}
-
-	auto csv_cell(std::string_view text) -> std::string
-	{
-		if (text.find_first_of(",\"\r\n") == std::string_view::npos) {
-			return std::string(text);
-		}
-		std::string out = "\"";
-		for (const char c : text) {
-			out += c;
-			if (c == '"') {
-				out += '"';
-			}
-		}
-		return out + '"';
 	}
 
 	// At most `most` bytes, cut on a UTF-8 boundary, with "…".
@@ -234,29 +220,7 @@ auto table_entry(const search_hit &hit, std::span<const std::string> columns) ->
 
 auto table_csv(std::span<const ldap::entry> entries, std::span<const std::string> columns) -> std::string
 {
-	std::string out = "\xEF\xBB\xBF";
-	out += "dn";
-	for (const auto &c : columns) {
-		out += ',' + csv_cell(c);
-	}
-	out += "\r\n";
-	for (const auto &e : entries) {
-		out += csv_cell(e.dn);
-		for (const auto &c : columns) {
-			std::string cell;
-			if (const auto *values = e.find(c)) {
-				for (const auto &v : *values) {
-					if (!cell.empty()) {
-						cell += '\n';
-					}
-					cell += is_text(v) ? std::string(v) : base64(v);
-				}
-			}
-			out += ',' + csv_cell(cell);
-		}
-		out += "\r\n";
-	}
-	return out;
+	return to_csv(entries, columns);
 }
 
 auto column_choices(std::span<const std::string> shown,

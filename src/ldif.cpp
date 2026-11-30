@@ -453,6 +453,11 @@ auto to_csv(std::span<const ldap::entry> entries) -> std::string
 			}
 		}
 	}
+	return to_csv(entries, columns);
+}
+
+auto to_csv(std::span<const ldap::entry> entries, std::span<const std::string> columns) -> std::string
+{
 	std::string out = "\xEF\xBB\xBF";
 	out += "dn";
 	for (const auto &c : columns) {
