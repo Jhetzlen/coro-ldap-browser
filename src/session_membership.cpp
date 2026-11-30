@@ -9,18 +9,6 @@ namespace browser {
 
 namespace {
 
-	auto values_of(const ldap::entry &e, std::string_view type) -> std::vector<std::string>
-	{
-		const auto *v = e.find(type);
-		return v == nullptr ? std::vector<std::string>{} : std::vector<std::string>(v->begin(), v->end());
-	}
-
-	auto first_of(const ldap::entry &e, std::string_view type) -> std::string
-	{
-		const auto *v = e.find(type);
-		return v == nullptr || v->empty() ? std::string() : std::string(v->front());
-	}
-
 	// Refused by the server (no such entry, access): not a failure of the whole read.
 	auto unreadable(const ldap::error &e) -> bool { return e.code.category() == ldap::result_category(); }
 
@@ -73,24 +61,22 @@ auto session::membership_state(std::vector<std::string> groups, std::vector<memb
 			out.groups.push_back(std::move(state));
 			continue;
 		}
-		ldap::search_params request{
-			.base = std::move(*base),
-			.scope = ldap::search_scope::base_object,
-			.attributes = { "objectClass", "cn", "displayName", "member", "uniqueMember", "memberUid" },
+		std::vector<std::string> attributes{
+			"objectClass", "cn", "displayName", "member", "uniqueMember", "memberUid"
 		};
 		if (active_directory()) {
-			request.attributes.emplace_back("primaryGroupToken");
+			attributes.emplace_back("primaryGroupToken");
 		}
-		auto found = co_await find(request);
+		auto found = co_await read_one(*base, std::move(attributes));
 		if (!found) {
 			if (!unreadable(found.error())) {
 				co_return std::unexpected(std::move(found.error()));
 			}
 			state.found = false;
-		} else if (found->entries.empty()) {
+		} else if (!*found) {
 			state.found = false;
 		} else {
-			auto &e = found->entries.front();
+			auto &e = **found;
 			if (auto done = co_await complete_ranges(e); !done) {
 				co_return std::unexpected(std::move(done.error()));
 			}
@@ -99,32 +85,28 @@ auto session::membership_state(std::vector<std::string> groups, std::vector<memb
 			state.members = values_of(e, "member");
 			state.unique_members = values_of(e, "uniqueMember");
 			state.member_uids = values_of(e, "memberUid");
-			state.primary_token = first_of(e, "primaryGroupToken");
+			state.primary_token = first_of(e, "primaryGroupToken").value_or(std::string());
 		}
 		out.groups.push_back(std::move(state));
 	}
 	for (auto &s : subjects) {
 		auto base = ldap::dn::parse(s.dn);
 		if (!s.dn.empty() && base) {
-			ldap::search_params request{
-				.base = std::move(*base),
-				.scope = ldap::search_scope::base_object,
-				.attributes = { "objectClass", "cn", "displayName", "uid" },
-			};
+			std::vector<std::string> attributes{ "objectClass", "cn", "displayName", "uid" };
 			if (active_directory()) {
-				request.attributes.emplace_back("primaryGroupID");
+				attributes.emplace_back("primaryGroupID");
 			}
-			auto found = co_await find(request);
+			auto found = co_await read_one(*base, std::move(attributes));
 			if (!found && !unreadable(found.error())) {
 				co_return std::unexpected(std::move(found.error()));
 			}
-			if (found && !found->entries.empty()) {
-				const auto &e = found->entries.front();
+			if (found && *found) {
+				const auto &e = **found;
 				if (s.title.empty()) {
 					s.title = display_name(e);
 				}
 				s.uids = values_of(e, "uid");
-				s.primary_group_id = first_of(e, "primaryGroupID");
+				s.primary_group_id = first_of(e, "primaryGroupID").value_or(std::string());
 			}
 		}
 		out.subjects.push_back(std::move(s));

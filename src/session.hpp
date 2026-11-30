@@ -172,6 +172,14 @@ class session
 	// The OpenLDAP password policies (pwdPolicy entries with a pwdMaxAge)
 	// below the roots that the identity can read (session_reports.cpp).
 	[[nodiscard]] auto password_policies() -> task<ldap::result<std::vector<password_policy>>>;
+	// The entry `dn` with `attributes` (a base-object search); nullopt when
+	// the server returns none.
+	[[nodiscard]] auto read_one(std::string_view dn,
+	  std::vector<std::string> attributes,
+	  ldap::search_controls controls = {}) -> task<ldap::result<std::optional<ldap::entry>>>;
+	[[nodiscard]] auto read_one(const ldap::dn &dn,
+	  std::vector<std::string> attributes,
+	  ldap::search_controls controls = {}) -> task<ldap::result<std::optional<ldap::entry>>>;
 
 	[[nodiscard]] auto support() const noexcept -> const server_support & { return support_; }
 
@@ -296,6 +304,11 @@ class session
 	[[nodiscard]] auto find_paged(const ldap::search_params &request, std::int32_t page_size)
 	  -> task<ldap::result<ldap::search_result>>;
 	[[nodiscard]] auto exists(std::string_view dn) -> task<ldap::result<bool>>;
+	// read_one() on a connection already leased.
+	[[nodiscard]] static auto read_one(ldap::connection &conn,
+	  const ldap::dn &dn,
+	  std::vector<std::string> attributes,
+	  ldap::search_controls controls = {}) -> task<ldap::result<std::optional<ldap::entry>>>;
 	// Each attribute of `e` that came back as a window of its values
 	// (`member;range=0-1499`) completed with all of them (ranged.hpp).
 	[[nodiscard]] auto complete_ranges(ldap::entry &e) -> task<ldap::result<void>>;

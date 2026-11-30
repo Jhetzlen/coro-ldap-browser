@@ -76,6 +76,10 @@ using row_describer = std::function<void(attribute_row &row, std::string_view ra
   const ldap::entry *operational = nullptr,
   const row_describer &describe = {}) -> std::vector<attribute_row>;
 
+// The values of `type` in `e`; none when it is absent.
+[[nodiscard]] auto values_of(const ldap::entry &e, std::string_view type) -> std::vector<std::string>;
+// The first value of `type` in `e`; nullopt when it has none.
+[[nodiscard]] auto first_of(const ldap::entry &e, std::string_view type) -> std::optional<std::string>;
 // displayName, else cn, else the leftmost RDN's value.
 [[nodiscard]] auto display_name(const ldap::entry &e) -> std::string;
 // Up to two capital initials of `name`'s words ("JM" for "Jürgen Müller").

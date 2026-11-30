@@ -1,5 +1,6 @@
 #include "rights.hpp"
 
+#include "model.hpp"
 #include "text.hpp"
 
 #include <algorithm>
@@ -18,17 +19,6 @@ namespace {
 	auto listed(const std::vector<std::string> &names, std::string_view key, const directory_schema *schema) -> bool
 	{
 		return std::ranges::any_of(names, [&](const std::string &n) { return key_of(n, schema) == key; });
-	}
-
-	auto values(const ldap::entry &e, std::string_view type) -> std::vector<std::string>
-	{
-		std::vector<std::string> out;
-		if (const auto *v = e.find(type)) {
-			for (const auto &x : *v) {
-				out.emplace_back(x);
-			}
-		}
-		return out;
 	}
 
 	void sort_unique(std::vector<std::string> &names)
@@ -94,13 +84,13 @@ auto ad_rights(const ldap::entry &e) -> entry_rights
 	entry_rights r;
 	r.source = rights_source::active_directory;
 	r.dn = std::string(e.dn);
-	r.writable = values(e, "allowedAttributesEffective");
+	r.writable = values_of(e, "allowedAttributesEffective");
 	r.class_allowed_known = e.find("allowedAttributes") != nullptr;
-	r.class_allowed = values(e, "allowedAttributes");
-	r.child_classes = values(e, "allowedChildClassesEffective");
+	r.class_allowed = values_of(e, "allowedAttributes");
+	r.child_classes = values_of(e, "allowedChildClassesEffective");
 	r.child_classes_known = true;
 	r.create_children = r.child_classes.empty() ? allowance::refused : allowance::allowed;
-	if (const auto sd = values(e, "sDRightsEffective"); !sd.empty()) {
+	if (const auto sd = values_of(e, "sDRightsEffective"); !sd.empty()) {
 		std::uint32_t bits = 0;
 		const auto &text = sd.front();
 		const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), bits);
@@ -152,7 +142,7 @@ auto rights_request_attributes(const ldap::entry &user, const directory_schema *
 		out.emplace_back(a.type.text());
 	}
 	if (schema != nullptr && !schema->empty()) {
-		const auto classes = values(user, "objectClass");
+		const auto classes = values_of(user, "objectClass");
 		const auto allowed = schema->allowed(classes);
 		out.insert(out.end(), allowed.must.begin(), allowed.must.end());
 		out.insert(out.end(), allowed.may.begin(), allowed.may.end());

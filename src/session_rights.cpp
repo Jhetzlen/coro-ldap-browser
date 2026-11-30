@@ -19,18 +19,13 @@ auto session::read_rights(std::string_view dn, std::vector<std::string> attribut
 	}
 	const bool ad = active_directory();
 	co_return co_await on_lease(true, [&](ldap::connection &conn) -> task<ldap::result<entry_rights>> {
-		ldap::search_params request{
-			.base = *base,
-			.scope = ldap::search_scope::base_object,
-		};
+		std::vector<std::string> wanted;
+		ldap::search_controls controls;
 		if (ad) {
 			// Constructed: returned only when asked for by name.
-			for (const auto *a : { "allowedAttributesEffective",
-				   "allowedChildClassesEffective",
-				   "sDRightsEffective",
-				   "allowedAttributes" }) {
-				request.attributes.emplace_back(a);
-			}
+			wanted = {
+				"allowedAttributesEffective", "allowedChildClassesEffective", "sDRightsEffective", "allowedAttributes"
+			};
 		} else {
 			if (!authz_id_) {
 				std::string who;
@@ -44,22 +39,18 @@ auto session::read_rights(std::string_view dn, std::vector<std::string> attribut
 				  credentials_->auth == auth_method::simple ? credentials_->bind_dn : std::string(), who);
 			}
 			// Not critical: a server that ignores it returns the entry without the rights.
-			request.controls.emplace_back(ldap::control(effective_rights_oid, false, std::string_view(*authz_id_)));
-			request.attributes.emplace_back("entryLevelRights");
-			request.attributes.emplace_back("attributeLevelRights");
-			for (const auto &a : attributes) {
-				request.attributes.emplace_back(a);
-			}
+			controls.emplace_back(ldap::control(effective_rights_oid, false, std::string_view(*authz_id_)));
+			wanted = { "entryLevelRights", "attributeLevelRights" };
+			wanted.insert(wanted.end(), attributes.begin(), attributes.end());
 		}
-		auto found = co_await conn.search(std::move(request));
+		auto found = co_await read_one(conn, *base, std::move(wanted), std::move(controls));
 		if (!found) {
 			co_return std::unexpected(std::move(found.error()));
 		}
-		if (found->entries.empty()) {
+		if (!*found) {
 			co_return entry_rights{};
 		}
-		const auto &e = found->entries.front();
-		co_return ad ? ad_rights(e) : effective_rights(e);
+		co_return ad ? ad_rights(**found) : effective_rights(**found);
 	});
 }
 

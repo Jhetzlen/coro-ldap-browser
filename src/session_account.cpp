@@ -27,26 +27,6 @@ namespace {
 		return n;
 	}
 
-	auto base_read(ldap::connection &conn, const ldap::dn &base, std::vector<std::string> attributes)
-	  -> task<ldap::result<std::optional<ldap::entry>>>
-	{
-		ldap::search_params request{
-			.base = base,
-			.scope = ldap::search_scope::base_object,
-		};
-		for (const auto &a : attributes) {
-			request.attributes.emplace_back(a);
-		}
-		auto found = co_await conn.search(std::move(request));
-		if (!found) {
-			co_return std::unexpected(std::move(found.error()));
-		}
-		if (found->entries.empty()) {
-			co_return std::optional<ldap::entry>{};
-		}
-		co_return std::optional<ldap::entry>(std::move(found->entries.front()));
-	}
-
 }// namespace
 
 auto session::read_account(std::string_view dn) -> task<ldap::result<account_read>>
@@ -61,7 +41,7 @@ auto session::read_account(std::string_view dn) -> task<ldap::result<account_rea
 	auto read = co_await on_lease(true, [&](ldap::connection &conn) -> task<ldap::result<account_read>> {
 		account_read out;
 		out.encrypted = conn.is_tls() || conn.security_layer() == ldap::sasl_protection::confidentiality;
-		auto entry = co_await base_read(conn,
+		auto entry = co_await read_one(conn,
 		  *base,
 		  { "objectClass",
 			"userAccountControl",
@@ -82,7 +62,7 @@ auto session::read_account(std::string_view dn) -> task<ldap::result<account_rea
 			auto root = ldap::dn::parse(domain);
 			if (root) {
 				// Unreadable for some identities: then no expiry from maxPwdAge.
-				auto policy = co_await base_read(conn, *root, { "maxPwdAge", "lockoutDuration" });
+				auto policy = co_await read_one(conn, *root, { "maxPwdAge", "lockoutDuration" });
 				if (policy && *policy) {
 					out.policy.max_password_age = ticks(**policy, "maxPwdAge");
 					out.policy.lockout_duration = ticks(**policy, "lockoutDuration");

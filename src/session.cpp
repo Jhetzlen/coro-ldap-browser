@@ -362,6 +362,49 @@ auto session::find(const ldap::search_params &request) -> task<ldap::result<ldap
 	return on_lease(true, [&request](ldap::connection &conn) { return conn.search(ldap::search_params(request)); });
 }
 
+auto session::read_one(ldap::connection &conn,
+  const ldap::dn &dn,
+  std::vector<std::string> attributes,
+  ldap::search_controls controls) -> task<ldap::result<std::optional<ldap::entry>>>
+{
+	ldap::search_params request{
+		.base = dn, .scope = ldap::search_scope::base_object, .controls = std::move(controls)
+	};
+	for (const auto &a : attributes) {
+		request.attributes.emplace_back(a);
+	}
+	auto found = co_await conn.search(std::move(request));
+	if (!found) {
+		co_return std::unexpected(std::move(found.error()));
+	}
+	if (auto e = refused(*found)) {
+		co_return std::unexpected(std::move(*e));
+	}
+	if (found->entries.empty()) {
+		co_return std::optional<ldap::entry>{};
+	}
+	co_return std::optional<ldap::entry>(std::move(found->entries.front()));
+}
+
+auto session::read_one(const ldap::dn &dn, std::vector<std::string> attributes, ldap::search_controls controls)
+  -> task<ldap::result<std::optional<ldap::entry>>>
+{
+	return on_lease(
+	  true, [&dn, attributes = std::move(attributes), controls = std::move(controls)](ldap::connection &conn) {
+		  return read_one(conn, dn, attributes, controls);
+	  });
+}
+
+auto session::read_one(std::string_view dn, std::vector<std::string> attributes, ldap::search_controls controls)
+  -> task<ldap::result<std::optional<ldap::entry>>>
+{
+	auto base = parse_dn(dn);
+	if (!base) {
+		co_return std::unexpected(std::move(base.error()));
+	}
+	co_return co_await read_one(*base, std::move(attributes), std::move(controls));
+}
+
 auto session::find_paged(const ldap::search_params &request, std::int32_t page_size)
   -> task<ldap::result<ldap::search_result>>
 {
@@ -606,22 +649,16 @@ auto session::read(std::string_view dn) -> task<ldap::result<entry_data>>
 		co_return std::unexpected(std::move(base.error()));
 	}
 	auto read = co_await on_lease(true, [&](ldap::connection &conn) -> task<ldap::result<entry_data>> {
-		static constexpr std::array<const char *, 2> kinds{ "*", "+" };
 		entry_data out;
-		for (const auto *attributes : kinds) {
-			ldap::search_params request{
-				.base = *base,
-				.scope = ldap::search_scope::base_object,
-				.attributes = { attributes },
-			};
-			auto found = co_await conn.search(std::move(request));
+		for (auto *into : { &out.user, &out.operational }) {
+			auto found = co_await read_one(conn, *base, { into == &out.user ? "*" : "+" });
 			if (!found) {
 				co_return std::unexpected(std::move(found.error()));
 			}
-			if (found->entries.empty()) {
+			if (!*found) {
 				co_return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", dn));
 			}
-			(std::string_view(attributes) == "*" ? out.user : out.operational) = std::move(found->entries.front());
+			*into = std::move(**found);
 		}
 		co_return out;
 	});
@@ -974,43 +1011,19 @@ auto session::entries(std::span<const std::string> dns) -> task<ldap::result<std
 
 auto session::exists(std::string_view dn) -> task<ldap::result<bool>>
 {
-	auto base = parse_dn(dn);
-	if (!base) {
-		co_return std::unexpected(std::move(base.error()));
-	}
-	const ldap::search_params request{
-		.base = std::move(*base),
-		.scope = ldap::search_scope::base_object,
-		.attributes = { "1.1" },
-	};
-	auto found = co_await find(request);
+	auto found = co_await read_one(dn, { "1.1" });
 	if (!found) {
 		if (found.error().code == ldap::errc::no_such_object) {
 			co_return false;
 		}
 		co_return std::unexpected(std::move(found.error()));
 	}
-	if (static_cast<ldap::errc>(found->result_code) == ldap::errc::no_such_object) {
-		co_return false;
-	}
-	if (auto e = refused(*found)) {
-		co_return std::unexpected(std::move(*e));
-	}
-	co_return !found->entries.empty();
+	co_return found->has_value();
 }
 
 auto session::check(const ldif_record &r, dry_run &state) -> task<std::string>
 {
-	const auto key = [](std::string_view dn) {
-		auto parsed = ldap::dn::parse(dn);
-		std::string out = parsed ? std::string(parsed->to_string()) : std::string(dn);
-		for (char &c : out) {
-			if (c >= 'A' && c <= 'Z') {
-				c = static_cast<char>(c + ('a' - 'A'));
-			}
-		}
-		return out;
-	};
+	const auto key = [](std::string_view dn) { return dn_key(dn); };
 	std::string problem;
 	// Whether `dn` is there after the earlier records; a failed read sets `problem`.
 	const auto present = [&](std::string dn) -> task<bool> {

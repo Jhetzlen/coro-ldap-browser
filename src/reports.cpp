@@ -99,15 +99,6 @@ namespace {
 		return v ? std::optional<T>(*v) : std::nullopt;
 	}
 
-	auto first(const ldap::entry &e, std::string_view name) -> std::optional<std::string>
-	{
-		const auto *values = e.find(name);
-		if (values == nullptr || values->empty()) {
-			return std::nullopt;
-		}
-		return std::string(values->front());
-	}
-
 	auto integer(std::string_view text) -> std::optional<std::int64_t>
 	{
 		std::int64_t v = 0;
@@ -129,7 +120,7 @@ namespace {
 	// The ppolicy entry an entry falls under: its pwdPolicySubentry, else the default.
 	auto policy_for(const ldap::entry &e, std::span<const password_policy> policies) -> const password_policy *
 	{
-		if (const auto named = first(e, "pwdPolicySubentry")) {
+		if (const auto named = first_of(e, "pwdPolicySubentry")) {
 			const auto it =
 			  std::ranges::find_if(policies, [&named](const password_policy &p) { return same_dn(p.dn, *named); });
 			return it != policies.end() ? &*it : nullptr;
@@ -178,7 +169,7 @@ auto generalized_time(chrono::sys_seconds t) -> std::string { return std::format
 
 auto parse_password_policy(const ldap::entry &e) -> std::optional<password_policy>
 {
-	const auto age = first(e, "pwdMaxAge");
+	const auto age = first_of(e, "pwdMaxAge");
 	if (!age) {
 		return std::nullopt;
 	}
@@ -287,7 +278,7 @@ auto report_keeps(report_kind kind, int days, const report_context &context, lda
 {
 	switch (kind) {
 	case report_kind::ad_locked_out: {
-		const auto computed = first(e, computed_account_control);
+		const auto computed = first_of(e, computed_account_control);
 		if (!computed) {
 			return true;// not returned (an older DC): lockoutTime alone
 		}
@@ -296,13 +287,13 @@ auto report_keeps(report_kind kind, int days, const report_context &context, lda
 	}
 	case report_kind::ad_password_expiring: {
 		// 0 (must change), -1 and "never" (INT64_MAX) do not expire.
-		const auto when = decoded<ad::filetime_clock::time_point>(first(e, computed_password_expiry));
+		const auto when = decoded<ad::filetime_clock::time_point>(first_of(e, computed_password_expiry));
 		return when && when->time_since_epoch().count() > 0 && !ad::is_never(*when)
 			   && ad::filetime_clock::to_sys(*when) <= context.now + days_of(days);
 	}
 	case report_kind::ppolicy_password_expiring: {
 		const auto *policy = policy_for(e, context.policies);
-		const auto changed_text = first(e, "pwdChangedTime");
+		const auto changed_text = first_of(e, "pwdChangedTime");
 		const auto changed = changed_text ? parse_generalized_time(*changed_text) : std::nullopt;
 		if (policy == nullptr || policy->max_age <= 0 || !changed) {
 			return false;

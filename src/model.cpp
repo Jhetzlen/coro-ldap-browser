@@ -327,6 +327,18 @@ auto kind_of_dn(std::string_view dn) -> entry_kind
 	return entry_kind::other;
 }
 
+auto values_of(const ldap::entry &e, std::string_view type) -> std::vector<std::string>
+{
+	const auto *v = e.find(type);
+	return v == nullptr ? std::vector<std::string>{} : std::vector<std::string>(v->begin(), v->end());
+}
+
+auto first_of(const ldap::entry &e, std::string_view type) -> std::optional<std::string>
+{
+	const auto *v = e.find(type);
+	return v == nullptr || v->empty() ? std::nullopt : std::optional<std::string>(v->front());
+}
+
 auto display_name(const ldap::entry &e) -> std::string
 {
 	for (const auto *type : { "displayName", "cn" }) {
