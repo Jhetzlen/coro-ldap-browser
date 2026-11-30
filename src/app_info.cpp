@@ -1,5 +1,6 @@
 // The schema browser and the server page of a tab.
 #include "app_detail.hpp"
+#include "text.hpp"
 
 #include <format>
 #include <utility>
@@ -58,27 +59,13 @@ namespace {
 		return std::make_shared<slint::VectorModel<int>>(std::move(counts));
 	}
 
-	auto joined(const std::vector<std::string> &values) -> std::string
-	{
-		std::string out;
-		for (const auto &v : values) {
-			out += (out.empty() ? "" : ", ") + v;
-		}
-		return out;
-	}
+	using text::joined;
 
 }// namespace
 
 void app::connect_info_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	b.on_view_changed(with_active([this](const auto &t) {
 		t->view = std::clamp(ui_->global<Browser>().get_view(), view_browse, view_reports);
 		load_view(t);

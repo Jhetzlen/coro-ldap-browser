@@ -3,6 +3,7 @@
 #pragma once
 
 #include "app.h"
+#include "app_report_request.hpp"
 #include "reports.hpp"
 #include "results_table.hpp"
 #include "search.hpp"
@@ -34,7 +35,8 @@ struct table_view
 		report_kind kind = report_kind::empty_groups;
 		int days = 0;
 		std::string title{};
-		report_query query{};
+		report_query query{};// as built: its attributes are always requested
+		std::vector<std::string> columns{};// shown: the query's, as the user changed them
 		report_context context{};
 	};
 	std::optional<report_run> report{};
@@ -62,15 +64,12 @@ struct table_view
 	std::shared_ptr<slint::VectorModel<ReportItem>> report_model = std::make_shared<slint::VectorModel<ReportItem>>();
 
 	// The columns shown: the report's, else the user's.
-	[[nodiscard]] auto shown() -> std::vector<std::string> & { return report ? report->query.columns : columns; }
-	[[nodiscard]] auto shown() const -> const std::vector<std::string> &
-	{
-		return report ? report->query.columns : columns;
-	}
+	[[nodiscard]] auto shown() -> std::vector<std::string> & { return report ? report->columns : columns; }
+	[[nodiscard]] auto shown() const -> const std::vector<std::string> & { return report ? report->columns : columns; }
 	// The attributes a search of the results asks for.
 	[[nodiscard]] auto requested() const -> std::vector<std::string>
 	{
-		return report ? report->query.attributes : columns;
+		return report ? report_request(report->query, report->columns) : columns;
 	}
 };
 

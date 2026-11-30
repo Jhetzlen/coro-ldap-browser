@@ -18,11 +18,23 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace browser::detail {
 
 inline auto to_string(const slint::SharedString &s) -> std::string { return std::string(std::string_view(s)); }
+
+// The search scope of a UI index: 0 base, 1 one level, 2 subtree.
+constexpr auto scope_of(int index) -> ldap::search_scope
+{
+	constexpr ldap::search_scope scopes[] = {
+		ldap::search_scope::base_object,
+		ldap::search_scope::single_level,
+		ldap::search_scope::whole_subtree,
+	};
+	return scopes[std::clamp(index, 0, 2)];
+}
 
 // "~/x" under the home directory.
 inline auto expand_home(std::string path) -> std::string
@@ -303,6 +315,21 @@ struct app::tab
 
 inline auto app::unsaved(const tab &t) -> bool { return t.editing && t.edit && !t.applying && t.edit->dirty(); }
 
+inline auto app::results_page(const tab &t, bool next, std::vector<std::string> columns)
+{
+	return [r = t.results, next, stop = t.query_stop.get_token(), columns = std::move(columns)](
+			 std::unique_ptr<session> &s) {
+		return s->quick_search(r.base,
+		  detail::scope_of(r.scope),
+		  r.text,
+		  static_cast<match_mode>(r.mode),
+		  stop,
+		  search_size_limit,
+		  next && r.next ? &*r.next : nullptr,
+		  columns);
+	};
+}
+
 namespace detail {
 	// What a tab's work returns, a task's value when it is a coroutine.
 	template<class Work, class Made = std::invoke_result_t<Work &, std::unique_ptr<session> &>> struct work_value
@@ -358,5 +385,33 @@ template<class Work, class Done> void app::run(const std::shared_ptr<tab> &t, Wo
 	  });
 }
 
+template<class Work, class Done> void app::run_secret(Work work, Done done)
+{
+	++secret_jobs_;
+	secrets_worker_.post([this, work = std::move(work), done = std::move(done)]() mutable {
+		if constexpr (std::is_void_v<std::invoke_result_t<Work &, secret_store &>>) {
+			work(*secrets_);
+			slint::invoke_from_event_loop([this, done]() mutable {
+				--secret_jobs_;
+				done();
+			});
+		} else {
+			auto r = work(*secrets_);
+			slint::invoke_from_event_loop([this, r = std::move(r), done]() mutable {
+				--secret_jobs_;
+				done(std::move(r));
+			});
+		}
+	});
+}
+
+template<class F, class When> auto app::with_active(F f, When when)
+{
+	return [this, f = std::move(f), when = std::move(when)](auto... args) {
+		if (auto t = active(); t && when(*t)) {
+			f(t, args...);
+		}
+	};
+}
 
 }// namespace browser

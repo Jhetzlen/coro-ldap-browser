@@ -46,11 +46,8 @@ void app::connect_account_callbacks()
 {
 	const auto &a = ui_->global<Account>();
 	const auto with_account = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active(); t && t->account && t->account->state.applies && !t->account_busy) {
-				f(t, args...);
-			}
-		};
+		return with_active(
+		  std::move(f), [](const tab &t) { return t.account && t.account->state.applies && !t.account_busy; });
 	};
 	a.on_unlock(with_account([this](const auto &t) { run_account_change(t, account_action::unlock, unlock_change()); }));
 	a.on_set_disabled(with_account([this](const auto &t, bool disabled) {
@@ -282,8 +279,7 @@ void app::submit_account_password(const std::shared_ptr<tab> &t)
 		  refresh_account_entry(t);
 		  if (own) {
 			  t->password = password;// the tab's reconnects and live feed
-			  const auto saved = std::ranges::find(profiles_, t->title, &profile::name);
-			  if (saved != profiles_.end() && saved->remember_password) {
+			  if (const profile *saved = saved_profile(*t); saved != nullptr && saved->remember_password) {
 				  saved_password_ = password;
 				  a.set_offer_save(true);// asked first
 				  return;

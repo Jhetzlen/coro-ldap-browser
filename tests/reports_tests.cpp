@@ -1,4 +1,5 @@
 #include "ad_account.hpp"
+#include "app_report_request.hpp"
 #include "reports.hpp"
 
 #include "jhetz/ldap/ad/filetime.hpp"
@@ -196,4 +197,43 @@ TEST_CASE("password policies: parsed, and the default one found")
 	CHECK(default_policy(two) == &two[1]);
 	const std::vector<password_policy> none{ { .dn = "cn=a,dc=x", .max_age = 1 }, { .dn = "cn=b,dc=x", .max_age = 2 } };
 	CHECK(default_policy(none) == nullptr);
+}
+
+TEST_CASE("a report's search keeps what its post-filter reads, whatever the columns")
+{
+	report_context context{ .now = now, .policies = { { .dn = "cn=default,ou=policies,dc=example,dc=org", .max_age = 90 * 86400 } } };
+	const std::pair<report_kind, std::vector<std::string>> needs[] = {
+		{ report_kind::ad_locked_out, { "msDS-User-Account-Control-Computed" } },
+		{ report_kind::ad_password_expiring, { "msDS-UserPasswordExpiryTimeComputed" } },
+		{ report_kind::ppolicy_password_expiring, { "pwdChangedTime", "pwdPolicySubentry" } },
+	};
+	for (const auto &[kind, attributes] : needs) {
+		const auto q = build_report(kind, 14, context).value();
+		REQUIRE(q.post_filter);
+		// The columns as built, then each one removed, then all removed and one added.
+		std::vector<std::vector<std::string>> layouts{ q.columns };
+		for (std::size_t i = 0; i < q.columns.size(); ++i) {
+			auto shown = q.columns;
+			shown.erase(shown.begin() + static_cast<std::ptrdiff_t>(i));
+			layouts.push_back(std::move(shown));
+		}
+		layouts.push_back({ "mail" });
+		for (const auto &shown : layouts) {
+			const auto requested = report_request(q, shown);
+			for (const auto &a : attributes) {
+				CHECK(std::ranges::contains(requested, a));
+			}
+			for (const auto &a : q.attributes) {
+				CHECK(std::ranges::contains(requested, a));
+			}
+			// A computed column is not an attribute to ask for.
+			CHECK_FALSE(std::ranges::contains(requested, std::string(password_expires_column)));
+		}
+		CHECK(std::ranges::contains(report_request(q, { "mail" }), std::string("mail")));
+		// Added once, in any case.
+		auto twice = q.columns;
+		twice.push_back("MAIL");
+		twice.push_back("mail");
+		CHECK(std::ranges::count_if(report_request(q, twice), [](const std::string &a) { return text::iequals(a, "mail"); }) == 1);
+	}
 }

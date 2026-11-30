@@ -89,8 +89,9 @@ namespace {
 		  std::ranges::count_if(word, [](char c) { return (static_cast<unsigned char>(c) & 0xC0U) != 0x80U; }));
 	}
 
-	auto children_status(const std::string &dn, std::size_t n, const page_token *next) -> std::string
+	auto children_status(const std::string &dn_text, std::size_t n, const page_token *next) -> std::string
 	{
+		const std::string dn = rdn_label(dn_text);// short: the status line is one line
 		if (next == nullptr) {
 			return n == 0 ? std::format("No children under {}", dn) : std::format("{} children under {}", n, dn);
 		}
@@ -99,12 +100,6 @@ namespace {
 		}
 		return std::format("{} children under {}, more to load", next->loaded, dn);
 	}
-
-	constexpr ldap::search_scope scopes[] = {
-		ldap::search_scope::base_object,
-		ldap::search_scope::single_level,
-		ldap::search_scope::whole_subtree,
-	};
 
 }// namespace
 
@@ -123,8 +118,6 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	b.set_windows(on_windows);
 	push_profiles();
 
-	b.on_connection_selected([this](int i) { activate(static_cast<std::size_t>(i)); });
-	b.on_connection_closed([this](int i) { close_tab(static_cast<std::size_t>(i)); });
 	b.on_disconnect_requested([this](int i) { close_tab(static_cast<std::size_t>(i), true); });
 	b.on_welcome_requested([this] { show_welcome(); });
 	b.on_sidebar_selected([this](int row) { sidebar_selected(row); });
@@ -160,13 +153,6 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	b.on_profile_opened([this](int i) { open_profile(i); });
 	b.on_profile_deleted([this](int i) { delete_profile(i); });
 
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	b.on_toggle_node(with_active([this](const auto &t, const slint::SharedString &dn) { toggle(t, to_string(dn)); }));
 	b.on_load_more(with_active([this](const auto &t, const slint::SharedString &dn) { load_more(t, to_string(dn)); }));
 	b.on_more_results(with_active([this](const auto &t) { more_results(t); }));
@@ -587,6 +573,9 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  }
 		  t->current = *e;
 		  t->has_current = true;
+		  if (t->rights && !same_dn(t->rights->dn, dn)) {
+			  t->rights.reset();// the previous entry's; this one's are read below (load_rights)
+		  }
 		  if (t->editing) {
 			  t->edit.emplace(e->user, t->schema);
 			  attach_rights(*t);
@@ -818,64 +807,23 @@ void app::search(bool typed)
 	for (const auto &w : words) {
 		letters += fold_length(w);
 	}
-	t->query_stop.request_stop();
-	t->query_stop = {};
-	const int query = ++t->query;
+	const int query = new_query(*t);
 	if (typed && !raw && letters < min_search_letters) {
 		if (words.empty()) {
-			t->searched = false;
-			t->note.clear();
-			t->results.next.reset();
-			t->result_cursor = -1;
-			assign(*t->result_model, {});
-			clear_table(*t);
-			push_status(*t);
-			leave_filter(t, true);
+			clear_results(t);
 		}
 		return;
 	}
 	const std::string base = !t->scope_dn.empty() ? t->scope_dn : t->roots.empty() ? std::string() : t->roots.front();
 	t->results = { .base = base, .scope = t->scope, .text = t->search_text, .mode = t->search_mode };
-	t->table.report.reset();// a search of the user's: no longer the report
+	if (t->table.report) {
+		t->table.report.reset();// a search of the user's: no longer the report
+		push_table(*t);// its title and columns gone
+	}
 	const auto columns = t->table.requested();
-	run(
-	  t,
-	  [base,
-		scope = scopes[t->scope],
-		text = t->search_text,
-		mode = static_cast<match_mode>(t->search_mode),
-		stop = t->query_stop.get_token(),
-		columns](std::unique_ptr<session> &s) {
-		  return s->quick_search(base, scope, text, mode, stop, search_size_limit, nullptr, columns);
-	  },
-	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
-		  if (query != t->query) {
-			  return;
-		  }
-		  t->left_tab = 1;
-		  t->searched = true;
-		  t->result_cursor = -1;
-		  if (!hits) {
-			  if (hits.error().code == ldap::cond::canceled) {
-				  return;
-			  }
-			  assign(*t->result_model, {});
-			  clear_table(*t);
-			  t->note.clear();
-			  t->results.next.reset();
-			  push_status(*t);
-			  leave_filter(t, true);
-			  fail(*t, hits.error());
-			  return;
-		  }
-		  prepare_hits(*t, hits->entries, columns);
-		  t->note = hits->note;
-		  t->results.next = hits->next;
-		  set_status(*t,
-			hits->entries.empty() ? std::string("No results") : std::format("{} entries found", hits->entries.size()));
-		  push_results(*t, hits->entries, false);
-		  filter_results(t, hits->entries, false);
-	  });
+	run(t, results_page(*t, false, columns), [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
+		show_query_results(t, query, std::move(hits), columns);
+	});
 }
 
 void app::more_results(const std::shared_ptr<tab> &t)
@@ -889,16 +837,7 @@ void app::more_results(const std::shared_ptr<tab> &t)
 	const auto columns = t->table.requested();
 	run(
 	  t,
-	  [r = t->results, stop = t->query_stop.get_token(), columns](std::unique_ptr<session> &s) {
-		  return s->quick_search(r.base,
-			scopes[r.scope],
-			r.text,
-			static_cast<match_mode>(r.mode),
-			stop,
-			search_size_limit,
-			&*r.next,
-			columns);
-	  },
+	  results_page(*t, true, columns),
 	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
 		  if (query != t->query) {
 			  return;
@@ -1025,6 +964,7 @@ void app::close_tab_now(const std::shared_ptr<tab> &closing)
 	compare_lost(closing);
 	if (tabs_.empty()) {
 		active_ = -1;
+		ui_->global<Browser>().set_status("");// the closed tab's last message
 		refresh_tabs();
 		if (browsing) {
 			show_welcome();
@@ -1312,32 +1252,34 @@ void app::select_profile(int index)
 		return;
 	}
 	const profile &p = profiles_[static_cast<std::size_t>(index)];
-	fill_form(p.params, p.name);
+	const int generation = fill_saved_form(index, p.params);
+	if (!p.remember_password) {
+		return;
+	}
+	run_secret([id = secret_for(p.params)](secret_store &s) { return s.load(id); },
+	  [this, generation](std::expected<std::optional<std::string>, std::string> password) {
+		  if (generation != form_generation_) {
+			  return;
+		  }
+		  const auto &b = ui_->global<Browser>();
+		  if (!password) {
+			  b.set_form_message(
+				slint::SharedString(std::format("The saved password is not available: {}", password.error())));
+		  } else if (*password) {
+			  b.set_form_password(slint::SharedString(**password));
+		  }
+	  });
+}
+
+auto app::fill_saved_form(int index, const connect_params &params) -> int
+{
+	const profile &p = profiles_[static_cast<std::size_t>(index)];
+	fill_form(params, p.name);
 	const auto &b = ui_->global<Browser>();
 	b.set_profile_index(index);
 	b.set_form_save(true);
 	b.set_form_remember_password(p.remember_password);
-	const int generation = ++form_generation_;
-	if (!p.remember_password) {
-		return;
-	}
-	++secret_jobs_;
-	secrets_worker_.post([this, id = secret_for(p.params), generation] {
-		auto password = secrets_->load(id);
-		slint::invoke_from_event_loop([this, password = std::move(password), generation] {
-			--secret_jobs_;
-			if (generation != form_generation_) {
-				return;
-			}
-			const auto &b = ui_->global<Browser>();
-			if (!password) {
-				b.set_form_message(
-				  slint::SharedString(std::format("The saved password is not available: {}", password.error())));
-			} else if (*password) {
-				b.set_form_password(slint::SharedString(**password));
-			}
-		});
-	});
+	return ++form_generation_;
 }
 
 void app::delete_profile(int index)
@@ -1358,11 +1300,7 @@ void app::delete_profile(int index)
 	}
 	push_profiles();
 	if (gone.remember_password) {
-		++secret_jobs_;
-		secrets_worker_.post([this, id = secret_for(gone.params)] {
-			(void)secrets_->erase(id);
-			slint::invoke_from_event_loop([this] { --secret_jobs_; });
-		});
+		run_secret([id = secret_for(gone.params)](secret_store &s) { (void)s.erase(id); }, [] {});
 	}
 }
 
@@ -1425,22 +1363,22 @@ auto app::store_profile(const std::string &previous,
 	if (!store && !stale) {
 		return {};
 	}
-	++secret_jobs_;
-	secrets_worker_.post([this, id, password = p.password, store, stale, secret_failed = std::move(secret_failed)] {
-		std::expected<void, std::string> done{};
-		if (stale) {
-			(void)secrets_->erase(*stale);
-		}
-		if (store) {
-			done = secrets_->store(id, password);
-		}
-		slint::invoke_from_event_loop([this, done = std::move(done), secret_failed] {
-			--secret_jobs_;
-			if (!done && secret_failed) {
-				secret_failed(done.error());
-			}
-		});
-	});
+	run_secret(
+	  [id, password = p.password, store, stale](secret_store &s) {
+		  std::expected<void, std::string> done{};
+		  if (stale) {
+			  (void)s.erase(*stale);
+		  }
+		  if (store) {
+			  done = s.store(id, password);
+		  }
+		  return done;
+	  },
+	  [secret_failed = std::move(secret_failed)](std::expected<void, std::string> done) {
+		  if (!done && secret_failed) {
+			  secret_failed(done.error());
+		  }
+	  });
 	return {};
 }
 
@@ -1557,25 +1495,21 @@ void app::reconnect(int index)
 		return;
 	}
 	const int generation = ++form_generation_;
-	++secret_jobs_;
-	secrets_worker_.post([this, id = secret_for(p.params), index, generation] {
-		auto password = secrets_->load(id);
-		slint::invoke_from_event_loop([this, password = std::move(password), index, generation] {
-			--secret_jobs_;
-			if (generation != form_generation_ || connecting_) {
-				return;
-			}
-			if (!password || !*password) {
-				open_profile(index);
-				if (!password) {
-					ui_->global<Browser>().set_form_message(
-					  slint::SharedString(std::format("The saved password is not available: {}", password.error())));
-				}
-				return;
-			}
-			connect_saved(index, std::move(**password));
-		});
-	});
+	run_secret([id = secret_for(p.params)](secret_store &s) { return s.load(id); },
+	  [this, index, generation](std::expected<std::optional<std::string>, std::string> password) {
+		  if (generation != form_generation_ || connecting_) {
+			  return;
+		  }
+		  if (!password || !*password) {
+			  open_profile(index);
+			  if (!password) {
+				  ui_->global<Browser>().set_form_message(
+					slint::SharedString(std::format("The saved password is not available: {}", password.error())));
+			  }
+			  return;
+		  }
+		  connect_saved(index, std::move(**password));
+	  });
 }
 
 void app::connect_saved(int index, std::string password)
@@ -1583,15 +1517,9 @@ void app::connect_saved(int index, std::string password)
 	if (index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
 		return;
 	}
-	const profile &p = profiles_[static_cast<std::size_t>(index)];
-	auto params = p.params;
+	auto params = profiles_[static_cast<std::size_t>(index)].params;
 	params.password = std::move(password);
-	++form_generation_;
-	fill_form(params, p.name);
-	const auto &b = ui_->global<Browser>();
-	b.set_profile_index(index);
-	b.set_form_save(true);
-	b.set_form_remember_password(p.remember_password);
+	(void)fill_saved_form(index, params);
 	reconnecting_ = true;
 	submit();
 	if (!connecting_) {
@@ -1606,18 +1534,13 @@ void app::connect_saved(int index, std::string password)
 
 void app::load_certificates()
 {
-	++secret_jobs_;
-	secrets_worker_.post([this] {
-		auto stores = trust_stores();
-		auto certificates = client_certificates();
-		slint::invoke_from_event_loop([this, stores = std::move(stores), certificates = std::move(certificates)] {
-			--secret_jobs_;
-			trust_stores_ = stores;
-			client_certificates_ = certificates;
-			certificates_loaded_ = true;
-			push_certificate_choices();
-		});
-	});
+	run_secret([](secret_store & /*unused*/) { return std::pair{ trust_stores(), client_certificates() }; },
+	  [this](std::pair<std::vector<trust_store>, std::vector<client_certificate>> found) {
+		  trust_stores_ = std::move(found.first);
+		  client_certificates_ = std::move(found.second);
+		  certificates_loaded_ = true;
+		  push_certificate_choices();
+	  });
 }
 
 void app::push_certificate_choices()
@@ -1743,8 +1666,8 @@ void app::upgrade_tls(const std::shared_ptr<tab> &t)
 		  // A saved connection stays encrypted next time; a remembered
 		  // password follows the new address.
 		  bool saved = false;
-		  if (const auto it = std::ranges::find(profiles_, t->title, &profile::name); it != profiles_.end()) {
-			  auto stored = store_profile(t->title, *used, t->title, it->remember_password, {});
+		  if (const profile *saved_as = saved_profile(*t)) {
+			  auto stored = store_profile(t->title, *used, t->title, saved_as->remember_password, {});
 			  saved = stored.has_value();
 		  }
 		  set_status(*t, std::format("Connection encrypted with {}{}", how, saved ? "; the saved connection now uses it" : ""));

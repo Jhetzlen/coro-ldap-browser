@@ -48,13 +48,6 @@ namespace {
 void app::connect_membership_callbacks()
 {
 	const auto &m = ui_->global<Membership>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	m.on_add_clicked(with_active([this](const auto &t) { open_membership_picker(t); }));
 	m.on_remove_clicked(with_active([this](const auto &t, const slint::SharedString &dn, const slint::SharedString &title) {
 		open_membership_removal(t, to_string(dn), to_string(title));

@@ -1,13 +1,12 @@
 // LDIF and CSV export, LDIF import with a preview, a dry run and per-record results.
 #include "app.hpp"
 #include "app_detail.hpp"
+#include "file_io.hpp"
 
 #include <charconv>
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <fstream>
-#include <iterator>
 #include <set>
 #include <span>
 
@@ -19,29 +18,6 @@ namespace {
 	using detail::to_string;
 
 	constexpr std::uintmax_t max_import_size = 64U << 20U;
-
-	auto read_bytes(const std::filesystem::path &path) -> std::optional<std::string>
-	{
-		std::error_code ec;
-		const auto size = std::filesystem::file_size(path, ec);
-		if (ec || size > max_import_size) {
-			return std::nullopt;
-		}
-		std::ifstream in(path, std::ios::binary);
-		if (!in) {
-			return std::nullopt;
-		}
-		std::string bytes{ std::istreambuf_iterator<char>(in), {} };
-		return bytes;
-	}
-
-	auto write_bytes(const std::string &path, std::string_view bytes) -> bool
-	{
-		std::ofstream out(path, std::ios::binary | std::ios::trunc);
-		out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-		out.close();
-		return static_cast<bool>(out);
-	}
 
 	// file:///path, percent-decoded.
 	auto load_url(std::string_view url) -> std::optional<std::string>
@@ -64,7 +40,7 @@ namespace {
 			}
 			path.push_back(url[i]);
 		}
-		return read_bytes(path);
+		return read_file(path, max_import_size);
 	}
 
 	// A file name from an RDN's value, UTF-8 kept.
@@ -119,13 +95,6 @@ namespace {
 void app::connect_io_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
-	const auto with_active = [this](auto f) {
-		return [this, f](auto... args) {
-			if (auto t = active()) {
-				f(t, args...);
-			}
-		};
-	};
 	b.set_import_records(import_model_);
 	b.on_export_format_changed([this] {
 		const auto &b = ui_->global<Browser>();
@@ -163,7 +132,7 @@ void app::run_export(const std::shared_ptr<tab> &t)
 		}
 		const std::vector<ldap::entry> copy{ to_entry(*t->deleted->copy) };
 		const std::span<const ldap::entry> entries(copy);
-		if (!write_bytes(path, csv ? to_csv(entries) : to_ldif(entries))) {
+		if (!write_file(path, csv ? to_csv(entries) : to_ldif(entries))) {
 			b.set_dialog_error(slint::SharedString(std::format("Could not write {}", path)));
 			return;
 		}
@@ -201,7 +170,7 @@ void app::run_export(const std::shared_ptr<tab> &t)
 			  co_return std::unexpected(explain(found.error()).summary);
 		  }
 		  const std::span<const ldap::entry> entries(*found);
-		  if (!write_bytes(path, csv ? to_csv(entries) : to_ldif(entries))) {
+		  if (!write_file(path, csv ? to_csv(entries) : to_ldif(entries))) {
 			  co_return std::unexpected(std::format("Could not write {}", path));
 		  }
 		  co_return found->size();
@@ -239,7 +208,7 @@ void app::read_import(const std::shared_ptr<tab> &t)
 	run(
 	  t,
 	  [path](std::unique_ptr<session> &) -> std::expected<ldif_document, std::string> {
-		  auto text = read_bytes(path);
+		  auto text = read_file(path, max_import_size);
 		  if (!text) {
 			  return std::unexpected(std::format("Cannot read {} (64 MB at most)", path));
 		  }
@@ -310,8 +279,9 @@ void app::run_import(const std::shared_ptr<tab> &t, bool dry)
 			  if (problem.empty()) {
 				  out.touched.push_back(r.dn);
 				  if (r.change == ldif_change::modrdn) {
-					  out.touched.push_back(
-						r.new_superior.empty() ? r.dn : std::format("{},{}", r.new_rdn, r.new_superior));
+					  // The new DN: under the new superior, else the same parent.
+					  const std::string parent = r.new_superior.empty() ? parent_text(r.dn) : r.new_superior;
+					  out.touched.push_back(parent.empty() ? r.new_rdn : std::format("{},{}", r.new_rdn, parent));
 				  }
 			  } else {
 				  ++out.failed;

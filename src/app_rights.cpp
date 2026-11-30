@@ -3,6 +3,7 @@
 // new-entry dialog offers and the refusals of Delete / Rename / Move.
 #include "app_detail.hpp"
 #include "rights.hpp"
+#include "text.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -13,21 +14,8 @@ namespace {
 
 	using detail::to_string;
 
-	auto lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		std::ranges::transform(out, out.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; });
-		return out;
-	}
-
-	auto joined(const std::vector<std::string> &names) -> std::string
-	{
-		std::string out;
-		for (const auto &n : names) {
-			out += out.empty() ? n : ", " + n;
-		}
-		return out;
-	}
+	using text::iequals;
+	using text::joined;
 
 	constexpr std::string_view rights_note = "Your rights don't allow";
 
@@ -124,7 +112,7 @@ auto app::new_entry_classes(const tab &t, const std::string &parent, ldap::objec
 		return creatable;// no schema read: the server's list
 	}
 	std::erase_if(names, [&creatable](const std::string &n) {
-		return std::ranges::none_of(creatable, [&n](const std::string &c) { return lower(c) == lower(n); });
+		return std::ranges::none_of(creatable, [&n](const std::string &c) { return iequals(c, n); });
 	});
 	return names;
 }
