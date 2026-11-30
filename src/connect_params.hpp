@@ -68,14 +68,6 @@ struct connect_params
 	return t == transport::start_tls || t == transport::ldaps;
 }
 
-[[nodiscard]] constexpr auto default_port(transport t) noexcept -> std::string_view
-{
-	if (t == transport::ldapi) {
-		return "";
-	}
-	return t == transport::ldaps ? "636" : "389";
-}
-
 [[nodiscard]] constexpr auto needs_password(auth_method a) noexcept -> bool
 {
 	return a == auth_method::simple || a == auth_method::scram || a == auth_method::ntlm;
