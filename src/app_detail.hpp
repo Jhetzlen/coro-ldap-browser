@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdlib>
 #include <deque>
+#include <format>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -94,6 +95,38 @@ template<class T> void patch(slint::VectorModel<T> &model, std::vector<T> rows, 
 	for (std::size_t i = common; i < new_middle; ++i) {
 		model.insert(head + i, rows[head + i]);
 	}
+}
+
+// The window's pages (Browser.page).
+constexpr int page_welcome = 0;
+constexpr int page_form = 1;
+constexpr int page_browse = 2;
+
+// SASL GSSAPI: on Windows, SSPI's Kerberos with the Windows sign-in.
+#ifdef _WIN32
+constexpr std::string_view sso_label = "Windows";
+#else
+constexpr std::string_view sso_label = "Kerberos";
+#endif
+
+// Who the connection binds as, for the header and the sidebar.
+inline auto identity(const connect_params &p) -> std::string
+{
+	switch (p.auth) {
+	case auth_method::anonymous:
+		return "anonymous";
+	case auth_method::simple:
+		return p.bind_dn;
+	case auth_method::external:
+		return "SASL EXTERNAL";
+	case auth_method::scram:
+		return std::format("{} (SCRAM-SHA-256)", p.username);
+	case auth_method::ntlm:
+		return std::format("{} (NTLM)", p.username);
+	case auth_method::gssapi:
+		return p.username.empty() ? std::string(sso_label) : std::format("{} ({})", p.username, sso_label);
+	}
+	return {};
 }
 
 }// namespace browser::detail

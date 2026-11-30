@@ -320,6 +320,8 @@ class app
 	void close_tab_now(const std::shared_ptr<tab> &t);
 	void retire(const std::shared_ptr<tab> &t);
 
+	// The form's and the sidebar's callbacks, from the constructor.
+	void connect_form_callbacks();
 	[[nodiscard]] auto read_form() const -> connect_params;
 	void reset_form();
 	void cancel_form();

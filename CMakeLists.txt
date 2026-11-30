@@ -117,7 +117,7 @@ if(BROWSER_BUILD_GUI)
     if(WIN32 AND TARGET slint_cpp AND NOT BUILD_SHARED_LIBS)
         target_link_libraries(slint_cpp INTERFACE imm32)
     endif()
-    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/app_filter.cpp src/app_membership.cpp src/app_account.cpp src/app_demo.cpp src/app_nav.cpp src/app_rights.cpp src/app_table.cpp src/app_reports.cpp src/screenshot.cpp src/win_shell.cpp)
+    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_connect.cpp src/app_reconnect.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/app_filter.cpp src/app_membership.cpp src/app_account.cpp src/app_demo.cpp src/app_nav.cpp src/app_rights.cpp src/app_table.cpp src/app_reports.cpp src/screenshot.cpp src/win_shell.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
     target_compile_options(coro-ldap-browser PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
     # Icons and fonts inside the executable: Slint's default loads them at run time from
