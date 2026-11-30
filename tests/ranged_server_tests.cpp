@@ -91,6 +91,15 @@ TEST_CASE("a large group's members and membership state see every member", "[ran
 	REQUIRE(cut);
 	CHECK(cut->note == "Showing the first 2000 rows of 3200 direct members — the rest is not listed");
 
+	// Every member read, 50 to a search: their names, none missing.
+	auto all = s.group_members(everyone, { .rows = 5000, .lookups = 5000 });
+	REQUIRE(all);
+	REQUIRE(all->rows.size() == big);
+	CHECK(all->note.empty());
+	CHECK(std::ranges::none_of(all->rows, &group_row::missing));
+	CHECK(all->rows[1].title == "User 0001");
+	CHECK(all->rows.back().kind == entry_kind::person);
+
 	auto state = s.membership_state({ everyone, few });
 	REQUIRE(state);
 	REQUIRE(state->groups.size() == 2);
@@ -105,4 +114,27 @@ TEST_CASE("AD passwords are refused before sending on an unencrypted connection"
 	REQUIRE_FALSE(reset);
 	CHECK(reset.error().code == ldap::client_errc::tls_required);
 	CHECK(explain_account_error(reset.error(), account_action::reset_password).contains("encrypted connection"));
+}
+
+TEST_CASE("AD memberships come from memberOf, a level at a time, with the primary group", "[ranged-server]")
+{
+	auto s = fake_ad();
+	auto l = s.group_memberships(user(1));
+	REQUIRE(l);
+	const auto row = [&](std::string_view cn) -> const group_row * {
+		const auto it = std::ranges::find_if(l->rows, [cn](const group_row &r) { return r.title == cn; });
+		return it == l->rows.end() ? nullptr : &*it;
+	};
+	for (const auto *direct : { "Everyone", "Few", "Domain Users" }) {
+		const auto *r = row(direct);
+		REQUIRE(r != nullptr);
+		CHECK(r->depth == 0);
+	}
+	const auto *nested = row("Nested");
+	REQUIRE(nested != nullptr);
+	CHECK(nested->depth == 1);
+	CHECK(nested->via == "Few");
+	CHECK(l->direct == 3);
+	CHECK(l->nested == 1);
+	CHECK(l->note.empty());
 }

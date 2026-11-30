@@ -1,7 +1,7 @@
 // Group membership: a group's members with nested groups expanded, and the
 // groups an entry belongs to, directly or through other groups. Cycle-safe,
 // with caps on depth, rows and lookups. No I/O: the lookups are given, as
-// coroutines.
+// coroutines, and each is asked for a whole level of the tree at once.
 #pragma once
 
 #include "model.hpp"
@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace browser {
@@ -59,18 +60,23 @@ struct group_limits
 {
 	int depth = 8;// nesting levels followed below the direct ones
 	std::size_t rows = 2000;
-	std::size_t lookups = 500;
+	std::size_t lookups = 2000;// entries read
 };
 
-// nullopt: no such entry, or not readable.
-using member_lookup = std::function<task<ldap::result<std::optional<member_info>>>(const std::string &dn)>;
-// The groups that list `dn` as a member.
-using parent_lookup = std::function<task<ldap::result<std::vector<group_ref>>>(const std::string &dn)>;
+// The entries `dns` name, by dn_key(); one left out: no such entry, or not
+// readable.
+using member_lookup =
+  std::function<task<ldap::result<std::unordered_map<std::string, member_info>>>(std::vector<std::string> dns)>;
+// For each of `dns`, in order, the groups that list it as a member.
+using parent_lookup =
+  std::function<task<ldap::result<std::vector<std::vector<group_ref>>>>(std::vector<std::string> dns)>;
 
-// Depth first, a nested group's members right under it.
+// Depth first, a nested group's members right under it; read breadth first,
+// one lookup per level.
 [[nodiscard]] auto expand_members(std::string group, member_lookup lookup, group_limits limits = {})
   -> task<ldap::result<group_listing>>;
-// Breadth first: the direct groups, then the groups those are in...
+// Breadth first: the direct groups, then the groups those are in..., one
+// lookup per level.
 [[nodiscard]] auto expand_memberships(std::string dn, parent_lookup parents, group_limits limits = {})
   -> task<ldap::result<group_listing>>;
 

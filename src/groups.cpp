@@ -11,15 +11,61 @@ namespace browser {
 
 namespace {
 
+	// The entries read so far, by dn_key(), and the ones asked for: asked
+	// but not read is missing, not asked is past the lookups cap.
+	struct member_reads
+	{
+		std::unordered_map<std::string, member_info> read{};
+		std::unordered_set<std::string> asked{};
+		std::size_t lookups = 0;
+		bool lookups_cut = false;
+
+		// Every member of `level`'s groups not read yet, in one lookup; the
+		// groups among them, for the next level.
+		auto next(const member_lookup &lookup, const std::vector<const member_info *> &level, const group_limits &limits)
+		  -> task<ldap::result<std::vector<const member_info *>>>
+		{
+			std::vector<std::string> wanted;
+			for (const auto *g : level) {
+				for (const auto &m : g->members) {
+					if (asked.contains(dn_key(m))) {
+						continue;
+					}
+					if (lookups >= limits.lookups) {
+						lookups_cut = true;
+						break;
+					}
+					asked.insert(dn_key(m));
+					++lookups;
+					wanted.push_back(m);
+				}
+			}
+			if (wanted.empty()) {
+				co_return std::vector<const member_info *>{};
+			}
+			auto found = co_await lookup(wanted);
+			if (!found) {
+				co_return std::unexpected(std::move(found.error()));
+			}
+			read.merge(*found);// node-based: the pointers below stay valid
+			std::vector<const member_info *> groups;
+			for (const auto &m : wanted) {
+				if (const auto it = read.find(dn_key(m)); it != read.end() && it->second.group) {
+					groups.push_back(&it->second);
+				}
+			}
+			co_return groups;
+		}
+	};
+
+	// Lays out what member_reads read, depth first.
 	struct member_walk
 	{
-		const member_lookup &lookup;
+		const member_reads &reads;
 		const group_limits &limits;
 		group_listing out{};
 		std::unordered_set<std::string> expanded{};
-		std::size_t lookups = 0;
 		bool rows_cut = false;
-		bool lookups_cut = false;
 		bool depth_cut = false;
 
 		auto full() -> bool
@@ -31,37 +77,29 @@ namespace {
 			return true;
 		}
 
-		auto visit(const member_info &group, int depth, std::string via) -> task<ldap::result<void>>
+		void visit(const member_info &group, int depth, const std::string &via)
 		{
 			for (const auto &m : group.members) {
 				if (full()) {
-					co_return ldap::result<void>{};
+					return;
 				}
 				group_row row{ .dn = m, .title = rdn_label(m), .kind = kind_of_dn(m), .depth = depth, .via = via };
-				std::optional<member_info> info;
-				if (lookups < limits.lookups) {
-					++lookups;
-					auto found = co_await lookup(m);
-					if (!found) {
-						co_return std::unexpected(std::move(found.error()));
-					}
-					info = std::move(*found);
-					row.missing = !info;
-				} else {
-					lookups_cut = true;
-				}
-				if (!info) {
+				const auto key = dn_key(m);
+				const auto it = reads.read.find(key);
+				if (it == reads.read.end()) {
+					row.missing = reads.asked.contains(key);
 					out.rows.push_back(std::move(row));
 					continue;
 				}
-				row.title = info->title.empty() ? row.title : info->title;
-				row.kind = info->kind;
-				row.group = info->group;
+				const member_info &info = it->second;
+				row.title = info.title.empty() ? row.title : info.title;
+				row.kind = info.kind;
+				row.group = info.group;
 				if (!row.group) {
 					out.rows.push_back(std::move(row));
 					continue;
 				}
-				if (!expanded.insert(dn_key(m)).second) {
+				if (!expanded.insert(key).second) {
 					row.repeated = true;
 					out.rows.push_back(std::move(row));
 					continue;
@@ -69,22 +107,18 @@ namespace {
 				const std::string title = row.title;
 				out.rows.push_back(std::move(row));
 				if (depth >= limits.depth) {
-					depth_cut = depth_cut || !info->members.empty() || !info->unresolved.empty();
+					depth_cut = depth_cut || !info.members.empty() || !info.unresolved.empty();
 					continue;
 				}
-				auto done = co_await visit(*info, depth + 1, title);
-				if (!done) {
-					co_return std::move(done);
-				}
+				visit(info, depth + 1, title);
 			}
 			for (const auto &uid : group.unresolved) {
 				if (full()) {
-					co_return ldap::result<void>{};
+					return;
 				}
 				out.rows.push_back(
 				  { .title = uid, .kind = entry_kind::person, .depth = depth, .via = via, .missing = true });
 			}
-			co_return ldap::result<void>{};
 		}
 	};
 
@@ -117,22 +151,32 @@ namespace {
 
 auto expand_members(std::string group, member_lookup lookup, group_limits limits) -> task<ldap::result<group_listing>>
 {
-	auto root = co_await lookup(group);
-	if (!root) {
-		co_return std::unexpected(std::move(root.error()));
+	const auto key = dn_key(group);
+	auto found = co_await lookup({ group });
+	if (!found) {
+		co_return std::unexpected(std::move(found.error()));
 	}
-	member_walk walk{ .lookup = lookup, .limits = limits };
-	if (!*root) {
-		co_return std::move(walk.out);
+	const auto top = found->find(key);
+	if (top == found->end()) {
+		co_return group_listing{};
 	}
-	walk.expanded.insert(dn_key(group));
-	auto done = co_await walk.visit(**root, 0, {});
-	if (!done) {
-		co_return std::unexpected(std::move(done.error()));
+	member_reads reads;
+	reads.asked.insert(key);
+	const member_info &root = reads.read.emplace(key, std::move(top->second)).first->second;
+	std::vector<const member_info *> level{ &root };
+	for (int depth = 0; !level.empty() && depth <= limits.depth; ++depth) {
+		auto groups = co_await reads.next(lookup, level, limits);
+		if (!groups) {
+			co_return std::unexpected(std::move(groups.error()));
+		}
+		level = std::move(*groups);
 	}
-	walk.out.note = note_for(walk.rows_cut, walk.lookups_cut, walk.depth_cut, limits);
+	member_walk walk{ .reads = reads, .limits = limits };
+	walk.expanded.insert(key);
+	walk.visit(root, 0, {});
+	walk.out.note = note_for(walk.rows_cut, reads.lookups_cut, walk.depth_cut, limits);
 	count(walk.out);
-	if (const auto all = (*root)->members.size() + (*root)->unresolved.size(); walk.rows_cut && all > walk.out.direct) {
+	if (const auto all = root.members.size() + root.unresolved.size(); walk.rows_cut && all > walk.out.direct) {
 		walk.out.note = std::format("Showing the first {} rows of {} direct members — the rest is not listed", limits.rows, all);
 	}
 	co_return std::move(walk.out);
@@ -151,18 +195,26 @@ auto expand_memberships(std::string dn, parent_lookup parents, group_limits limi
 			out.note = note_for(false, false, true, limits);
 			break;
 		}
-		std::vector<std::pair<std::string, std::string>> next;
-		for (const auto &[node, via] : frontier) {
-			if (lookups >= limits.lookups) {
-				lookups_cut = true;
+		if (lookups + frontier.size() > limits.lookups) {
+			frontier.resize(limits.lookups - lookups);
+			lookups_cut = true;
+			if (frontier.empty()) {
 				break;
 			}
-			++lookups;
-			auto found = co_await parents(node);
-			if (!found) {
-				co_return std::unexpected(std::move(found.error()));
-			}
-			for (auto &g : *found) {
+		}
+		lookups += frontier.size();
+		std::vector<std::string> nodes;
+		for (const auto &f : frontier) {
+			nodes.push_back(f.first);
+		}
+		auto found = co_await parents(std::move(nodes));
+		if (!found) {
+			co_return std::unexpected(std::move(found.error()));
+		}
+		std::vector<std::pair<std::string, std::string>> next;
+		for (std::size_t i = 0; i < frontier.size() && i < found->size(); ++i) {
+			const auto &via = frontier[i].second;
+			for (auto &g : (*found)[i]) {
 				if (!seen.insert(dn_key(g.dn)).second) {
 					continue;
 				}

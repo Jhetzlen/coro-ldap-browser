@@ -7,13 +7,6 @@
 
 namespace browser {
 
-namespace {
-
-	// Refused by the server (no such entry, access): not a failure of the whole read.
-	auto unreadable(const ldap::error &e) -> bool { return e.code.category() == ldap::result_category(); }
-
-}// namespace
-
 auto session::pick_entries(std::string text, bool groups_only, std::stop_token stop, int size_limit)
   -> task<ldap::result<search_hits>>
 {
@@ -53,30 +46,21 @@ auto session::membership_state(std::vector<std::string> groups, std::vector<memb
   -> task<ldap::result<membership_context>>
 {
 	membership_context out;
+	std::vector<std::string> attributes{ "objectClass", "cn", "displayName", "member", "uniqueMember", "memberUid" };
+	if (active_directory()) {
+		attributes.emplace_back("primaryGroupToken");
+	}
+	auto read = co_await read_entries(groups, std::move(attributes));
+	if (!read) {
+		co_return std::unexpected(std::move(read.error()));
+	}
 	for (auto &g : groups) {
 		group_state state{ .dn = g, .title = rdn_label(g) };
-		auto base = ldap::dn::parse(g);
-		if (!base) {
-			state.found = false;
-			out.groups.push_back(std::move(state));
-			continue;
-		}
-		std::vector<std::string> attributes{
-			"objectClass", "cn", "displayName", "member", "uniqueMember", "memberUid"
-		};
-		if (active_directory()) {
-			attributes.emplace_back("primaryGroupToken");
-		}
-		auto found = co_await read_one(*base, std::move(attributes));
-		if (!found) {
-			if (!unreadable(found.error())) {
-				co_return std::unexpected(std::move(found.error()));
-			}
-			state.found = false;
-		} else if (!*found) {
+		const auto found = read->find(dn_key(g));
+		if (found == read->end()) {
 			state.found = false;
 		} else {
-			auto &e = **found;
+			auto &e = found->second;
 			if (auto done = co_await complete_ranges(e); !done) {
 				co_return std::unexpected(std::move(done.error()));
 			}
@@ -89,19 +73,24 @@ auto session::membership_state(std::vector<std::string> groups, std::vector<memb
 		}
 		out.groups.push_back(std::move(state));
 	}
+	std::vector<std::string> subject_dns;
+	for (const auto &s : subjects) {
+		if (!s.dn.empty()) {
+			subject_dns.push_back(s.dn);
+		}
+	}
+	std::vector<std::string> subject_attributes{ "objectClass", "cn", "displayName", "uid" };
+	if (active_directory()) {
+		subject_attributes.emplace_back("primaryGroupID");
+	}
+	auto people = co_await read_entries(std::move(subject_dns), std::move(subject_attributes));
+	if (!people) {
+		co_return std::unexpected(std::move(people.error()));
+	}
 	for (auto &s : subjects) {
-		auto base = ldap::dn::parse(s.dn);
-		if (!s.dn.empty() && base) {
-			std::vector<std::string> attributes{ "objectClass", "cn", "displayName", "uid" };
-			if (active_directory()) {
-				attributes.emplace_back("primaryGroupID");
-			}
-			auto found = co_await read_one(*base, std::move(attributes));
-			if (!found && !unreadable(found.error())) {
-				co_return std::unexpected(std::move(found.error()));
-			}
-			if (found && *found) {
-				const auto &e = **found;
+		if (!s.dn.empty()) {
+			if (const auto found = people->find(dn_key(s.dn)); found != people->end()) {
+				const auto &e = found->second;
 				if (s.title.empty()) {
 					s.title = display_name(e);
 				}

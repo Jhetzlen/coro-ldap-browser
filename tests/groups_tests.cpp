@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <map>
+#include <unordered_map>
 
 using namespace browser;
 
@@ -19,24 +20,36 @@ const std::map<std::string, std::vector<std::string>> directory{
 	{ "cn=c", { "cn=a", "uid=x" } },// back to the top: a cycle
 };
 
-auto lookup(const std::string &dn) -> task<ldap::result<std::optional<member_info>>>
+// Every lookup's size: each level is asked for at once.
+std::vector<std::size_t> asked;
+
+auto lookup(std::vector<std::string> dns) -> task<ldap::result<std::unordered_map<std::string, member_info>>>
 {
-	if (dn == "uid=gone") {
-		co_return std::optional<member_info>{};
+	asked.push_back(dns.size());
+	std::unordered_map<std::string, member_info> out;
+	for (const auto &dn : dns) {
+		if (dn == "uid=gone") {
+			continue;
+		}
+		const auto it = directory.find(dn);
+		out.emplace(dn_key(dn),
+		  it == directory.end()
+			? member_info{ .title = dn.substr(4), .kind = entry_kind::person }
+			: member_info{ .title = dn.substr(3), .kind = entry_kind::group, .group = true, .members = it->second });
 	}
-	const auto it = directory.find(dn);
-	if (it == directory.end()) {
-		co_return member_info{ .title = dn.substr(4), .kind = entry_kind::person };
-	}
-	co_return member_info{ .title = dn.substr(3), .kind = entry_kind::group, .group = true, .members = it->second };
+	co_return out;
 }
 
-auto parents(const std::string &dn) -> task<ldap::result<std::vector<group_ref>>>
+auto parents(std::vector<std::string> dns) -> task<ldap::result<std::vector<std::vector<group_ref>>>>
 {
-	std::vector<group_ref> out;
-	for (const auto &[group, members] : directory) {
-		if (std::ranges::find(members, dn) != members.end()) {
-			out.push_back({ .dn = group, .title = group.substr(3) });
+	asked.push_back(dns.size());
+	std::vector<std::vector<group_ref>> out;
+	for (const auto &dn : dns) {
+		auto &row = out.emplace_back();
+		for (const auto &[group, members] : directory) {
+			if (std::ranges::find(members, dn) != members.end()) {
+				row.push_back({ .dn = group, .title = group.substr(3) });
+			}
 		}
 	}
 	co_return out;
@@ -58,8 +71,11 @@ auto find_row(const group_listing &l, std::string_view dn) -> const group_row *
 
 TEST_CASE("nested members are expanded once, a cycle stops")
 {
+	asked.clear();
 	auto l = block_on([] { return expand_members("cn=a", lookup); });
 	REQUIRE(l);
+	// cn=a, then its two members, then cn=b's (uid=x read already), then cn=c's (all read).
+	CHECK(asked == std::vector<std::size_t>{ 1, 2, 2 });
 	REQUIRE(l->rows.size() == 6);
 	CHECK(l->rows[0].dn == "cn=b");
 	CHECK(l->rows[0].depth == 0);
