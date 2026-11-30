@@ -453,3 +453,11 @@ TEST_CASE("quick search is abandoned once stopped")
 	CHECK(stopped.error().code == ldap::cond::canceled);
 	CHECK(s->quick_search("dc=example,dc=org", ldap::search_scope::whole_subtree, "michel", match_mode::contains));
 }
+
+TEST_CASE("a limited result's note counts what the caller shows")
+{
+	const search_hits hits{ .note = "Showing the first 200 results — refine your search", .limited = true };
+	CHECK(hits.note_for(12) == "Showing the first 12 results — refine your search");
+	const search_hits partial{ .note = "2 search references not followed" };
+	CHECK(partial.note_for(5) == "2 search references not followed");
+}

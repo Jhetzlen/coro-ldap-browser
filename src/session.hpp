@@ -58,6 +58,10 @@ struct search_hits
 	bool limited = false;
 	// Where the next page starts, when the server pages the results.
 	std::optional<page_token> next{};
+
+	// `note` for a list that shows `shown` entries: a caller that drops some
+	// (a report's post-filter) counts what it kept, every page so far.
+	[[nodiscard]] auto note_for(std::size_t shown) const -> std::string;
 };
 
 // The limits a search asks the server for.

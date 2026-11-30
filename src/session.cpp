@@ -770,12 +770,13 @@ auto session::run_search(std::string_view base,
 		}
 	}
 	const std::size_t before = from != nullptr ? from->loaded : 0;
-	if (!page->cookie.empty() && !hits.entries.empty()) {
+	// A page can be empty and still have a cookie (entries the identity cannot see): more may follow.
+	if (!page->cookie.empty()) {
 		hits.next = page_token{ .cookie = std::move(page->cookie), .loaded = before + hits.entries.size() };
 	}
 	if (hits.next || limit_code(found.result_code)) {
 		hits.limited = true;
-		hits.note = std::format("Showing the first {} results — refine your search", before + hits.entries.size());
+		hits.note = hits.note_for(before + hits.entries.size());
 	} else if (!found.is_success()) {
 		hits.note = std::format("Partial result: {}", found.code().message());
 		if (!found.diagnostic_message.empty()) {
@@ -785,6 +786,11 @@ auto session::run_search(std::string_view base,
 		hits.note = std::format("{} search references not followed", found.references.size());
 	}
 	co_return hits;
+}
+
+auto search_hits::note_for(std::size_t shown) const -> std::string
+{
+	return limited ? std::format("Showing the first {} results — refine your search", shown) : note;
 }
 
 auto change_guard(const entry_data &e) -> std::optional<std::pair<std::string, std::string>>
