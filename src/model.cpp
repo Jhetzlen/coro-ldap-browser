@@ -380,46 +380,6 @@ auto parent_text(std::string_view dn) -> std::string
 	return std::string(parsed->parent().to_string());
 }
 
-auto quick_filter(std::string_view text) -> std::string
-{
-	const std::size_t start = text.find_first_not_of(' ');
-	if (start == std::string_view::npos) {
-		return "(objectClass=*)";
-	}
-	text = text.substr(start, text.find_last_not_of(' ') - start + 1);
-	if (text.starts_with('(')) {
-		return std::string(text);
-	}
-	std::string value;
-	for (const char c : text) {
-		switch (c) {
-		case '*':
-			value += "\\2a";
-			break;
-		case '(':
-			value += "\\28";
-			break;
-		case ')':
-			value += "\\29";
-			break;
-		case '\\':
-			value += "\\5c";
-			break;
-		case '\0':
-			value += "\\00";
-			break;
-		default:
-			value += c;
-		}
-	}
-	std::string out = "(|";
-	for (const auto *type : { "cn", "sn", "givenName", "displayName", "uid", "mail", "ou" }) {
-		out += std::format("({}=*{}*)", type, value);
-	}
-	out += ')';
-	return out;
-}
-
 auto filter_rows(const std::vector<attribute_row> &rows, std::string_view needle) -> std::vector<attribute_row>
 {
 	std::vector<attribute_row> out;
@@ -447,26 +407,13 @@ auto dn_within(std::string_view dn, std::string_view base) -> bool
 	}
 }
 
-auto same_dn(std::string_view a, std::string_view b) -> bool
-{
-	const auto canonical = [](std::string_view text) {
-		auto parsed = ldap::dn::parse(text);
-		std::string out = parsed ? std::string(parsed->to_string()) : std::string(text);
-		for (char &c : out) {
-			if (c >= 'A' && c <= 'Z') {
-				c = static_cast<char>(c + ('a' - 'A'));
-			}
-		}
-		return out;
-	};
-	return a == b || canonical(a) == canonical(b);
-}
+auto same_dn(std::string_view a, std::string_view b) -> bool { return a == b || dn_key(a) == dn_key(b); }
 
 auto dn_key(std::string_view dn) -> std::string
 {
 	auto parsed = ldap::dn::parse(dn);
 	if (!parsed) {
-		return std::string(dn);
+		return text::ascii_lower(dn);
 	}
 	std::string out;
 	for (const auto &r : parsed->rdns()) {

@@ -1275,18 +1275,4 @@ auto explain(const ldap::error &e, bool active_directory) -> friendly_error
 	return out;
 }
 
-auto parse_scope(std::string_view text) noexcept -> ldap::search_scope
-{
-	if (text == "base") {
-		return ldap::search_scope::base_object;
-	}
-	if (text == "one") {
-		return ldap::search_scope::single_level;
-	}
-	if (text == "children") {
-		return ldap::search_scope::subordinate_subtree;
-	}
-	return ldap::search_scope::whole_subtree;
-}
-
 }// namespace browser

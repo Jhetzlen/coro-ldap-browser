@@ -12,11 +12,11 @@
 
 #include <charconv>
 #include <format>
-#include <limits>
 
 namespace browser {
 
 namespace chrono = std::chrono;
+namespace ad = ldap::ad;
 
 namespace {
 
@@ -30,41 +30,38 @@ namespace {
 		return nullptr;
 	}
 
-	auto integer(const std::pmr::string *v) -> std::optional<std::int64_t>
+	// The value as coro-ldap decodes it; nullopt when absent or not one.
+	template<class T> auto decoded(const std::pmr::string *v) -> std::optional<T>
 	{
 		if (v == nullptr) {
 			return std::nullopt;
 		}
-		std::int64_t n = 0;
-		const auto *end = v->data() + v->size();
-		const auto [p, ec] = std::from_chars(v->data(), end, n);
-		if (ec != std::errc{} || p != end) {
+		auto out = ldap::value_traits<T>::decode(*v);
+		return out ? std::optional<T>(*out) : std::nullopt;
+	}
+
+	// A FILETIME date as a time; nullopt for 0, -1 and "never" (INT64_MAX).
+	auto filetime(const std::pmr::string *v) -> std::optional<chrono::sys_seconds>
+	{
+		const auto t = decoded<ad::filetime_clock::time_point>(v);
+		if (!t || t->time_since_epoch().count() <= 0 || ad::is_never(*t)) {
 			return std::nullopt;
 		}
-		return n;
+		return chrono::floor<chrono::seconds>(ad::filetime_clock::to_sys(*t));
 	}
 
-	// A FILETIME as a time; nullopt for 0 and "never" (INT64_MAX).
-	auto filetime(std::int64_t ticks) -> std::optional<chrono::sys_seconds>
+	// A policy interval with no end: 0 or ad::forever (INT64_MIN).
+	auto endless(ad::filetime_clock::duration interval) -> bool
 	{
-		if (ticks <= 0 || ticks == std::numeric_limits<std::int64_t>::max()) {
-			return std::nullopt;
-		}
-		const ldap::ad::filetime_clock::time_point t{ ldap::ad::filetime_clock::duration{ ticks } };
-		return chrono::floor<chrono::seconds>(ldap::ad::filetime_clock::to_sys(t));
+		return interval == ad::filetime_clock::duration::zero() || interval == ad::forever;
 	}
 
-	// A policy interval with no end: 0 or INT64_MIN.
-	auto endless(std::int64_t interval) -> bool
+	auto interval(ad::filetime_clock::duration d) -> chrono::seconds
 	{
-		return interval == 0 || interval == std::numeric_limits<std::int64_t>::min();
+		return chrono::floor<chrono::seconds>(d < ad::filetime_clock::duration::zero() ? -d : d);
 	}
 
-	auto interval(std::int64_t ticks) -> chrono::seconds
-	{
-		const ldap::ad::filetime_clock::duration d{ ticks < 0 ? -ticks : ticks };
-		return chrono::floor<chrono::seconds>(d);
-	}
+	auto ticks(std::int64_t n) -> ad::filetime_clock::duration { return ad::filetime_clock::duration{ n }; }
 
 	auto has_class(const ldap::entry &e, std::string_view name) -> bool
 	{
@@ -85,27 +82,29 @@ auto account_state_of(const ldap::entry &user,
   const ad_policy &policy,
   chrono::system_clock::time_point now) -> account_state
 {
+	using enum ad::user_account_control;
 	account_state s;
 	const auto *control = first_value(user, extra, "userAccountControl");
-	const auto bits = integer(control);
+	const auto bits = decoded<ad::user_account_control>(control);
 	if (!bits || !has_class(user, "user")) {
 		return s;
 	}
 	s.applies = true;
 	s.computer = has_class(user, "computer");
-	s.control = static_cast<std::uint32_t>(*bits);
+	s.control = *bits;
 	s.control_value = std::string(*control);
-	s.disabled = (s.control & uac_account_disable) != 0;
+	s.disabled = ad::has(s.control, account_disable);
 	const auto at = chrono::floor<chrono::seconds>(now);
+	const auto lockout_duration = policy.lockout_duration.transform(ticks);
+	const auto max_password_age = policy.max_password_age.transform(ticks);
 
 	// Locked out: the computed flag when AD gave it, else lockoutTime within the duration.
-	const auto computed = integer(first_value(user, extra, computed_account_control));
-	const auto lockout_time = integer(first_value(user, extra, "lockoutTime"));
-	if (const auto since = lockout_time ? filetime(*lockout_time) : std::nullopt) {
-		if (!policy.lockout_duration || endless(*policy.lockout_duration)) {
+	const auto computed = decoded<ad::user_account_control>(first_value(user, extra, computed_account_control));
+	if (const auto since = filetime(first_value(user, extra, "lockoutTime"))) {
+		if (!lockout_duration || endless(*lockout_duration)) {
 			s.locked = true;
 		} else {
-			const auto until = *since + interval(*policy.lockout_duration);
+			const auto until = *since + interval(*lockout_duration);
 			s.locked = until > at;
 			if (s.locked) {
 				s.locked_until = until;
@@ -113,35 +112,33 @@ auto account_state_of(const ldap::entry &user,
 		}
 	}
 	if (computed) {
-		s.locked = (static_cast<std::uint32_t>(*computed) & uac_lockout) != 0;
+		s.locked = ad::has(*computed, lockout);
 		if (!s.locked) {
 			s.locked_until.reset();
 		}
 	}
 
-	const auto last_set = integer(first_value(user, extra, "pwdLastSet"));
-	s.must_change = last_set && *last_set == 0;
-	s.never_expires = (s.control & uac_dont_expire_password) != 0
-					  || (policy.max_password_age && endless(*policy.max_password_age));
+	const auto *last_set = first_value(user, extra, "pwdLastSet");
+	s.must_change = decoded<ad::filetime_clock::time_point>(last_set) == ad::pwd_must_change;
+	s.never_expires = ad::has(s.control, dont_expire_passwd) || (max_password_age && endless(*max_password_age));
 	if (!s.never_expires && !s.must_change) {
-		if (const auto expiry = integer(first_value(user, extra, computed_password_expiry))) {
-			if (*expiry == std::numeric_limits<std::int64_t>::max()) {
+		const auto *computed_expiry = first_value(user, extra, computed_password_expiry);
+		if (const auto expiry = decoded<ad::filetime_clock::time_point>(computed_expiry)) {
+			if (*expiry == ad::never) {
 				s.never_expires = true;
 			} else {
-				s.expires = filetime(*expiry);
+				s.expires = filetime(computed_expiry);
 			}
-		} else if (last_set && policy.max_password_age) {
-			if (const auto set = filetime(*last_set)) {
-				s.expires = *set + interval(*policy.max_password_age);
+		} else if (max_password_age) {
+			if (const auto set = filetime(last_set)) {
+				s.expires = *set + interval(*max_password_age);
 			}
 		}
 	}
-	s.expired = !s.must_change
-				&& ((s.expires && *s.expires <= at)
-					|| (computed && (static_cast<std::uint32_t>(*computed) & uac_password_expired) != 0));
-	if (const auto expires = integer(first_value(user, extra, "accountExpires"))) {
-		const auto when = filetime(*expires);
-		s.account_expired = when && *when <= at;
+	s.expired =
+	  !s.must_change && ((s.expires && *s.expires <= at) || (computed && ad::has(*computed, password_expired)));
+	if (const auto when = filetime(first_value(user, extra, "accountExpires"))) {
+		s.account_expired = *when <= at;
 	}
 	return s;
 }
@@ -205,9 +202,9 @@ auto domain_of(std::string_view dn) -> std::string
 	return out;
 }
 
-auto account_control_text(std::uint32_t control) -> std::string
+auto account_control_text(ad::user_account_control control) -> std::string
 {
-	return std::to_string(static_cast<std::int32_t>(control));
+	return ldap::value_traits<ad::user_account_control>::encode(control);
 }
 
 auto set_disabled_change(const account_state &s, bool disabled) -> account_change

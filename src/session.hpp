@@ -358,7 +358,4 @@ struct friendly_error
 // SASL GSSAPI for `p`; null without GSSAPI support.
 [[nodiscard]] auto gssapi_mechanism(const connect_params &p) -> std::unique_ptr<ldap::sasl_mechanism>;
 
-// "base", "one", "sub" or "children"; whole_subtree for anything else.
-[[nodiscard]] auto parse_scope(std::string_view text) noexcept -> ldap::search_scope;
-
 }// namespace browser

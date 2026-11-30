@@ -50,17 +50,6 @@ inline constexpr int max_report_days = 3650;
   -> std::vector<report_definition>;
 [[nodiscard]] auto report_info(report_kind kind) -> report_definition;
 
-// LDAP_MATCHING_RULE_BIT_AND (MS-ADTS 3.1.1.3.4.4.1).
-inline constexpr std::string_view bit_and_rule = "1.2.840.113556.1.4.803";
-// "(attribute:1.2.840.113556.1.4.803:=bits)": every bit of `bits` set.
-[[nodiscard]] auto bit_filter(std::string_view attribute, std::uint32_t bits) -> std::string;
-
-// FILETIME: 100 ns ticks since 1601-01-01 UTC.
-[[nodiscard]] auto to_filetime(std::chrono::sys_seconds t) -> std::int64_t;
-// nullopt for AD's "never" (0 and INT64_MAX) and for dates before 1970.
-[[nodiscard]] auto from_filetime(std::int64_t ticks) -> std::optional<std::chrono::sys_seconds>;
-// A decimal FILETIME as AD writes it; nullopt if it is not one.
-[[nodiscard]] auto parse_filetime(std::string_view decimal) -> std::optional<std::int64_t>;
 // GeneralizedTime in UTC, "20261127103000Z".
 [[nodiscard]] auto generalized_time(std::chrono::sys_seconds t) -> std::string;
 

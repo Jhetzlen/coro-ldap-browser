@@ -2,6 +2,8 @@
 
 #include "text.hpp"
 
+#include "jhetz/ldap/filter.hpp"
+
 #include <unicode/uchar.h>
 #include <unicode/utf8.h>
 
@@ -101,34 +103,6 @@ namespace {
 
 }// namespace
 
-auto escape_filter_value(std::string_view value) -> std::string
-{
-	std::string out;
-	out.reserve(value.size());
-	for (const char c : value) {
-		switch (c) {
-		case '*':
-			out += "\\2a";
-			break;
-		case '(':
-			out += "\\28";
-			break;
-		case ')':
-			out += "\\29";
-			break;
-		case '\\':
-			out += "\\5c";
-			break;
-		case '\0':
-			out += "\\00";
-			break;
-		default:
-			out += c;
-		}
-	}
-	return out;
-}
-
 auto split_words(std::string_view text) -> std::vector<std::string>
 {
 	std::vector<std::string> words;
@@ -163,7 +137,7 @@ auto build_quick_filter(std::string_view text,
 	}
 	std::vector<std::string> parts;
 	for (const auto &word : words) {
-		const std::string value = escape_filter_value(word);
+		const std::string value(ldap::escape_filter_value(word));
 		if (active_directory) {
 			parts.push_back(std::format("(anr={})", value));
 			continue;

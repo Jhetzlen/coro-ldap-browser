@@ -1,6 +1,8 @@
 // session's group lookups: members expanded, memberships found.
 #include "session.hpp"
 
+#include "jhetz/ldap/filter.hpp"
+
 #include <format>
 #include <unordered_map>
 #include <utility>
@@ -67,7 +69,7 @@ auto session::resolve_uids(const std::vector<std::string> &uids, member_info &in
 	for (std::size_t i = 0; i < uids.size(); i += uid_batch) {
 		std::string filter = "(|";
 		for (std::size_t k = i; k < uids.size() && k < i + uid_batch; ++k) {
-			filter += std::format("(uid={})", escape_filter_value(uids[k]));
+			filter += std::format("(uid={})", ldap::escape_filter_value(uids[k]));
 		}
 		filter += ')';
 		auto f = ldap::filter::parse(filter);
@@ -171,7 +173,7 @@ auto session::group_memberships(std::string_view dn, const group_limits &limits)
 	const std::string self_key = dn_key(dn);
 
 	if (active_directory()) {
-		const std::string value = escape_filter_value(dn);
+		const std::string value(ldap::escape_filter_value(dn));
 		auto direct = co_await find_groups(std::format("(member={})", value));
 		if (!direct) {
 			co_return std::unexpected(std::move(direct.error()));
@@ -205,11 +207,11 @@ auto session::group_memberships(std::string_view dn, const group_limits &limits)
 
 	const parent_lookup parents = [&](const std::string &node) -> task<ldap::result<std::vector<group_ref>>> {
 		if (!by_memberof) {
-			const std::string value = escape_filter_value(node);
+			const std::string value(ldap::escape_filter_value(node));
 			std::string filter = std::format("(|(member={0})(uniqueMember={0})", value);
 			if (dn_key(node) == self_key) {
 				for (const auto &u : uids) {
-					filter += std::format("(memberUid={})", escape_filter_value(u));
+					filter += std::format("(memberUid={})", ldap::escape_filter_value(u));
 				}
 			}
 			co_return co_await find_groups(filter + ')');

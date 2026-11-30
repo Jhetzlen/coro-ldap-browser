@@ -121,11 +121,6 @@ TEST_CASE("entry helpers for the card and the search box")
 	CHECK(section_of("userPassword") == section::security);
 	CHECK(section_of("pwdChangedTime") == section::security);
 	CHECK(section_of("MAIL;lang-de") == section::contact);
-	CHECK(quick_filter("  (sn=x) ") == "(sn=x)");
-	CHECK(quick_filter("") == "(objectClass=*)");
-	CHECK(quick_filter("a*(b)") == "(|(cn=*a\\2a\\28b\\29*)(sn=*a\\2a\\28b\\29*)(givenName=*a\\2a\\28b\\29*)"
-								   "(displayName=*a\\2a\\28b\\29*)(uid=*a\\2a\\28b\\29*)(mail=*a\\2a\\28b\\29*)"
-								   "(ou=*a\\2a\\28b\\29*))");
 }
 
 TEST_CASE("rdn_label unescapes the leftmost RDN")
