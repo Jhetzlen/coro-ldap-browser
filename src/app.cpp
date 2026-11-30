@@ -152,7 +152,6 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	b.on_form_submit([this] { submit(); });
 	b.on_form_cancel([this] { cancel_form(); });
 	b.on_profile_opened([this](int i) { open_profile(i); });
-	b.on_profile_deleted([this](int i) { delete_profile(i); });
 
 	b.on_toggle_node(with_active([this](const auto &t, const slint::SharedString &dn) { toggle(t, to_string(dn)); }));
 	b.on_load_more(with_active([this](const auto &t, const slint::SharedString &dn) { load_more(t, to_string(dn)); }));
