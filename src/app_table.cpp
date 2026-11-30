@@ -313,9 +313,6 @@ void app::toggle_column(const std::shared_ptr<tab> &t, const std::string &name)
 		return;
 	}
 	v.shown().push_back(name);
-	if (v.report) {
-		v.report->query.attributes.push_back(name);
-	}
 	save_table_settings(*t);
 	push_table_columns(*t);
 	push_column_choices(*t);
@@ -340,11 +337,6 @@ void app::remove_column(const std::shared_ptr<tab> &t, int index)
 		return;
 	}
 	const auto at = static_cast<std::size_t>(index);
-	if (v.report) {
-		if (const int a = index_of(v.report->query.attributes, shown[at]); a >= 0) {
-			v.report->query.attributes.erase(v.report->query.attributes.begin() + a);
-		}
-	}
 	shown.erase(shown.begin() + index);
 	for (auto &h : v.hits) {
 		if (at < h.cells.size()) {

@@ -181,6 +181,7 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 			  .days = days,
 			  .title = titled(d.title, days),
 			  .query = *answer.query,
+			  .columns = answer.query->columns,
 			  .context = std::move(ctx),
 		  };
 		  v.sort = -2;
