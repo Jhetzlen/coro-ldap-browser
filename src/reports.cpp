@@ -1,11 +1,11 @@
 #include "reports.hpp"
 
 #include "ad_account.hpp"
+#include "text.hpp"
 #include "values.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <charconv>
 #include <format>
 #include <limits>
@@ -81,13 +81,6 @@ namespace {
 	constexpr std::int64_t ticks_per_second = 10'000'000;
 	constexpr std::int64_t unix_epoch_seconds = 11'644'473'600;// 1601-01-01 to 1970-01-01
 
-	auto lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		return out;
-	}
-
 	auto first(const ldap::entry &e, std::string_view name) -> std::optional<std::string>
 	{
 		const auto *values = e.find(name);
@@ -119,8 +112,9 @@ namespace {
 	auto policy_for(const ldap::entry &e, std::span<const password_policy> policies) -> const password_policy *
 	{
 		if (const auto named = first(e, "pwdPolicySubentry")) {
-			const auto key = lower(*named);
-			const auto it = std::ranges::find_if(policies, [&key](const password_policy &p) { return lower(p.dn) == key; });
+			const auto key = text::ascii_lower(*named);
+			const auto it = std::ranges::find_if(
+			  policies, [&key](const password_policy &p) { return text::ascii_lower(p.dn) == key; });
 			return it != policies.end() ? &*it : nullptr;
 		}
 		return default_policy(policies);
@@ -208,7 +202,7 @@ auto default_policy(std::span<const password_policy> policies) -> const password
 		return policies.data();
 	}
 	for (const auto &p : policies) {
-		if (lower(p.dn).starts_with("cn=default,") || lower(p.dn) == "cn=default") {
+		if (text::ascii_lower(p.dn).starts_with("cn=default,") || text::ascii_lower(p.dn) == "cn=default") {
 			return &p;
 		}
 	}

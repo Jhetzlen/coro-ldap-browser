@@ -2,6 +2,7 @@
 
 #include "model.hpp"
 #include "session.hpp"
+#include "text.hpp"
 #include "values.hpp"
 
 #include "jhetz/ldap/ad/filetime.hpp"
@@ -18,17 +19,6 @@ namespace browser {
 namespace chrono = std::chrono;
 
 namespace {
-
-	auto lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		for (char &c : out) {
-			if (c >= 'A' && c <= 'Z') {
-				c = static_cast<char>(c + ('a' - 'A'));
-			}
-		}
-		return out;
-	}
 
 	auto first_value(const ldap::entry &a, const ldap::entry &b, std::string_view name) -> const std::pmr::string *
 	{
@@ -80,7 +70,7 @@ namespace {
 	{
 		const auto *classes = e.find("objectClass");
 		return classes != nullptr
-			   && std::ranges::any_of(*classes, [name](const auto &c) { return lower(c) == name; });
+			   && std::ranges::any_of(*classes, [name](const auto &c) { return text::iequals(c, name); });
 	}
 
 	auto replace(std::string_view attribute, std::string value) -> ldap::modify_change
@@ -200,7 +190,7 @@ auto domain_of(std::string_view dn) -> std::string
 	std::size_t first = rdns.size();
 	while (first > 0) {
 		const auto &r = rdns[first - 1];
-		if (r.avas.size() != 1 || lower(r.avas.front().type.text()) != "dc") {
+		if (r.avas.size() != 1 || text::ascii_lower(r.avas.front().type.text()) != "dc") {
 			break;
 		}
 		--first;
@@ -244,7 +234,8 @@ auto must_change_change(bool must_change) -> account_change
 
 auto is_account_class(std::span<const std::string> classes) -> bool
 {
-	return std::ranges::any_of(classes, [](const std::string &c) { return lower(c) == "user" || lower(c) == "computer"; });
+	return std::ranges::any_of(
+	  classes, [](const std::string &c) { return text::iequals(c, "user") || text::iequals(c, "computer"); });
 }
 
 auto choose_password_route(server_kind kind, bool password_modify, std::span<const std::string> classes, bool encrypted)
@@ -296,9 +287,9 @@ auto bound_to(const connect_params &p, std::string_view dn, const ldap::entry &u
 	}
 	const auto value = [&user](std::string_view attribute) {
 		const auto *v = user.find(attribute);
-		return v != nullptr && !v->empty() ? lower(v->front()) : std::string();
+		return v != nullptr && !v->empty() ? text::ascii_lower(v->front()) : std::string();
 	};
-	name = lower(name);
+	name = text::ascii_lower(name);
 	if (name.find('@') != std::string::npos) {
 		const auto upn = value("userPrincipalName");
 		if (!upn.empty() && upn == name) {

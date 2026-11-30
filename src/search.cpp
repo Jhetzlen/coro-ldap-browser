@@ -1,11 +1,12 @@
 #include "search.hpp"
 
+#include "text.hpp"
+
 #include <unicode/uchar.h>
 #include <unicode/utf8.h>
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <format>
 #include <unordered_map>
 #include <unordered_set>
@@ -13,15 +14,6 @@
 namespace browser {
 
 namespace {
-
-	auto lower_ascii(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		for (char &c : out) {
-			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-		}
-		return out;
-	}
 
 	auto is_space(char c) noexcept -> bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
 
@@ -162,9 +154,8 @@ auto build_quick_filter(std::string_view text,
   match_mode mode,
   bool active_directory) -> std::string
 {
-	const auto start = text.find_first_not_of(" \t\r\n");
-	if (start != std::string_view::npos && text[start] == '(') {
-		return std::string(text.substr(start, text.find_last_not_of(" \t\r\n") - start + 1));
+	if (const auto trimmed = text::trim(text); trimmed.starts_with('(')) {
+		return std::string(trimmed);
 	}
 	const auto words = split_words(text);
 	if (words.empty() || (attributes.empty() && !active_directory)) {
@@ -342,9 +333,9 @@ auto searchable_attributes(std::span<const std::string> attribute_types, std::si
 			continue;
 		}
 		const std::size_t n = all.size();
-		index.emplace(lower_ascii(a->oid), n);
+		index.emplace(text::ascii_lower(a->oid), n);
 		for (const auto &name : a->names) {
-			index.emplace(lower_ascii(name), n);
+			index.emplace(text::ascii_lower(name), n);
 		}
 		all.push_back(std::move(*a));
 	}
@@ -355,7 +346,7 @@ auto searchable_attributes(std::span<const std::string> attribute_types, std::si
 			if (!(at->*field).empty()) {
 				return at->*field;
 			}
-			const auto sup = index.find(lower_ascii(at->sup));
+			const auto sup = index.find(text::ascii_lower(at->sup));
 			at = at->sup.empty() || sup == index.end() ? nullptr : &all[sup->second];
 		}
 		return {};
@@ -371,20 +362,20 @@ auto searchable_attributes(std::span<const std::string> attribute_types, std::si
 			|| std::ranges::find(text_syntaxes, syntax) == text_syntaxes.end()) {
 			continue;
 		}
-		if (seen.insert(lower_ascii(a.oid)).second) {
+		if (seen.insert(text::ascii_lower(a.oid)).second) {
 			picked.push_back(a.names.front());
 		}
 	}
 	const auto rank = [](const std::string &name) {
-		const auto lowered = lower_ascii(name);
+		const auto lowered = text::ascii_lower(name);
 		const auto it =
-		  std::ranges::find_if(preferred, [&lowered](std::string_view p) { return lower_ascii(p) == lowered; });
+		  std::ranges::find_if(preferred, [&lowered](std::string_view p) { return text::ascii_lower(p) == lowered; });
 		return static_cast<std::size_t>(it - preferred.begin());
 	};
 	std::ranges::sort(picked, [&rank](const std::string &x, const std::string &y) {
 		const auto rx = rank(x);
 		const auto ry = rank(y);
-		return rx != ry ? rx < ry : lower_ascii(x) < lower_ascii(y);
+		return rx != ry ? rx < ry : text::ascii_lower(x) < text::ascii_lower(y);
 	});
 	if (picked.size() > limit) {
 		picked.resize(limit);

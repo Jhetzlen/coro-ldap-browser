@@ -1,5 +1,7 @@
 #include "rights.hpp"
 
+#include "text.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <format>
@@ -8,26 +10,9 @@ namespace browser {
 
 namespace {
 
-	auto lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		std::ranges::transform(out, out.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; });
-		return out;
-	}
-
-	auto trim(std::string_view s) -> std::string_view
-	{
-		const auto first = s.find_first_not_of(" \t\r\n");
-		if (first == std::string_view::npos) {
-			return {};
-		}
-		const auto last = s.find_last_not_of(" \t\r\n");
-		return s.substr(first, last - first + 1);
-	}
-
 	auto key_of(std::string_view name, const directory_schema *schema) -> std::string
 	{
-		return lower(schema != nullptr && !schema->empty() ? schema->canonical(name) : std::string(name));
+		return text::ascii_lower(schema != nullptr && !schema->empty() ? schema->canonical(name) : std::string(name));
 	}
 
 	auto listed(const std::vector<std::string> &names, std::string_view key, const directory_schema *schema) -> bool
@@ -48,9 +33,10 @@ namespace {
 
 	void sort_unique(std::vector<std::string> &names)
 	{
-		std::ranges::stable_sort(names, [](const std::string &a, const std::string &b) { return lower(a) < lower(b); });
+		std::ranges::stable_sort(names,
+		  [](const std::string &a, const std::string &b) { return text::ascii_lower(a) < text::ascii_lower(b); });
 		const auto [first, last] =
-		  std::ranges::unique(names, [](const std::string &a, const std::string &b) { return lower(a) == lower(b); });
+		  std::ranges::unique(names, [](const std::string &a, const std::string &b) { return text::iequals(a, b); });
 		names.erase(first, last);
 	}
 
@@ -61,8 +47,8 @@ namespace {
 		if (eq == std::string_view::npos) {
 			return {};
 		}
-		const auto type = trim(dn.substr(0, eq));
-		return type.find_first_of(",+") == std::string_view::npos ? lower(type) : std::string();
+		const auto type = text::trim(dn.substr(0, eq));
+		return type.find_first_of(",+") == std::string_view::npos ? text::ascii_lower(type) : std::string();
 	}
 
 }// namespace
@@ -87,15 +73,15 @@ auto parse_attribute_level_rights(std::string_view text) -> std::vector<std::pai
 	std::vector<std::pair<std::string, std::string>> out;
 	while (!text.empty()) {
 		const auto comma = text.find(',');
-		const auto item = trim(text.substr(0, comma));
+		const auto item = text::trim(text.substr(0, comma));
 		text = comma == std::string_view::npos ? std::string_view{} : text.substr(comma + 1);
 		const auto colon = item.find(':');
-		const auto name = trim(item.substr(0, colon));
+		const auto name = text::trim(item.substr(0, colon));
 		if (name.empty()) {
 			continue;
 		}
-		auto letters = colon == std::string_view::npos ? std::string_view{} : trim(item.substr(colon + 1));
-		if (lower(letters) == "none") {
+		auto letters = colon == std::string_view::npos ? std::string_view{} : text::trim(item.substr(colon + 1));
+		if (text::iequals(letters, "none")) {
 			letters = {};
 		}
 		out.emplace_back(std::string(name), std::string(letters));
@@ -173,7 +159,7 @@ auto rights_request_attributes(const ldap::entry &user, const directory_schema *
 	}
 	std::vector<std::string> unique;
 	for (auto &name : out) {
-		if (std::ranges::none_of(unique, [&](const std::string &u) { return lower(u) == lower(name); })) {
+		if (std::ranges::none_of(unique, [&](const std::string &u) { return text::iequals(u, name); })) {
 			unique.push_back(std::move(name));
 		}
 	}
@@ -182,8 +168,8 @@ auto rights_request_attributes(const ldap::entry &user, const directory_schema *
 
 auto rights_authz_id(std::string_view bind_dn, std::string_view who_am_i) -> std::string
 {
-	if (!trim(bind_dn).empty()) {
-		return std::format("dn:{}", trim(bind_dn));
+	if (!text::trim(bind_dn).empty()) {
+		return std::format("dn:{}", text::trim(bind_dn));
 	}
 	if (who_am_i.starts_with("dn:")) {
 		return std::string(who_am_i);
@@ -233,8 +219,9 @@ auto addable_with_rights(const entry_rights &r,
 	}
 	// No schema read: what the server rates writable.
 	for (const auto &name : r.writable) {
-		const auto key = lower(name);
-		if (key != "objectclass" && std::ranges::none_of(present, [&](const std::string &p) { return lower(p) == key; })) {
+		const auto key = text::ascii_lower(name);
+		if (key != "objectclass"
+			&& std::ranges::none_of(present, [&](const std::string &p) { return text::ascii_lower(p) == key; })) {
 			out.push_back(name);
 		}
 	}
@@ -267,7 +254,7 @@ auto may_create(const entry_rights &r, std::span<const std::string> classes) -> 
 		return r.create_children;
 	}
 	const bool any = std::ranges::any_of(classes, [&r](const std::string &c) {
-		return lower(c) != "top" && listed(r.child_classes, lower(c), nullptr);
+		return !text::iequals(c, "top") && listed(r.child_classes, text::ascii_lower(c), nullptr);
 	});
 	return any ? allowance::allowed : allowance::refused;
 }

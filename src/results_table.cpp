@@ -1,5 +1,6 @@
 #include "results_table.hpp"
 
+#include "text.hpp"
 #include "values.hpp"
 
 #include <unicode/coll.h>
@@ -23,13 +24,6 @@ struct text_collator::impl
 };
 
 namespace {
-
-	auto lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		return out;
-	}
 
 	auto collation_locale() -> std::string
 	{
@@ -272,15 +266,16 @@ auto column_choices(std::span<const std::string> shown,
 {
 	std::vector<column_choice> out;
 	std::vector<std::string> listed;
-	const std::string wanted = lower(filter);
+	const std::string wanted = text::ascii_lower(filter);
 	const auto offer = [&](const std::string &name, std::string detail, bool checked) {
-		if (out.size() >= max_column_choices || name.empty() || std::ranges::contains(listed, lower(name))) {
+		if (out.size() >= max_column_choices || name.empty()
+			|| std::ranges::contains(listed, text::ascii_lower(name))) {
 			return;
 		}
-		if (!wanted.empty() && !lower(name).contains(wanted)) {
+		if (!wanted.empty() && !text::ascii_lower(name).contains(wanted)) {
 			return;
 		}
-		listed.push_back(lower(name));
+		listed.push_back(text::ascii_lower(name));
 		out.push_back({ .name = name, .detail = std::move(detail), .checked = checked });
 	};
 	const auto hint = [schema](const std::string &name) {
@@ -290,23 +285,22 @@ auto column_choices(std::span<const std::string> shown,
 		offer(schema != nullptr ? schema->canonical(s) : s, "shown", true);
 	}
 	std::vector<std::string> sorted(seen.begin(), seen.end());
-	std::ranges::sort(sorted, [](const std::string &a, const std::string &b) { return lower(a) < lower(b); });
+	std::ranges::sort(
+	  sorted, [](const std::string &a, const std::string &b) { return text::ascii_lower(a) < text::ascii_lower(b); });
 	for (const auto &s : sorted) {
 		const auto h = hint(s);
 		offer(s, h.empty() ? std::string("in these results") : std::format("in these results · {}", h), false);
 	}
 	if (schema != nullptr) {
 		auto names = schema->attribute_names();
-		std::ranges::sort(names, [](const std::string &a, const std::string &b) { return lower(a) < lower(b); });
+		std::ranges::sort(names,
+		  [](const std::string &a, const std::string &b) { return text::ascii_lower(a) < text::ascii_lower(b); });
 		for (const auto &n : names) {
 			offer(n, hint(n), false);
 		}
 	}
-	const auto first = filter.find_first_not_of(' ');
-	const auto typed = first == std::string_view::npos
-						 ? std::string()
-						 : std::string(filter.substr(first, filter.find_last_not_of(' ') + 1 - first));
-	if (valid_column_name(typed) && !std::ranges::contains(listed, lower(typed))) {
+	const std::string typed(text::trim(filter));
+	if (valid_column_name(typed) && !std::ranges::contains(listed, text::ascii_lower(typed))) {
 		out.push_back({ .name = typed, .detail = "add as typed", .checked = false });
 	}
 	return out;

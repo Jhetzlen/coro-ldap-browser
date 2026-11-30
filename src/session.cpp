@@ -1,6 +1,7 @@
 #include "session.hpp"
 
 #include "cert_store.hpp"
+#include "text.hpp"
 
 #include "jhetz/ldap/ad/diagnostic.hpp"
 #include "jhetz/ldap/ad/ranged_values.hpp"
@@ -28,11 +29,6 @@ namespace {
 			return std::unexpected(ldap::detail::with_context(std::move(d.error()), std::format("DN \"{}\"", text)));
 		}
 		return d;
-	}
-
-	auto iequals(std::string_view a, std::string_view b) noexcept -> bool
-	{
-		return std::ranges::equal(a, b, [](char x, char y) { return (x | 0x20) == (y | 0x20); });
 	}
 
 	auto limit_code(std::int32_t code) noexcept -> bool
@@ -123,7 +119,7 @@ namespace {
 		for (const auto &e : entries) {
 			tree_child c{ .dn = std::string(e.dn), .kind = kind_of(e.find("objectClass")) };
 			if (const auto *v = e.find("hasSubordinates"); v != nullptr && !v->empty()) {
-				c.has_children = iequals(v->front(), "TRUE");
+				c.has_children = text::iequals(v->front(), "TRUE");
 			}
 			out.push_back(std::move(c));
 		}

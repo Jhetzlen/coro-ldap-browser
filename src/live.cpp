@@ -1,6 +1,7 @@
 #include "live.hpp"
 
 #include "search.hpp"
+#include "text.hpp"
 
 #include <algorithm>
 #include <format>
@@ -11,18 +12,10 @@ namespace browser {
 
 namespace {
 
-	auto lower(std::string_view s) -> std::string
+	auto by_name(const cached_attribute &a, const cached_attribute &b) -> bool
 	{
-		std::string out(s);
-		for (char &c : out) {
-			if (c >= 'A' && c <= 'Z') {
-				c = static_cast<char>(c - 'A' + 'a');
-			}
-		}
-		return out;
+		return text::ascii_lower(a.name) < text::ascii_lower(b.name);
 	}
-
-	auto by_name(const cached_attribute &a, const cached_attribute &b) -> bool { return lower(a.name) < lower(b.name); }
 
 	void sort_attributes(cached_entry &e) { std::ranges::sort(e.attributes, by_name); }
 
@@ -142,8 +135,9 @@ auto change_label(change_kind k) noexcept -> std::string_view
 
 auto cached_entry::find(std::string_view name) const -> const cached_attribute *
 {
-	const auto key = lower(name);
-	const auto it = std::ranges::find_if(attributes, [&key](const auto &a) { return lower(a.name) == key; });
+	const auto key = text::ascii_lower(name);
+	const auto it =
+	  std::ranges::find_if(attributes, [&key](const auto &a) { return text::ascii_lower(a.name) == key; });
 	return it != attributes.end() ? &*it : nullptr;
 }
 
@@ -192,7 +186,8 @@ auto diff_entries(const cached_entry &before, const cached_entry &after) -> std:
 			out.push_back({ .name = b.name, .before = b.values });
 		}
 	}
-	std::ranges::sort(out, [](const auto &x, const auto &y) { return lower(x.name) < lower(y.name); });
+	std::ranges::sort(
+	  out, [](const auto &x, const auto &y) { return text::ascii_lower(x.name) < text::ascii_lower(y.name); });
 	return out;
 }
 
@@ -323,7 +318,7 @@ void sync_tracker::set_cookie(std::optional<std::string> cookie)
 auto dirsync_tracker::apply(const ldap::entry &e) -> std::optional<live_event>
 {
 	const auto *guid = e.find("objectGUID");
-	const std::string key = guid != nullptr && !guid->empty() ? hex(guid->front()) : lower(e.dn);
+	const std::string key = guid != nullptr && !guid->empty() ? hex(guid->front()) : text::ascii_lower(e.dn);
 	const auto it = cache_.find(key);
 	if (it == cache_.end() && !base_.empty() && !dn_within(e.dn, base_)) {
 		return std::nullopt;// elsewhere in the naming context
@@ -341,7 +336,7 @@ auto dirsync_tracker::apply(const ldap::entry &e) -> std::optional<live_event>
 	}
 	auto changed = cache_entry(e);
 	std::erase_if(changed.attributes, [](const auto &a) {
-		const auto n = lower(a.name);
+		const auto n = text::ascii_lower(a.name);
 		return n == "objectguid" || n == "parentguid" || n == "instancetype";
 	});
 	if (it == cache_.end()) {
@@ -354,7 +349,7 @@ auto dirsync_tracker::apply(const ldap::entry &e) -> std::optional<live_event>
 	cached_entry merged = it->second;
 	merged.dn = changed.dn;
 	for (auto &a : changed.attributes) {
-		std::erase_if(merged.attributes, [&a](const auto &m) { return lower(m.name) == lower(a.name); });
+		std::erase_if(merged.attributes, [&a](const auto &m) { return text::iequals(m.name, a.name); });
 		if (!a.values.empty()) {
 			merged.attributes.push_back(std::move(a));
 		}
@@ -374,7 +369,7 @@ auto dirsync_tracker::vanished(std::span<const ldap::entry> present) -> std::vec
 	std::unordered_set<std::string> keys;
 	for (const auto &e : present) {
 		const auto *guid = e.find("objectGUID");
-		keys.insert(guid != nullptr && !guid->empty() ? hex(guid->front()) : lower(e.dn));
+		keys.insert(guid != nullptr && !guid->empty() ? hex(guid->front()) : text::ascii_lower(e.dn));
 	}
 	for (auto it = cache_.begin(); it != cache_.end();) {
 		if (keys.contains(it->first)) {
@@ -526,7 +521,7 @@ auto lost_memberships(const std::deque<live_event> &newest_first,
 		}
 	}
 	const auto names_deleted = [&](std::string_view attribute, std::string_view value) {
-		const auto a = lower(attribute);
+		const auto a = text::ascii_lower(attribute);
 		if (a == "memberuid") {
 			return std::ranges::find(uids, value) != uids.end();
 		}
@@ -549,7 +544,7 @@ auto lost_memberships(const std::deque<live_event> &newest_first,
 			for (const auto &v : c.before) {
 				if (names_deleted(c.name, v) && std::ranges::find(c.after, v) == c.after.end()
 					&& std::ranges::none_of(out, [&](const lost_membership &m) {
-						   return same_dn(m.group, e.dn) && lower(m.attribute) == lower(c.name) && m.value == v;
+						   return same_dn(m.group, e.dn) && text::iequals(m.attribute, c.name) && m.value == v;
 					   })) {
 					out.push_back({ .group = e.dn, .attribute = c.name, .value = v });
 				}

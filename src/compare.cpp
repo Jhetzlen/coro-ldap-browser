@@ -1,6 +1,7 @@
 #include "compare.hpp"
 
 #include "model.hpp"
+#include "text.hpp"
 
 #include "jhetz/ldap/dn.hpp"
 #include "jhetz/ldap/matching.hpp"
@@ -12,38 +13,15 @@ namespace browser {
 
 namespace {
 
-	// Attribute names, rule names and OIDs are ASCII (RFC 4512 keystring).
-	auto lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		for (char &c : out) {
-			if (c >= 'A' && c <= 'Z') {
-				c = static_cast<char>(c + ('a' - 'A'));
-			}
-		}
-		return out;
-	}
-
 	auto is_rule(std::string_view rule, std::string_view name, std::string_view oid) -> bool
 	{
-		return rule == oid || lower(rule) == lower(name);
+		return rule == oid || text::iequals(rule, name);
 	}
 
 	auto prepared(std::string_view value, const ldap::prep_options &options) -> std::string
 	{
 		auto p = ldap::prepare_string(value, options);
 		return p ? std::string(*p) : std::string(value);
-	}
-
-	auto trim(std::string_view s) -> std::string_view
-	{
-		while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) {
-			s.remove_prefix(1);
-		}
-		while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) {
-			s.remove_suffix(1);
-		}
-		return s;
 	}
 
 }// namespace
@@ -70,7 +48,7 @@ auto equality_key(std::string_view rule, std::string_view value) -> std::string
 		return dn_key(value);
 	}
 	if (is_rule(rule, "integerMatch", "2.5.13.14")) {
-		return std::string(trim(value));
+		return std::string(text::trim(value));
 	}
 	return std::string(value);
 }
@@ -81,8 +59,8 @@ auto ignore_list(std::string_view text) -> std::set<std::string>
 	std::size_t start = 0;
 	while (start <= text.size()) {
 		const auto end = std::min(text.find_first_of(", ;\t\n", start), text.size());
-		if (const auto name = trim(text.substr(start, end - start)); !name.empty()) {
-			out.insert(lower(name));
+		if (const auto name = text::trim(text.substr(start, end - start)); !name.empty()) {
+			out.insert(text::ascii_lower(name));
 		}
 		start = end + 1;
 	}
@@ -117,12 +95,12 @@ auto make_compared(const ldap::entry &e,
 	}
 	for (const auto &a : e.attributes) {
 		const std::string name = schema != nullptr ? schema->canonical(a.type.text()) : std::string(a.type.text());
-		if (ignored.contains(lower(name)) || ignored.contains(lower(a.type.text()))) {
+		if (ignored.contains(text::ascii_lower(name)) || ignored.contains(text::ascii_lower(a.type.text()))) {
 			continue;
 		}
 		const std::string rule = schema != nullptr ? schema->equality(a.type.text()) : std::string();
 		auto it = std::ranges::find_if(
-		  out.attributes, [&name](const compared_attribute &x) { return lower(x.name) == lower(name); });
+		  out.attributes, [&name](const compared_attribute &x) { return text::iequals(x.name, name); });
 		if (it == out.attributes.end()) {
 			out.attributes.push_back({ .name = name });
 			it = out.attributes.end() - 1;
@@ -136,7 +114,7 @@ auto make_compared(const ldap::entry &e,
 		const auto [first, last] = std::ranges::unique(a.values, {}, &compared_value::key);
 		a.values.erase(first, last);
 	}
-	std::ranges::sort(out.attributes, {}, [](const compared_attribute &a) { return lower(a.name); });
+	std::ranges::sort(out.attributes, {}, [](const compared_attribute &a) { return text::ascii_lower(a.name); });
 	return true;
 }
 
@@ -153,9 +131,10 @@ auto compare_attributes(const compared_entry &left, const compared_entry &right)
 		return v;
 	};
 	while (l != left.attributes.end() || r != right.attributes.end()) {
-		const int order = l == left.attributes.end()	? 1
-						  : r == right.attributes.end() ? -1
-														: lower(l->name).compare(lower(r->name));
+		const int order = l == left.attributes.end() ? 1
+						  : r == right.attributes.end()
+							? -1
+							: text::ascii_lower(l->name).compare(text::ascii_lower(r->name));
 		if (order < 0) {
 			out.push_back({ .name = l->name, .kind = diff_kind::only_left, .left = texts(*l) });
 			++l;
