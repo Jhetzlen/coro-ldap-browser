@@ -25,6 +25,22 @@ namespace {
 		return out;
 	}
 
+	// The schema's name for the type of an attribute description, its options
+	// (";lang-fr", ";binary") kept as given.
+	auto canonical_description(const directory_schema *schema, std::string_view name) -> std::string
+	{
+		const auto semicolon = std::min(name.find(';'), name.size());
+		const auto type = name.substr(0, semicolon);
+		return (schema != nullptr ? schema->canonical(type) : std::string(type)) + std::string(name.substr(semicolon));
+	}
+
+	// canonical_description() as a lookup key: description and
+	// description;lang-fr are two keys, DESCRIPTION and description one.
+	auto description_key(const directory_schema *schema, std::string_view name) -> std::string
+	{
+		return text::ascii_lower(canonical_description(schema, name));
+	}
+
 	// a minus b, as multisets.
 	auto minus(std::vector<std::string> a, std::vector<std::string> b) -> std::vector<std::string>
 	{
@@ -60,9 +76,9 @@ entry_edit::entry_edit(const ldap::entry &user, std::shared_ptr<const directory_
 
 auto entry_edit::find(std::string_view attribute) -> edit_attribute *
 {
-	const auto key = text::ascii_lower(schema_ ? schema_->canonical(attribute) : std::string(attribute));
+	const auto key = description_key(schema_.get(), attribute);
 	for (auto &a : current_) {
-		if (text::ascii_lower(schema_ ? schema_->canonical(a.name) : a.name) == key) {
+		if (description_key(schema_.get(), a.name) == key) {
 			return &a;
 		}
 	}
@@ -71,10 +87,9 @@ auto entry_edit::find(std::string_view attribute) -> edit_attribute *
 
 auto entry_edit::in_rdn(std::string_view attribute, std::string_view value) const -> bool
 {
-	const auto key = text::ascii_lower(schema_ ? schema_->canonical(attribute) : std::string(attribute));
+	const auto key = description_key(schema_.get(), attribute);
 	return std::ranges::any_of(rdn_, [&](const auto &ava) {
-		return text::ascii_lower(schema_ ? schema_->canonical(ava.first) : ava.first) == key
-			   && text::iequals(ava.second, value);
+		return description_key(schema_.get(), ava.first) == key && text::iequals(ava.second, value);
 	});
 }
 
@@ -98,7 +113,8 @@ auto entry_edit::locked(std::string_view attribute) const -> bool
 
 auto entry_edit::required(std::string_view attribute) const -> bool
 {
-	const auto key = text::ascii_lower(schema_ ? schema_->canonical(attribute) : std::string(attribute));
+	// MUST names a type: description;lang-fr is not the required description.
+	const auto key = description_key(schema_.get(), attribute);
 	return std::ranges::any_of(allowed_.must, [&key](const std::string &m) { return text::ascii_lower(m) == key; });
 }
 
@@ -130,9 +146,7 @@ auto entry_edit::addable() const -> std::vector<std::string>
 	} else if (rights_ && rights_->known()) {
 		candidates = rights_->writable;
 	}
-	const auto key_of = [this](std::string_view name) {
-		return text::ascii_lower(schema_ ? schema_->canonical(name) : std::string(name));
-	};
+	const auto key_of = [this](std::string_view name) { return description_key(schema_.get(), name); };
 	// entry_rights::write() for each candidate, without rescanning its lists
 	// (an Active Directory user allows hundreds of attributes).
 	std::unordered_set<std::string> writable;
@@ -193,7 +207,9 @@ auto entry_edit::add_value(std::string_view attribute, std::string value) -> std
 	}
 	auto *a = find(attribute);
 	if (a == nullptr) {
-		const auto key = text::ascii_lower(schema_ ? schema_->canonical(attribute) : std::string(attribute));
+		// What the classes allow is a type; its options are the client's choice.
+		const auto key =
+		  description_key(schema_.get(), attribute.substr(0, std::min(attribute.find(';'), attribute.size())));
 		// Classes the schema does not know: the server decides.
 		const bool allowed =
 		  !schema_ || schema_->empty() || (allowed_.must.empty() && allowed_.may.empty())
@@ -202,7 +218,7 @@ auto entry_edit::add_value(std::string_view attribute, std::string value) -> std
 		if (!allowed) {
 			return std::format("{} is not allowed by this entry's object classes", attribute);
 		}
-		current_.push_back({ .name = schema_ ? schema_->canonical(attribute) : std::string(attribute) });
+		current_.push_back({ .name = canonical_description(schema_.get(), attribute) });
 		a = &current_.back();
 	}
 	if (single_value(attribute) && !non_empty(a->values).empty()) {
