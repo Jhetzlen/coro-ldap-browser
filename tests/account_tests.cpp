@@ -162,11 +162,12 @@ TEST_CASE("account state: DONT_EXPIRE_PASSWD, computers, expired accounts")
 
 TEST_CASE("userAccountControl: ACCOUNTDISABLE toggled, other bits kept, the value read asserted")
 {
-	CHECK(with_disabled(0x200, true) == 0x202);
-	CHECK(with_disabled(0x202, false) == 0x200);
-	CHECK(with_disabled(0x10202, true) == 0x10202);
-	CHECK(with_disabled(0x8001'0200, false) == 0x8001'0200);
-	CHECK(account_control_text(0x8000'0200) == "-2147483136");// AD's signed 32-bit INTEGER
+	using uac = ldap::ad::user_account_control;
+	CHECK(with_disabled(uac{ 0x200 }, true) == uac{ 0x202 });
+	CHECK(with_disabled(uac{ 0x202 }, false) == uac{ 0x200 });
+	CHECK(with_disabled(uac{ 0x10202 }, true) == uac{ 0x10202 });
+	CHECK(with_disabled(uac{ 0x8001'0200 }, false) == uac{ 0x8001'0200 });
+	CHECK(account_control_text(uac{ 0x8000'0200 }) == "-2147483136");// AD's signed 32-bit INTEGER
 
 	const auto s = account_state_of(entry({ { "userAccountControl", "66050" } }), {}, policy, now);
 	const auto enable = set_disabled_change(s, false);

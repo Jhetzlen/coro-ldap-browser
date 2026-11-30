@@ -16,10 +16,6 @@ namespace browser {
 
 enum class match_mode : std::uint8_t { contains, starts_with };
 
-// RFC 4515 value escaping: *, (, ), \ and NUL as \2a, \28, \29, \5c, \00;
-// everything else, UTF-8 included, as is.
-[[nodiscard]] auto escape_filter_value(std::string_view value) -> std::string;
-
 // The words of `text`, split on ASCII whitespace.
 [[nodiscard]] auto split_words(std::string_view text) -> std::vector<std::string>;
 

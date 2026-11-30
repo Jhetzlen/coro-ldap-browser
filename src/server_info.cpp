@@ -1,5 +1,7 @@
 #include "server_info.hpp"
 
+#include "text.hpp"
+
 #include "jhetz/ldap/dn.hpp"
 
 #include <algorithm>
@@ -84,22 +86,10 @@ namespace {
 	  { .oid = "1.2.840.113556.1.4.1920", .name = "Read-only domain controller (AD)" },
 	});
 
-	auto iequals(std::string_view a, std::string_view b) noexcept -> bool
-	{
-		return a.size() == b.size()
-			   && std::ranges::equal(a, b, [](char x, char y) { return (x | 0x20) == (y | 0x20); });
-	}
-
-	auto values(const ldap::entry &e, std::string_view type) -> std::vector<std::string>
-	{
-		const auto *v = e.find(type);
-		return v == nullptr ? std::vector<std::string>{} : std::vector<std::string>(v->begin(), v->end());
-	}
-
 	auto named(const ldap::entry &e, std::string_view type) -> std::vector<named_oid>
 	{
 		std::vector<named_oid> out;
-		for (auto &oid : values(e, type)) {
+		for (auto &oid : values_of(e, type)) {
 			out.push_back({ .oid = oid, .name = std::string(oid_name(oid)) });
 		}
 		std::ranges::sort(out, [](const named_oid &a, const named_oid &b) {
@@ -147,15 +137,11 @@ auto detect_server(const ldap::entry &root) -> server_kind
 {
 	const auto lists = [&root](std::string_view type, std::string_view value) {
 		const auto *v = root.find(type);
-		return v != nullptr && std::ranges::any_of(*v, [value](const auto &x) { return iequals(x, value); });
+		return v != nullptr && std::ranges::any_of(*v, [value](const auto &x) { return text::iequals(x, value); });
 	};
 	const auto mentions = [&root](std::string_view type, std::string_view word) {
 		const auto *v = root.find(type);
-		return v != nullptr && std::ranges::any_of(*v, [word](const auto &x) {
-			return !std::ranges::search(std::string_view(x), word, [](char a, char b) {
-				return (a | 0x20) == (b | 0x20);
-			}).empty();
-		});
+		return v != nullptr && std::ranges::any_of(*v, [word](const auto &x) { return text::contains_ci(x, word); });
 	};
 	if (lists("supportedCapabilities", active_directory_capability)) {
 		return mentions("vendorName", "Samba") || mentions("vendorVersion", "Samba") ? server_kind::samba_ad
@@ -195,16 +181,16 @@ auto server_kind_name(server_kind kind) noexcept -> std::string_view
 auto describe_root_dse(const ldap::entry &root) -> server_info
 {
 	server_info out{
-		.naming_contexts = values(root, "namingContexts"),
-		.ldap_versions = values(root, "supportedLDAPVersion"),
-		.sasl_mechanisms = values(root, "supportedSASLMechanisms"),
+		.naming_contexts = values_of(root, "namingContexts"),
+		.ldap_versions = values_of(root, "supportedLDAPVersion"),
+		.sasl_mechanisms = values_of(root, "supportedSASLMechanisms"),
 		.controls = named(root, "supportedControl"),
 		.extensions = named(root, "supportedExtension"),
 		.features = named(root, "supportedFeatures"),
 		.capabilities = named(root, "supportedCapabilities"),
 	};
 	const auto first = [&root](std::string_view type) {
-		const auto v = values(root, type);
+		const auto v = values_of(root, type);
 		return v.empty() ? std::string() : v.front();
 	};
 	out.vendor = first("vendorName");
@@ -216,7 +202,7 @@ auto describe_root_dse(const ldap::entry &root) -> server_info
 	}
 	for (const auto &a : root.attributes) {
 		const auto name = a.type.text();
-		if (std::ranges::any_of(shown, [name](std::string_view s) { return iequals(s, name); })) {
+		if (std::ranges::any_of(shown, [name](std::string_view s) { return text::iequals(s, name); })) {
 			continue;
 		}
 		std::string text;

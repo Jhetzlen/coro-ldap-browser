@@ -1,6 +1,7 @@
 #include "nav.hpp"
 
 #include "search.hpp"
+#include "text.hpp"
 
 #include "jhetz/ldap/dn.hpp"
 
@@ -124,18 +125,6 @@ auto rdn_name(std::string_view dn) -> std::string
 
 namespace {
 
-	auto trim(std::string_view s) -> std::string_view
-	{
-		const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
-		while (!s.empty() && space(s.front())) {
-			s.remove_prefix(1);
-		}
-		while (!s.empty() && space(s.back())) {
-			s.remove_suffix(1);
-		}
-		return s;
-	}
-
 	auto starts_folded(std::string_view text, std::string_view needle) -> bool
 	{
 		return find_folded(text, needle, match_mode::starts_with).has_value();
@@ -222,7 +211,7 @@ namespace {
 auto palette_matches(std::string_view query, std::span<const palette_candidate> candidates, std::size_t limit)
   -> std::vector<palette_hit>
 {
-	query = trim(query);
+	query = text::trim(query);
 	const bool as_dn = query.find('=') != std::string_view::npos;
 	const auto words = split_words(query);
 

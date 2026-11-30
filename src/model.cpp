@@ -1,5 +1,7 @@
 #include "model.hpp"
 
+#include "text.hpp"
+
 #include "jhetz/ldap/dn.hpp"
 #include "jhetz/ldap/matching.hpp"
 
@@ -15,18 +17,6 @@
 namespace browser {
 
 namespace {
-
-	// ASCII letters lowered, other bytes (UTF-8 included) kept.
-	auto ascii_lower(std::string_view s) -> std::string
-	{
-		std::string out(s);
-		for (char &c : out) {
-			if (c >= 'A' && c <= 'Z') {
-				c = static_cast<char>(c + ('a' - 'A'));
-			}
-		}
-		return out;
-	}
 
 	// Length of the UTF-8 sequence at s[i], 0 if ill-formed (RFC 3629).
 	auto utf8_length(std::string_view s, std::size_t i) noexcept -> std::size_t
@@ -65,19 +55,11 @@ namespace {
 	{
 		for (auto part : type | std::views::split(';') | std::views::drop(1)) {
 			const std::string_view option(part.begin(), part.end());
-			if (option.size() == 6 && std::ranges::equal(option, std::string_view("binary"), [](char a, char b) {
-					return (a | 0x20) == b;
-				})) {
+			if (text::iequals(option, "binary")) {
 				return true;
 			}
 		}
 		return false;
-	}
-
-	auto iequals_ascii(std::string_view a, std::string_view b) noexcept -> bool
-	{
-		const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
-		return std::ranges::equal(a, b, [&lower](char x, char y) { return lower(x) == lower(y); });
 	}
 
 }// namespace
@@ -172,7 +154,7 @@ auto attribute_rows(const ldap::entry &user, const ldap::entry *operational, con
 	std::vector<attribute_row> rows;
 	const auto add = [&rows, &describe](const ldap::entry &e, bool is_operational) {
 		for (const auto &a : e.attributes) {
-			if (!is_operational && iequals_ascii(a.type.text(), "objectClass")) {
+			if (!is_operational && text::iequals(a.type.text(), "objectClass")) {
 				continue;
 			}
 			std::size_t index = 0;
@@ -275,11 +257,11 @@ auto section_of(std::string_view attribute) noexcept -> section
 	};
 	const std::string_view base = attribute.substr(0, attribute.find(';'));
 	for (const auto &k : known) {
-		if (iequals_ascii(k.name, base)) {
+		if (text::iequals(k.name, base)) {
 			return k.group;
 		}
 	}
-	if (base.size() > 3 && (iequals_ascii(base.substr(0, 3), "pwd") || iequals_ascii(base.substr(0, 3), "krb"))) {
+	if (base.size() > 3 && (text::iequals(base.substr(0, 3), "pwd") || text::iequals(base.substr(0, 3), "krb"))) {
 		return section::security;
 	}
 	return section::other;
@@ -311,7 +293,7 @@ auto kind_of(const std::pmr::vector<std::pmr::string> *object_classes) -> entry_
 	}
 	const auto has = [object_classes](std::initializer_list<std::string_view> names) {
 		return std::ranges::any_of(*object_classes, [names](const auto &oc) {
-			return std::ranges::any_of(names, [&oc](std::string_view n) { return iequals_ascii(oc, n); });
+			return std::ranges::any_of(names, [&oc](std::string_view n) { return text::iequals(oc, n); });
 		});
 	};
 	if (has({ "person", "inetOrgPerson", "organizationalPerson", "posixAccount", "user" })) {
@@ -336,13 +318,25 @@ auto kind_of_dn(std::string_view dn) -> entry_kind
 		return entry_kind::domain;
 	}
 	const std::string_view type = parsed->rdns().front().avas.front().type.name();
-	if (iequals_ascii(type, "dc") || iequals_ascii(type, "c") || iequals_ascii(type, "l")) {
+	if (text::iequals(type, "dc") || text::iequals(type, "c") || text::iequals(type, "l")) {
 		return entry_kind::domain;
 	}
-	if (iequals_ascii(type, "ou") || iequals_ascii(type, "o")) {
+	if (text::iequals(type, "ou") || text::iequals(type, "o")) {
 		return entry_kind::unit;
 	}
 	return entry_kind::other;
+}
+
+auto values_of(const ldap::entry &e, std::string_view type) -> std::vector<std::string>
+{
+	const auto *v = e.find(type);
+	return v == nullptr ? std::vector<std::string>{} : std::vector<std::string>(v->begin(), v->end());
+}
+
+auto first_of(const ldap::entry &e, std::string_view type) -> std::optional<std::string>
+{
+	const auto *v = e.find(type);
+	return v == nullptr || v->empty() ? std::nullopt : std::optional<std::string>(v->front());
 }
 
 auto display_name(const ldap::entry &e) -> std::string
@@ -398,52 +392,11 @@ auto parent_text(std::string_view dn) -> std::string
 	return std::string(parsed->parent().to_string());
 }
 
-auto quick_filter(std::string_view text) -> std::string
-{
-	const std::size_t start = text.find_first_not_of(' ');
-	if (start == std::string_view::npos) {
-		return "(objectClass=*)";
-	}
-	text = text.substr(start, text.find_last_not_of(' ') - start + 1);
-	if (text.starts_with('(')) {
-		return std::string(text);
-	}
-	std::string value;
-	for (const char c : text) {
-		switch (c) {
-		case '*':
-			value += "\\2a";
-			break;
-		case '(':
-			value += "\\28";
-			break;
-		case ')':
-			value += "\\29";
-			break;
-		case '\\':
-			value += "\\5c";
-			break;
-		case '\0':
-			value += "\\00";
-			break;
-		default:
-			value += c;
-		}
-	}
-	std::string out = "(|";
-	for (const auto *type : { "cn", "sn", "givenName", "displayName", "uid", "mail", "ou" }) {
-		out += std::format("({}=*{}*)", type, value);
-	}
-	out += ')';
-	return out;
-}
-
 auto filter_rows(const std::vector<attribute_row> &rows, std::string_view needle) -> std::vector<attribute_row>
 {
-	const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
 	std::vector<attribute_row> out;
 	for (const auto &r : rows) {
-		if (!std::ranges::search(r.name, needle, {}, lower, lower).empty() || needle.empty()) {
+		if (text::contains_ci(r.name, needle)) {
 			out.push_back(r);
 		}
 	}
@@ -466,26 +419,13 @@ auto dn_within(std::string_view dn, std::string_view base) -> bool
 	}
 }
 
-auto same_dn(std::string_view a, std::string_view b) -> bool
-{
-	const auto canonical = [](std::string_view text) {
-		auto parsed = ldap::dn::parse(text);
-		std::string out = parsed ? std::string(parsed->to_string()) : std::string(text);
-		for (char &c : out) {
-			if (c >= 'A' && c <= 'Z') {
-				c = static_cast<char>(c + ('a' - 'A'));
-			}
-		}
-		return out;
-	};
-	return a == b || canonical(a) == canonical(b);
-}
+auto same_dn(std::string_view a, std::string_view b) -> bool { return a == b || dn_key(a) == dn_key(b); }
 
 auto dn_key(std::string_view dn) -> std::string
 {
 	auto parsed = ldap::dn::parse(dn);
 	if (!parsed) {
-		return std::string(dn);
+		return text::ascii_lower(dn);
 	}
 	std::string out;
 	for (const auto &r : parsed->rdns()) {
@@ -493,7 +433,7 @@ auto dn_key(std::string_view dn) -> std::string
 		for (const auto &a : r.avas) {
 			auto value = ldap::prepare_string(a.value, { .case_fold = true });
 			avas.push_back(std::format("{}={}",
-			  ascii_lower(a.type.text()),
+			  text::ascii_lower(a.type.text()),
 			  std::string_view(ldap::escape_dn_value(value ? std::string_view(*value) : std::string_view(a.value)))));
 		}
 		std::ranges::sort(avas);
@@ -659,8 +599,9 @@ void dit_tree::set_children(std::string_view dn,
 	append_children(dn, std::move(children), std::move(more), sorted);
 	n->loading = false;
 	n->loaded = true;
-	n->has_children = !n->children.empty();
-	n->expanded = !n->children.empty();
+	// An empty first page with a cookie (entries the identity cannot see): more to load.
+	n->has_children = !n->children.empty() || n->more.has_value();
+	n->expanded = *n->has_children;
 }
 
 void dit_tree::append_children(std::string_view dn,
@@ -676,12 +617,12 @@ void dit_tree::append_children(std::string_view dn,
 	if (!n->children.empty()) {
 		known.reserve(n->children.size());
 		for (const auto &c : n->children) {
-			known.insert(ascii_lower(c->dn));
+			known.insert(dn_key(c->dn));
 		}
 	}
 	n->children.reserve(n->children.size() + children.size());
 	for (auto &c : children) {
-		if (!known.empty() && known.contains(ascii_lower(c.dn))) {
+		if (!known.empty() && known.contains(dn_key(c.dn))) {
 			continue;
 		}
 		auto label = rdn_label(c.dn);
@@ -838,7 +779,7 @@ auto dit_tree::known(const std::vector<std::string> &dns) const -> std::vector<s
 	std::unordered_map<std::string, std::size_t> wanted;
 	wanted.reserve(dns.size());
 	for (std::size_t i = 0; i < dns.size(); ++i) {
-		wanted.try_emplace(ascii_lower(dns[i]), i);
+		wanted.try_emplace(text::ascii_lower(dns[i]), i);
 	}
 	std::size_t left = wanted.size();
 	std::vector<const node *> pending;
@@ -848,7 +789,7 @@ auto dit_tree::known(const std::vector<std::string> &dns) const -> std::vector<s
 	while (!pending.empty() && left > 0) {
 		const node *n = pending.back();
 		pending.pop_back();
-		if (const auto it = wanted.find(ascii_lower(n->dn)); it != wanted.end() && !out[it->second]) {
+		if (const auto it = wanted.find(text::ascii_lower(n->dn)); it != wanted.end() && !out[it->second]) {
 			out[it->second] = tree_child{ .dn = n->dn, .has_children = n->has_children, .kind = n->kind };
 			--left;
 		}
@@ -858,7 +799,7 @@ auto dit_tree::known(const std::vector<std::string> &dns) const -> std::vector<s
 	}
 	for (std::size_t i = 0; i < dns.size(); ++i) {
 		if (!out[i]) {
-			if (const auto it = wanted.find(ascii_lower(dns[i])); it != wanted.end()) {
+			if (const auto it = wanted.find(text::ascii_lower(dns[i])); it != wanted.end()) {
 				out[i] = out[it->second];
 			}
 		}

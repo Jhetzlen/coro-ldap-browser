@@ -1,5 +1,7 @@
 #include "values.hpp"
 
+#include "text.hpp"
+
 #include "jhetz/ldap/ad/filetime.hpp"
 #include "jhetz/ldap/ad/guid.hpp"
 #include "jhetz/ldap/ad/sid.hpp"
@@ -133,18 +135,6 @@ namespace {
 			return std::nullopt;
 		}
 		return static_cast<std::uint32_t>(*v);
-	}
-
-	auto joined(const std::vector<std::string> &parts, std::string_view separator) -> std::string
-	{
-		std::string out;
-		for (const auto &p : parts) {
-			if (!out.empty()) {
-				out += separator;
-			}
-			out += p;
-		}
-		return out;
 	}
 
 	auto when(chrono::sys_seconds t, chrono::system_clock::time_point now, const date_formatter &dates) -> std::string
@@ -315,8 +305,8 @@ auto describe_value(value_kind kind,
 		if (const auto flags = flags_of(value)) {
 			const auto names =
 			  kind == value_kind::account_control ? account_control_flags(*flags) : group_type_flags(*flags);
-			out.summary = names.empty() ? std::string("No flags") : joined(names, ", ");
-			out.details = std::format("0x{:08X}\n{}", *flags, joined(names, "\n"));
+			out.summary = names.empty() ? std::string("No flags") : text::joined(names, ", ");
+			out.details = std::format("0x{:08X}\n{}", *flags, text::joined(names, "\n"));
 		}
 		break;
 	}
@@ -531,7 +521,7 @@ auto interval_text(std::string_view decimal) -> std::string
 			left %= u.seconds;
 		}
 	}
-	return joined(parts, " ");
+	return text::joined(parts, " ");
 }
 
 auto account_control_flags(std::uint32_t flags) -> std::vector<std::string>

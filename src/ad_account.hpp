@@ -8,6 +8,7 @@
 #include "server_info.hpp"
 #include "time_format.hpp"
 
+#include "jhetz/ldap/ad/user_account_control.hpp"
 #include "jhetz/ldap/entry.hpp"
 #include "jhetz/ldap/error.hpp"
 #include "jhetz/ldap/message.hpp"
@@ -26,12 +27,6 @@
 
 namespace browser {
 
-// userAccountControl bits used here (MS-ADTS 2.2.16).
-inline constexpr std::uint32_t uac_account_disable = 0x0000'0002;
-inline constexpr std::uint32_t uac_lockout = 0x0000'0010;
-inline constexpr std::uint32_t uac_dont_expire_password = 0x0001'0000;
-inline constexpr std::uint32_t uac_password_expired = 0x0080'0000;
-
 // The constructed attributes AD returns only when asked for by name.
 inline constexpr std::string_view computed_account_control = "msDS-User-Account-Control-Computed";
 inline constexpr std::string_view computed_password_expiry = "msDS-UserPasswordExpiryTimeComputed";
@@ -49,7 +44,7 @@ struct account_state
 {
 	bool applies = false;// an AD user or computer: objectClass user and a userAccountControl
 	bool computer = false;
-	std::uint32_t control = 0;// userAccountControl
+	ldap::ad::user_account_control control{};// userAccountControl
 	std::string control_value{};// as read, for the assertion of a change
 	bool disabled = false;
 	bool locked = false;
@@ -93,12 +88,14 @@ struct account_change
 };
 
 // userAccountControl with ACCOUNTDISABLE set or cleared, every other bit kept.
-[[nodiscard]] constexpr auto with_disabled(std::uint32_t control, bool disabled) noexcept -> std::uint32_t
+[[nodiscard]] constexpr auto with_disabled(ldap::ad::user_account_control control, bool disabled) noexcept
+  -> ldap::ad::user_account_control
 {
-	return disabled ? control | uac_account_disable : control & ~uac_account_disable;
+	using enum ldap::ad::user_account_control;
+	return disabled ? control | account_disable : control & ~account_disable;
 }
 // AD's spelling of userAccountControl: a signed 32-bit decimal.
-[[nodiscard]] auto account_control_text(std::uint32_t control) -> std::string;
+[[nodiscard]] auto account_control_text(ldap::ad::user_account_control control) -> std::string;
 
 // Replaces userAccountControl, asserting the value read.
 [[nodiscard]] auto set_disabled_change(const account_state &s, bool disabled) -> account_change;

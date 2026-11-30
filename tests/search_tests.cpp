@@ -7,11 +7,23 @@
 
 using namespace browser;
 
-TEST_CASE("escape_filter_value escapes the RFC 4515 specials only")
+TEST_CASE("quick filters escape values with coro-ldap's escape_filter_value")
 {
-	CHECK(escape_filter_value("a*b(c)d\\e") == "a\\2ab\\28c\\29d\\5ce");
-	CHECK(escape_filter_value(std::string("nul\0x", 5)) == "nul\\00x");
-	CHECK(escape_filter_value("Michèle Müller 日本") == "Michèle Müller 日本");
+	const std::vector<std::string> cn{ "cn" };
+	CHECK(build_quick_filter("a*b(c)d\\e", cn, match_mode::starts_with) == "(cn=a\\2ab\\28c\\29d\\5ce*)");
+	CHECK(build_quick_filter(std::string("nul\0x", 5), cn, match_mode::starts_with) == "(cn=nul\\00x*)");
+	CHECK(build_quick_filter("Michèle Müller 日本", cn, match_mode::starts_with)
+		  == "(&(cn=Michèle*)(cn=Müller*)(cn=日本*))");
+	// An octet that is not UTF-8 is escaped too.
+	CHECK(build_quick_filter("caf\xE9", cn, match_mode::starts_with) == "(cn=caf\\e9*)");
+}
+
+TEST_CASE("the old model quick_filter cases, through build_quick_filter")
+{
+	const std::vector<std::string> attrs{ "cn", "sn" };
+	CHECK(build_quick_filter("  (sn=x) ", attrs, match_mode::contains) == "(sn=x)");
+	CHECK(build_quick_filter("", attrs, match_mode::contains) == "(objectClass=*)");
+	CHECK(build_quick_filter("a*(b)", attrs, match_mode::contains) == "(|(cn=*a\\2a\\28b\\29*)(sn=*a\\2a\\28b\\29*))");
 }
 
 TEST_CASE("split_words splits on whitespace")

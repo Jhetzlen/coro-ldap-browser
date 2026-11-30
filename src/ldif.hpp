@@ -82,9 +82,12 @@ inline constexpr std::string_view ldif_version = "version: 1\n";
 // version: 1, then every entry.
 [[nodiscard]] auto to_ldif(std::span<const ldap::entry> entries) -> std::string;
 
-// RFC 4180, UTF-8 with a byte order mark: a dn column, then each attribute
-// in the order first seen; values of one attribute on separate lines of a
-// cell, binary ones base64.
+// RFC 4180, UTF-8 with a byte order mark: a dn column, then `columns` in
+// order; values of one attribute on separate lines of a cell, binary ones
+// base64. A cell with a comma, quote, line break or leading or trailing
+// space is quoted.
+[[nodiscard]] auto to_csv(std::span<const ldap::entry> entries, std::span<const std::string> columns) -> std::string;
+// As above with each attribute as a column, in the order first seen.
 [[nodiscard]] auto to_csv(std::span<const ldap::entry> entries) -> std::string;
 
 [[nodiscard]] auto base64_decode(std::string_view text) -> std::optional<std::string>;

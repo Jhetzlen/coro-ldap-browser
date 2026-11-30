@@ -58,6 +58,10 @@ struct search_hits
 	bool limited = false;
 	// Where the next page starts, when the server pages the results.
 	std::optional<page_token> next{};
+
+	// `note` for a list that shows `shown` entries: a caller that drops some
+	// (a report's post-filter) counts what it kept, every page so far.
+	[[nodiscard]] auto note_for(std::size_t shown) const -> std::string;
 };
 
 // The limits a search asks the server for.
@@ -172,6 +176,14 @@ class session
 	// The OpenLDAP password policies (pwdPolicy entries with a pwdMaxAge)
 	// below the roots that the identity can read (session_reports.cpp).
 	[[nodiscard]] auto password_policies() -> task<ldap::result<std::vector<password_policy>>>;
+	// The entry `dn` with `attributes` (a base-object search); nullopt when
+	// the server returns none.
+	[[nodiscard]] auto read_one(std::string_view dn,
+	  std::vector<std::string> attributes,
+	  ldap::search_controls controls = {}) -> task<ldap::result<std::optional<ldap::entry>>>;
+	[[nodiscard]] auto read_one(const ldap::dn &dn,
+	  std::vector<std::string> attributes,
+	  ldap::search_controls controls = {}) -> task<ldap::result<std::optional<ldap::entry>>>;
 
 	[[nodiscard]] auto support() const noexcept -> const server_support & { return support_; }
 
@@ -225,7 +237,7 @@ class session
 	// User attributes of each DN, in order.
 	[[nodiscard]] auto entries(std::span<const std::string> dns) -> task<ldap::result<std::vector<ldap::entry>>>;
 	// Why the record would fail (read only, after the earlier records of
-	// `state`); empty if it would go through.
+	// `state`); empty if it would go through (session_ldif.cpp).
 	[[nodiscard]] auto check(const ldif_record &r, dry_run &state) -> task<std::string>;
 	// The record's add, modify, delete or modrdn.
 	[[nodiscard]] auto apply(const ldif_record &r) -> task<ldap::result<void>>;
@@ -296,6 +308,11 @@ class session
 	[[nodiscard]] auto find_paged(const ldap::search_params &request, std::int32_t page_size)
 	  -> task<ldap::result<ldap::search_result>>;
 	[[nodiscard]] auto exists(std::string_view dn) -> task<ldap::result<bool>>;
+	// read_one() on a connection already leased.
+	[[nodiscard]] static auto read_one(ldap::connection &conn,
+	  const ldap::dn &dn,
+	  std::vector<std::string> attributes,
+	  ldap::search_controls controls = {}) -> task<ldap::result<std::optional<ldap::entry>>>;
 	// Each attribute of `e` that came back as a window of its values
 	// (`member;range=0-1499`) completed with all of them (ranged.hpp).
 	[[nodiscard]] auto complete_ranges(ldap::entry &e) -> task<ldap::result<void>>;
@@ -357,8 +374,5 @@ struct friendly_error
 
 // SASL GSSAPI for `p`; null without GSSAPI support.
 [[nodiscard]] auto gssapi_mechanism(const connect_params &p) -> std::unique_ptr<ldap::sasl_mechanism>;
-
-// "base", "one", "sub" or "children"; whole_subtree for anything else.
-[[nodiscard]] auto parse_scope(std::string_view text) noexcept -> ldap::search_scope;
 
 }// namespace browser

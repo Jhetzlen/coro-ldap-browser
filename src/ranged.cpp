@@ -1,5 +1,7 @@
 #include "ranged.hpp"
 
+#include "text.hpp"
+
 #include <algorithm>
 #include <iterator>
 #include <utility>
@@ -8,21 +10,15 @@ namespace browser {
 
 namespace {
 
-	auto iequals(std::string_view a, std::string_view b) noexcept -> bool
-	{
-		return a.size() == b.size()
-			   && std::ranges::equal(a, b, [](char x, char y) { return (x | 0x20) == (y | 0x20); });
-	}
-
 	// `a` is a window of `type`, or `type` itself without values.
 	auto part_of(const ldap::attribute &a, std::string_view type) -> bool
 	{
 		const auto description = a.type.text();
-		if (iequals(description, type)) {
+		if (text::iequals(description, type)) {
 			return a.values.empty();
 		}
 		auto ranged = ldap::ad::parse_range(description);
-		return ranged && *ranged && iequals((*ranged)->type, type);
+		return ranged && *ranged && text::iequals((*ranged)->type, type);
 	}
 
 }// namespace
@@ -35,7 +31,8 @@ auto ranged_attributes(const ldap::entry &e) -> std::vector<ranged_attribute>
 		if (!ranged || !*ranged) {
 			continue;
 		}
-		const bool listed = std::ranges::any_of(out, [&](const auto &r) { return iequals(r.type, (*ranged)->type); });
+		const bool listed =
+		  std::ranges::any_of(out, [&](const auto &r) { return text::iequals(r.type, (*ranged)->type); });
 		if (!listed) {
 			out.push_back({ .type = std::move((*ranged)->type), .range = (*ranged)->range });
 		}
@@ -48,7 +45,7 @@ void merge_values(ldap::entry &e, std::string_view type, ldap::string_list value
 	auto &list = e.attributes;
 	const auto window = std::ranges::find_if(list, [type](const ldap::attribute &a) {
 		auto ranged = ldap::ad::parse_range(a.type.text());
-		return ranged && *ranged && iequals((*ranged)->type, type);
+		return ranged && *ranged && text::iequals((*ranged)->type, type);
 	});
 	if (window == list.end()) {
 		return;
@@ -72,7 +69,7 @@ void merge_complete(ldap::entry &e)
 		}
 		const auto window = std::ranges::find_if(e.attributes, [&r](const ldap::attribute &a) {
 			auto ranged = ldap::ad::parse_range(a.type.text());
-			return ranged && *ranged && iequals((*ranged)->type, r.type);
+			return ranged && *ranged && text::iequals((*ranged)->type, r.type);
 		});
 		ldap::string_list values(std::move(window->values), e.attributes.get_allocator());
 		merge_values(e, r.type, std::move(values));

@@ -42,7 +42,6 @@ class entry_edit
 	entry_edit(const ldap::entry &user, std::shared_ptr<const directory_schema> schema);
 
 	[[nodiscard]] auto dn() const noexcept -> const std::string & { return dn_; }
-	[[nodiscard]] auto object_classes() const noexcept -> const std::vector<std::string> & { return object_classes_; }
 	[[nodiscard]] auto attributes() const noexcept -> const std::vector<edit_attribute> & { return current_; }
 
 	// Each returns an error sentence, empty on success.

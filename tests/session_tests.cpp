@@ -196,12 +196,14 @@ TEST_CASE("session searches with a UTF-8 filter")
 	REQUIRE(hits->entries.size() == 1);
 	CHECK(hits->entries.front().dn == "cn=Jürgen Müller,ou=people,dc=example,dc=org");
 	CHECK(hits->entries.front().kind == entry_kind::person);
-	auto quick = s->search("dc=example,dc=org", ldap::search_scope::whole_subtree, quick_filter("MÜLL"));
+	auto quick = s->search("dc=example,dc=org",
+	  ldap::search_scope::whole_subtree,
+	  build_quick_filter("MÜLL", s->search_attributes(), match_mode::contains));
 	REQUIRE(quick);
 	CHECK(quick->entries.size() == 1);
 	CHECK(hits->note.empty());
 
-	auto all = s->search("ou=people,dc=example,dc=org", parse_scope("one"), "");
+	auto all = s->search("ou=people,dc=example,dc=org", ldap::search_scope::single_level, "");
 	REQUIRE(all);
 	CHECK(all->entries.size() == 9);
 
@@ -450,4 +452,12 @@ TEST_CASE("quick search is abandoned once stopped")
 	REQUIRE_FALSE(stopped);
 	CHECK(stopped.error().code == ldap::cond::canceled);
 	CHECK(s->quick_search("dc=example,dc=org", ldap::search_scope::whole_subtree, "michel", match_mode::contains));
+}
+
+TEST_CASE("a limited result's note counts what the caller shows")
+{
+	const search_hits hits{ .note = "Showing the first 200 results — refine your search", .limited = true };
+	CHECK(hits.note_for(12) == "Showing the first 12 results — refine your search");
+	const search_hits partial{ .note = "2 search references not followed" };
+	CHECK(partial.note_for(5) == "2 search references not followed");
 }

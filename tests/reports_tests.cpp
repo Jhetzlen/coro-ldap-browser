@@ -1,6 +1,8 @@
 #include "ad_account.hpp"
 #include "reports.hpp"
 
+#include "jhetz/ldap/ad/filetime.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -33,33 +35,22 @@ auto kinds(const std::vector<report_definition> &reports) -> std::vector<report_
 	return out;
 }
 
+// A time as AD's FILETIME ticks.
+auto to_filetime(sys_seconds t) -> std::int64_t
+{
+	return ldap::ad::filetime_clock::from_sys(t).time_since_epoch().count();
+}
+
 // 2026-11-27 12:00:00 UTC
 const sys_seconds now = sys_days(year(2026) / 11 / 27) + hours(12);
 
 }// namespace
 
-TEST_CASE("FILETIME converts both ways, with AD's never values")
+TEST_CASE("generalized_time writes UTC")
 {
-	// 1970-01-01 is 11644473600 s after 1601-01-01.
+	// 1970-01-01 is 11644473600 s after 1601-01-01 (coro-ldap's filetime_clock, used by the reports).
 	CHECK(to_filetime(sys_seconds{}) == 116'444'736'000'000'000);
-	CHECK(to_filetime(now) == (now.time_since_epoch().count() + 11'644'473'600) * 10'000'000);
-	CHECK(from_filetime(to_filetime(now)) == now);
-	CHECK(from_filetime(to_filetime(now) + 9'999'999) == now);// ticks below a second dropped
-	CHECK_FALSE(from_filetime(0).has_value());
-	CHECK_FALSE(from_filetime(std::numeric_limits<std::int64_t>::max()).has_value());
-	CHECK_FALSE(from_filetime(-1).has_value());
-	CHECK_FALSE(from_filetime(1).has_value());// 1601: before 1970
-	CHECK(parse_filetime("133000000000000000") == 133'000'000'000'000'000);
-	CHECK_FALSE(parse_filetime("12a").has_value());
-	CHECK_FALSE(parse_filetime("").has_value());
 	CHECK(generalized_time(now) == "20261127120000Z");
-}
-
-TEST_CASE("bit filters use LDAP_MATCHING_RULE_BIT_AND")
-{
-	CHECK(bit_filter("userAccountControl", 2) == "(userAccountControl:1.2.840.113556.1.4.803:=2)");
-	CHECK(bit_filter("userAccountControl", uac_dont_expire_password)
-		  == "(userAccountControl:1.2.840.113556.1.4.803:=65536)");
 }
 
 TEST_CASE("only the reports that apply to the server are offered")

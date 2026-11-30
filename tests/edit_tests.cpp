@@ -122,6 +122,35 @@ TEST_CASE("entry_edit enforces RDN, MUST and SINGLE-VALUE")
 	CHECK_FALSE(has(e.addable(), "userPassword"));
 }
 
+TEST_CASE("entry_edit keeps attribute options apart (description;lang-fr is not description)")
+{
+	auto entry = person();
+	entry.attributes.emplace_back(ldap::attribute_description::unchecked("description;lang-fr"),
+	  std::initializer_list<std::string_view>{ "premier" });
+	entry.attributes.emplace_back(
+	  ldap::attribute_description::unchecked("cn;lang-fr"), std::initializer_list<std::string_view>{ "Jean" });
+	entry_edit e(entry, schema());
+	REQUIRE(e.set_value("description;lang-fr", 0, "un").empty());
+	CHECK_FALSE(e.required("cn;lang-fr"));// MUST cn is the untagged type
+	CHECK(e.required("commonName"));
+	CHECK(e.remove_value("cn;lang-fr", 0).empty());
+	REQUIRE(e.add_value("DESCRIPTION;lang-de", "eins").empty());
+	CHECK(std::ranges::any_of(e.attributes(), [](const edit_attribute &a) { return a.name == "description;lang-de"; }));
+
+	const auto changes = e.changes();
+	REQUIRE(changes.size() == 4);
+	CHECK(changes[0].modification.type == "description;lang-fr");
+	CHECK(changes[0].operation == ldap::modify_operation::delete_);
+	CHECK(changes[0].modification.values == ldap::string_list{ "premier" });
+	CHECK(changes[1].modification.type == "description;lang-fr");
+	CHECK(changes[1].modification.values == ldap::string_list{ "un" });
+	CHECK(changes[2].modification.type == "cn;lang-fr");
+	CHECK(changes[2].modification.values.empty());
+	CHECK(changes[3].modification.type == "description;lang-de");
+	// Plain description is untouched.
+	CHECK(std::ranges::none_of(changes, [](const auto &c) { return c.modification.type == "description"; }));
+}
+
 TEST_CASE("entry_edit turns edits into one set of modify changes and a diff")
 {
 	entry_edit e(person(), schema());

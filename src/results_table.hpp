@@ -56,8 +56,7 @@ inline constexpr std::size_t cell_values = 3;
 
 // The hit as an entry of its DN and the columns' values (none for an empty cell).
 [[nodiscard]] auto table_entry(const search_hit &hit, std::span<const std::string> columns) -> ldap::entry;
-// RFC 4180, UTF-8 with a byte order mark: dn, then the columns in order;
-// values on separate lines of a cell, binary ones base64.
+// The table as CSV: ldif.hpp's to_csv(entries, columns).
 [[nodiscard]] auto table_csv(std::span<const ldap::entry> entries, std::span<const std::string> columns) -> std::string;
 
 struct column_choice
