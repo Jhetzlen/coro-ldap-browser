@@ -255,7 +255,7 @@ auto session::resolve_uids(const std::vector<std::string> &uids, member_info &in
 	co_return ldap::result<void>{};
 }
 
-auto session::group_members(std::string_view dn, const group_limits &limits) -> task<ldap::result<group_listing>>
+auto session::group_members(std::string_view dn, group_limits limits) -> task<ldap::result<group_listing>>
 {
 	const member_lookup lookup =
 	  [this](std::vector<std::string> dns) -> task<ldap::result<std::unordered_map<std::string, member_info>>> {
@@ -302,7 +302,7 @@ auto session::group_members(std::string_view dn, const group_limits &limits) -> 
 	co_return co_await expand_members(std::string(dn), lookup, limits);
 }
 
-auto session::group_memberships(std::string_view dn, const group_limits &limits)
+auto session::group_memberships(std::string_view dn, group_limits limits)
   -> task<ldap::result<group_listing>>
 {
 	const bool ad = active_directory();

@@ -372,7 +372,7 @@ Options: `URL`, `-D binddn`, `-w password`, `-Y EXTERNAL|SCRAM-SHA-256|GSSAPI`,
 `-U user`, `-b base`, `-Z` (StartTLS), `--allow-cleartext`, `--insecure`,
 `--ca file`, `--cert file`, `--key file`, `--name tab`, `--profiles file`,
 `--connect`, `--dump`, `--dark`, and `--screenshot file.ppm [--scene
-welcome|connect|browse|disconnect|home|search|search-tree|edit|add-attribute|new-entry|delete|add-to-group[-done]|remove-member[-done]|ad-account|ad-password|ad-rights|palette|results-table|reports|report] [--select dn] [--search text]` (renders offscreen;
+welcome|connect|browse|disconnect|home|search|search-tree|edit|add-attribute|new-entry|delete|add-to-group[-done]|remove-member[-done]|groups|ad-account|ad-password|ad-rights|palette|results-table|reports|report] [--select dn] [--search text]` (renders offscreen;
 `palette`: --select and its parent bookmarked, then Ctrl+K with --search typed;
 `ad-account`, `ad-password` and `ad-rights` show a made-up Active Directory user, without a server,
 `ad-rights` with a helpdesk's rights on it: attributes locked in edit mode, the rights popover open;
