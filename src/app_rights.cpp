@@ -134,37 +134,4 @@ void app::check_new_entry_rights(const tab &t, const std::vector<std::string> &c
 	}
 }
 
-// ---- the --screenshot scene: a delegated helpdesk identity on the AD user
-
-void app::show_rights_demo(std::string_view tip)
-{
-	const auto t = active();
-	if (!t || !t->has_current) {
-		return;
-	}
-	ldap::entry e;
-	e.dn = t->selected;
-	e.attributes.emplace_back(ldap::attribute_description::unchecked("allowedAttributesEffective"),
-	  std::initializer_list<std::string_view>{ "displayName",
-		"title",
-		"mail",
-		"description",
-		"telephoneNumber",
-		"mobile",
-		"department",
-		"physicalDeliveryOfficeName",
-		"info",
-		"givenName",
-		"lockoutTime" });
-	e.attributes.emplace_back(
-	  ldap::attribute_description::unchecked("sDRightsEffective"), std::initializer_list<std::string_view>{ "0" });
-	auto rights = ad_rights(e);
-	rights.dn = t->selected;
-	t->rights = std::make_shared<const entry_rights>(std::move(rights));
-	attach_rights(*t);
-	push_rights(*t);
-	push_attributes(*t);
-	ui_->global<Rights>().set_tip_attribute(slint::SharedString(tip));
-}
-
 }// namespace browser
