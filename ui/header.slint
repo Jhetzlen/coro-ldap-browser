@@ -115,15 +115,76 @@ component MoreActions inherits Rectangle {
     }
 }
 
+// The view tabs as one button and its menu, in a narrow window: the
+// connection's name keeps the room.
+component ViewMenu inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current;
+    callback changed(int);
+    width: label-row.preferred-width;
+    height: 34px;
+    border-radius: Theme.radius-md;
+    background: area.has-hover ? Theme.hover : Theme.sunken;
+    border-width: 1px;
+    border-color: Theme.border;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+    label-row := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 6px;
+        Text {
+            text: root.options[root.current];
+            font-size: Theme.text-sm;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Icon {
+            y: (parent.height - self.height) / 2;
+            source: Icons.chevron-down;
+        }
+    }
+    popup := PopupWindow {
+        x: 0px;
+        y: root.height + 6px;
+        width: 180px;
+        Rectangle {
+            border-radius: Theme.radius-md;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #10182828;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 1px;
+                for option[i] in root.options: HeaderMenuItem {
+                    icon: i == root.current ? Icons.check : @image-url("");
+                    text: option;
+                    clicked => {
+                        root.current = i;
+                        root.changed(i);
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component Header inherits Rectangle {
     in property <ConnectionInfo> info;
     // From the window's width: Export, Import and New entry behind one button,
     // the TLS badge as its icon (plain LDAP keeps "Not encrypted", its way to
     // encrypt), no Editing chip and tighter tabs (compact), then Edit and the
-    // plain badge as icons, no server badge, tighter spacing (narrow), so the
-    // header never overflows.
+    // plain badge as icons, no server badge, the view tabs as a menu, tighter
+    // spacing (narrow), so the header never overflows.
     in property <bool> compact;
     in property <bool> narrow;
+    property <[string]> views: ["Browse", "Schema", "Server", "Compare", "Reports"];
     background: Theme.surface;
     if Browser.editing: Rectangle {
         y: 0px;
@@ -195,11 +256,18 @@ export component Header inherits Rectangle {
                     }
                 }
             }
-            Segmented {
+            if !root.narrow: Segmented {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
-                options: ["Browse", "Schema", "Server", "Compare", "Reports"];
-                item-padding: root.narrow ? 12px : root.compact ? 16px : 24px;
+                options: root.views;
+                item-padding: root.compact ? 16px : 24px;
+                current <=> Browser.view;
+                changed => { Browser.view-changed(); }
+            }
+            // Narrow: the five tabs would squeeze the connection's name to "…".
+            if root.narrow: ViewMenu {
+                y: (parent.height - self.height) / 2;
+                options: root.views;
                 current <=> Browser.view;
                 changed => { Browser.view-changed(); }
             }
