@@ -100,6 +100,14 @@ TEST_CASE("a large group's members and membership state see every member", "[ran
 	CHECK(all->rows[1].title == "User 0001");
 	CHECK(all->rows.back().kind == entry_kind::person);
 
+	// A small group with the default limits: its members read, by name.
+	auto small = s.group_members(few);
+	REQUIRE(small);
+	REQUIRE(small->rows.size() == 3);
+	CHECK(small->rows[0].title == "User 0000");
+	CHECK(small->rows[0].kind == entry_kind::person);
+	CHECK_FALSE(small->rows[0].missing);
+
 	auto state = s.membership_state({ everyone, few });
 	REQUIRE(state);
 	REQUIRE(state->groups.size() == 2);

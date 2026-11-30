@@ -287,6 +287,13 @@ namespace {
 		if (o.scene == "search-tree") {
 			steps.emplace_back([browser] { browser().set_left_tab(0); });
 		}
+		if (o.scene == "groups") {
+			// --select's Members / Member of view: nested groups, a level at a time.
+			steps.emplace_back([browser] {
+				browser().set_entry_view(1);
+				browser().invoke_entry_view_changed();
+			});
+		}
 		if (o.scene == "results-table") {
 			// The search for --search as a table: telephoneNumber out, sn and uid in,
 			// sorted by sn; then saved as "Martins" (a saved connection only).

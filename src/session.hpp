@@ -244,12 +244,13 @@ class session
 	[[nodiscard]] auto apply(const ldif_record &r) -> task<ldap::result<void>>;
 
 	// The group's members, nested groups expanded, memberUid names found by uid.
-	[[nodiscard]] auto group_members(std::string_view dn, const group_limits &limits = {})
+	// (limits by value: a coroutine, started after the caller's temporaries end.)
+	[[nodiscard]] auto group_members(std::string_view dn, group_limits limits = {})
 	  -> task<ldap::result<group_listing>>;
 	// The groups `dn` is in, directly or nested: by memberOf where the server
 	// keeps it (with the primary group on Active Directory), else member /
 	// uniqueMember / memberUid searches. A level of nesting at a time.
-	[[nodiscard]] auto group_memberships(std::string_view dn, const group_limits &limits = {})
+	[[nodiscard]] auto group_memberships(std::string_view dn, group_limits limits = {})
 	  -> task<ldap::result<group_listing>>;
 
 	// Group membership changes (session_membership.cpp). The pickers' search:
