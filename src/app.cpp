@@ -89,8 +89,9 @@ namespace {
 		  std::ranges::count_if(word, [](char c) { return (static_cast<unsigned char>(c) & 0xC0U) != 0x80U; }));
 	}
 
-	auto children_status(const std::string &dn, std::size_t n, const page_token *next) -> std::string
+	auto children_status(const std::string &dn_text, std::size_t n, const page_token *next) -> std::string
 	{
+		const std::string dn = rdn_label(dn_text);// short: the status line is one line
 		if (next == nullptr) {
 			return n == 0 ? std::format("No children under {}", dn) : std::format("{} children under {}", n, dn);
 		}
@@ -963,6 +964,7 @@ void app::close_tab_now(const std::shared_ptr<tab> &closing)
 	compare_lost(closing);
 	if (tabs_.empty()) {
 		active_ = -1;
+		ui_->global<Browser>().set_status("");// the closed tab's last message
 		refresh_tabs();
 		if (browsing) {
 			show_welcome();
