@@ -433,7 +433,8 @@ void app::show_query_results(const std::shared_ptr<tab> &t,
 		return;
 	}
 	prepare_hits(*t, hits->entries, requested);
-	t->note = hits->note;
+	// Counted after the report post-filter: the rows shown, not the entries read.
+	t->note = hits->note_for(hits->entries.size());
 	t->results.next = hits->next;
 	set_status(*t,
 	  hits->entries.empty() ? std::string("No results") : std::format("{} entries found", hits->entries.size()));

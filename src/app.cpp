@@ -851,7 +851,8 @@ void app::more_results(const std::shared_ptr<tab> &t)
 			  return;
 		  }
 		  prepare_hits(*t, hits->entries, columns);
-		  t->note = hits->note;
+		  // Counted after the report post-filter: the rows shown, not the entries read.
+		  t->note = hits->note_for(t->result_model->row_count() + hits->entries.size());
 		  t->results.next = hits->next;
 		  push_results(*t, hits->entries, true);
 		  filter_results(t, hits->entries, true);
