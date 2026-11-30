@@ -599,8 +599,9 @@ void dit_tree::set_children(std::string_view dn,
 	append_children(dn, std::move(children), std::move(more), sorted);
 	n->loading = false;
 	n->loaded = true;
-	n->has_children = !n->children.empty();
-	n->expanded = !n->children.empty();
+	// An empty first page with a cookie (entries the identity cannot see): more to load.
+	n->has_children = !n->children.empty() || n->more.has_value();
+	n->expanded = *n->has_children;
 }
 
 void dit_tree::append_children(std::string_view dn,
@@ -616,12 +617,12 @@ void dit_tree::append_children(std::string_view dn,
 	if (!n->children.empty()) {
 		known.reserve(n->children.size());
 		for (const auto &c : n->children) {
-			known.insert(text::ascii_lower(c->dn));
+			known.insert(dn_key(c->dn));
 		}
 	}
 	n->children.reserve(n->children.size() + children.size());
 	for (auto &c : children) {
-		if (!known.empty() && known.contains(text::ascii_lower(c.dn))) {
+		if (!known.empty() && known.contains(dn_key(c.dn))) {
 			continue;
 		}
 		auto label = rdn_label(c.dn);

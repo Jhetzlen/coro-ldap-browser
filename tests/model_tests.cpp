@@ -76,6 +76,10 @@ TEST_CASE("same_dn compares DNs, not strings")
 {
 	CHECK(same_dn("cn=Zoë,DC=Example,dc=org", "CN=Zoë, dc=example,dc=org"));
 	CHECK_FALSE(same_dn("cn=a,dc=org", "cn=b,dc=org"));
+	// dn_key: LDAPprep case folding beyond ASCII, AVAs in any order.
+	CHECK(same_dn("cn=ZOË,dc=org", "cn=zoë,dc=org"));
+	CHECK(same_dn("cn=a+uid=b,dc=org", "UID=b+cn=A,dc=org"));
+	CHECK(same_dn("not a dn", "NOT A DN"));
 }
 
 TEST_CASE("attribute_rows gives one row per value, grouped by section")
@@ -255,6 +259,31 @@ TEST_CASE("dit_tree pages long child lists behind a \"Show more\" row")
 	CHECK_FALSE(t.load_more(parent));
 }
 
+TEST_CASE("dit_tree: an empty first page with a cookie can still be expanded")
+{
+	const std::string parent = "ou=hidden,dc=example,dc=org";
+	dit_tree t;
+	t.reset({ parent });
+	REQUIRE(t.toggle(parent) == toggle_result::needs_load);
+	t.set_children(parent, {}, page_token{ .cookie = "c1", .loaded = 0 });
+	auto rows = t.rows();
+	REQUIRE(rows.size() == 2);
+	CHECK(rows[0].expandable);
+	CHECK(rows[0].expanded);
+	CHECK(rows[1].more);
+	CHECK(t.load_more(parent));
+	t.append_children(parent, { { .dn = "cn=a," + parent } }, std::nullopt, false);
+	rows = t.rows();
+	REQUIRE(rows.size() == 2);
+	CHECK(rows[1].label == "cn=a");
+
+	dit_tree none;
+	none.reset({ parent });
+	(void)none.toggle(parent);
+	none.set_children(parent, {});
+	CHECK_FALSE(none.rows()[0].expandable);
+}
+
 TEST_CASE("dit_tree sorts unsorted pages by label as they come")
 {
 	const std::string parent = "ou=large,dc=example,dc=org";
@@ -284,6 +313,15 @@ TEST_CASE("dit_tree reveals an entry not loaded yet among a long list")
 	t.append_children(parent, { { .dn = far } }, std::nullopt, false);
 	const auto rows = t.rows();
 	CHECK(std::ranges::count(rows, far, &tree_row::dn) == 1);
+
+	// The server spells the DN differently from the reveal(): still one row.
+	dit_tree spelled;
+	spelled.reset({ parent });
+	(void)spelled.toggle(parent);
+	spelled.set_children(parent, { { .dn = "cn=Person 00001," + parent } }, page_token{ .cookie = "x", .loaded = 1 });
+	REQUIRE(spelled.reveal("cn=ZOË,ou=large,dc=example,dc=org").visible);
+	spelled.append_children(parent, { { .dn = "cn=Zoë," + parent } }, std::nullopt, false);
+	CHECK(spelled.rows().size() == 3);// the parent, Person 00001 and Zoë once
 
 	dit_tree done;
 	done.reset({ parent });
