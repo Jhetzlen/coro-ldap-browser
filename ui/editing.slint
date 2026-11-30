@@ -1,7 +1,7 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Changes } from "theme.slint";
 import { Browser, Clipboard, AttrRow, DiffRow, NewField, Choice, ImportRow } from "state.slint";
-import { Banner, Button, Card, Checkbox, Chip, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
+import { Banner, Button, Card, Checkbox, Chip, DialogError, DialogFooter, DialogHeader, EmptyState, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
 import { MembershipDialog } from "membership.slint";
 import { AccountPasswordDialog } from "account.slint";
 import { Rights } from "rights.slint";
@@ -62,6 +62,10 @@ export component AttributeEditor inherits Rectangle {
             horizontal-stretch: 1;
             font-size: Theme.text-md;
             text: root.item.full;
+            // Typing breaks the binding above: a row the ListView reuses for
+            // another value (scrolling, a refresh) gets that value's text back.
+            property <string> shown: root.item.name + "|" + root.item.index + "|" + root.item.full;
+            changed shown => { self.text = root.item.full; }
             placeholder: root.item.hint != "" ? root.item.hint : "Value";
             edited => { Browser.value-edited(root.item.name, root.item.index, self.text); }
         }
@@ -394,84 +398,6 @@ component ChoiceList inherits Rectangle {
             }
         }
     }
-}
-
-component DialogHeader inherits HorizontalLayout {
-    in property <string> title;
-    in property <string> subtitle;
-    in property <image> icon;
-    in property <color> tint: Theme.accent;
-    spacing: 12px;
-    Rectangle {
-        width: 36px;
-        height: 36px;
-        border-radius: 10px;
-        background: root.tint.with-alpha(0.14);
-        Icon {
-            width: 18px;
-            height: 18px;
-            source: root.icon;
-            tint: root.tint;
-        }
-    }
-    VerticalLayout {
-        alignment: center;
-        spacing: 2px;
-        Text {
-            text: root.title;
-            font-size: Theme.text-lg;
-            font-weight: 600;
-            color: Theme.text;
-            overflow: elide;
-        }
-        if root.subtitle != "": Text {
-            text: root.subtitle;
-            font-size: Theme.text-sm;
-            font-family: Theme.mono;
-            color: Theme.text-muted;
-            overflow: elide;
-        }
-    }
-    Rectangle {
-        horizontal-stretch: 1;
-    }
-    IconButton {
-        icon: Icons.close;
-        clicked => { Browser.dialog-closed(); }
-    }
-}
-
-component DialogFooter inherits HorizontalLayout {
-    in property <string> action;
-    in property <string> kind: "primary";
-    in property <bool> enabled: true;
-    in property <bool> cancel: true;
-    callback act();
-    spacing: 10px;
-    if Browser.dialog-busy: LoadingDot {
-        y: (parent.height - self.height) / 2;
-    }
-    Rectangle {
-        horizontal-stretch: 1;
-    }
-    if root.cancel: Button {
-        text: "Cancel";
-        kind: "ghost";
-        clicked => { Browser.dialog-closed(); }
-    }
-    if root.action != "": Button {
-        text: root.action;
-        kind: root.kind;
-        enabled: root.enabled && !Browser.dialog-busy;
-        clicked => { root.act(); }
-    }
-}
-
-component DialogError inherits Text {
-    text: Browser.dialog-error;
-    font-size: Theme.text-sm;
-    color: Theme.danger;
-    wrap: word-wrap;
 }
 
 component NewEntryDialog inherits VerticalLayout {

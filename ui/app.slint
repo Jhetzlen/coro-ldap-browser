@@ -64,6 +64,9 @@ component ConnectionRow inherits Rectangle {
         clicked => { root.selected(); }
         double-clicked => { root.activated(); }
     }
+    if root.info.server-type != "": Tooltip {
+        text: @markdown("\{root.info.server-type} at \{root.info.server}");
+    }
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 8px;
@@ -103,7 +106,8 @@ component ConnectionRow inherits Rectangle {
                 overflow: elide;
             }
         }
-        // Open: close (disconnect). Offline: reconnect, as a click on the row does.
+        // Open: close (disconnect). Offline: reconnect, as a double-click on the row
+        // does (a click opens its settings).
         if !root.info.offline && (area.has-hover || root.active): IconButton {
             y: (parent.height - self.height) / 2;
             size: 24px;
@@ -114,7 +118,7 @@ component ConnectionRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             size: 24px;
             icon: Icons.refresh;
-            clicked => { root.selected(); }
+            clicked => { root.activated(); }
         }
     }
 }
@@ -427,7 +431,11 @@ component WelcomePage inherits Rectangle {
                 for p[i] in Browser.profiles: ProfileTile {
                     card: p;
                     opened => { Browser.profile-opened(i); }
-                    deleted => { Browser.profile-deleted(i); }
+                    // Confirmed in the form, as its "Delete…" asks: nothing is lost on a stray click.
+                    deleted => {
+                        Browser.form-delete-asked = true;
+                        Browser.profile-opened(i);
+                    }
                 }
             }
         }
@@ -531,6 +539,10 @@ component ConnectPage inherits Rectangle {
         || (root.authz-auth && Browser.form-authz-id != "") || Browser.form-errors.tls != "";
     property <bool> advanced-open;
     property <bool> deleting;// the delete confirmation is shown
+    init => {
+        root.deleting = Browser.form-delete-asked;
+        Browser.form-delete-asked = false;
+    }
     property <bool> show-advanced: root.advanced-set || root.advanced-open;
     property <string> advanced-summary: root.tls && root.authz-auth ? "certificates, authorization identity"
         : root.ntlm-tls ? "trusted CAs, client certificate, channel binding"
@@ -918,8 +930,26 @@ component SecurityBadge inherits Chip {
     fill: security == 1 ? Theme.success-soft : security == 2 ? Theme.hover : Theme.warning-soft;
 }
 
-// The header's Export, Import and New entry, behind one button in a narrow window.
-component MoreItem inherits Rectangle {
+// The server's kind, after the address: a click opens the Server page.
+component ServerBadge inherits Chip {
+    in property <string> kind;
+    in property <string> vendor;
+    callback clicked();
+    text: kind;
+    has-icon: true;
+    icon: Icons.server;
+    fill: area.has-hover ? Theme.pressed : Theme.hover;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Tooltip {
+        text: @markdown("\{root.vendor != "" ? root.vendor : root.kind}: click for the Server page");
+    }
+}
+
+// The header's Export, Import and New entry, behind one button below 1400px.
+component HeaderMenuItem inherits Rectangle {
     in property <image> icon;
     in property <string> text;
     callback clicked();
@@ -970,17 +1000,17 @@ component MoreActions inherits Rectangle {
             VerticalLayout {
                 padding: 6px;
                 spacing: 1px;
-                MoreItem {
+                HeaderMenuItem {
                     icon: Icons.download;
                     text: "Export";
                     clicked => { Browser.open-dialog("export", ""); }
                 }
-                MoreItem {
+                HeaderMenuItem {
                     icon: Icons.upload;
                     text: "Import";
                     clicked => { Browser.open-dialog("import", ""); }
                 }
-                MoreItem {
+                HeaderMenuItem {
                     icon: Icons.file-plus;
                     text: "New entry";
                     clicked => { Browser.open-dialog("new-entry", ""); }
@@ -992,10 +1022,11 @@ component MoreActions inherits Rectangle {
 
 component Header inherits Rectangle {
     in property <ConnectionInfo> info;
-    // From the window's width: secondary actions as icons, the TLS badge as
-    // its icon and tighter tabs (compact), then Edit as an icon, Export, Import
-    // and New entry behind one button, tighter spacing (narrow), so the header
-    // never overflows.
+    // From the window's width: Export, Import and New entry behind one button,
+    // the TLS badge as its icon (plain LDAP keeps "Not encrypted", its way to
+    // encrypt), no Editing chip and tighter tabs (compact), then Edit and the
+    // plain badge as icons, no server badge, tighter spacing (narrow), so the
+    // header never overflows.
     in property <bool> compact;
     in property <bool> narrow;
     background: Theme.surface;
@@ -1036,7 +1067,7 @@ component Header inherits Rectangle {
                     SecurityBadge {
                         y: (parent.height - self.height) / 2;
                         security: root.info.security;
-                        icon-only: root.compact;
+                        icon-only: root.narrow || (root.compact && root.info.security != 0);
                         upgrading: root.info.busy && Browser.upgrading;
                         upgrade => { Browser.upgrade-tls(); }
                     }
@@ -1044,11 +1075,29 @@ component Header inherits Rectangle {
                         horizontal-stretch: 1;
                     }
                 }
-                Text {
-                    text: root.info.server + "  ·  " + root.info.identity;
-                    font-size: Theme.text-sm;
-                    color: Theme.text-muted;
-                    overflow: elide;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: root.info.server + "  ·  " + root.info.identity;
+                        font-size: Theme.text-sm;
+                        color: Theme.text-muted;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    // Narrow: no room; the sidebar row's tooltip and the Server tab say it.
+                    if root.info.server-type != "" && !root.narrow: ServerBadge {
+                        y: (parent.height - self.height) / 2;
+                        height: 18px;
+                        kind: root.info.server-type;
+                        vendor: root.info.server-vendor;
+                        clicked => {
+                            Browser.view = 2;
+                            Browser.view-changed();
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
                 }
             }
             Segmented {
@@ -1059,8 +1108,8 @@ component Header inherits Rectangle {
                 current <=> Browser.view;
                 changed => { Browser.view-changed(); }
             }
-            // Narrow: the accent bar and the Done button say it.
-            if Browser.editing && !root.narrow: Chip {
+            // Compact: the accent bar and the Done button say it.
+            if Browser.editing && !root.compact: Chip {
                 y: (parent.height - self.height) / 2;
                 text: "Editing";
                 has-icon: true;
@@ -1080,31 +1129,31 @@ component Header inherits Rectangle {
                 icon: Icons.refresh;
                 clicked => { Browser.refresh(); }
             }
-            if Browser.view == 0 && !root.narrow: Button {
+            if Browser.view == 0 && !root.compact: Button {
                 y: (parent.height - self.height) / 2;
-                text: root.compact ? "" : "Export";
+                text: "Export";
                 kind: "ghost";
                 has-icon: true;
                 icon: Icons.download;
                 clicked => { Browser.open-dialog("export", ""); }
             }
-            if Browser.view == 0 && !root.narrow: Button {
+            if Browser.view == 0 && !root.compact: Button {
                 y: (parent.height - self.height) / 2;
-                text: root.compact ? "" : "Import";
+                text: "Import";
                 kind: "ghost";
                 has-icon: true;
                 icon: Icons.upload;
                 clicked => { Browser.open-dialog("import", ""); }
             }
-            if Browser.view == 0 && !root.narrow: Button {
+            if Browser.view == 0 && !root.compact: Button {
                 y: (parent.height - self.height) / 2;
-                text: root.compact ? "" : "New entry";
+                text: "New entry";
                 kind: "ghost";
                 has-icon: true;
                 icon: Icons.file-plus;
                 clicked => { Browser.open-dialog("new-entry", ""); }
             }
-            if Browser.view == 0 && root.narrow: MoreActions {
+            if Browser.view == 0 && root.compact: MoreActions {
                 y: (parent.height - self.height) / 2;
             }
             if Browser.view == 0: Button {
@@ -1566,6 +1615,33 @@ component NavigatorPane inherits Card {
         if Browser.left-tab == 2: LivePane {
             vertical-stretch: 1;
         }
+        // What the last action did ("12 entries found", "Created …"); errors go to the banner.
+        if Browser.status != "": Rectangle {
+            height: 18px;
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 6px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    width: 12px;
+                    height: 12px;
+                    source: Icons.info;
+                    tint: Theme.text-muted;
+                }
+                Text {
+                    text: Browser.status;
+                    font-size: Theme.text-xs;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+            Tooltip {
+                text: @markdown("\{Browser.status}");
+            }
+        }
     }
 }
 
@@ -1775,6 +1851,14 @@ component GroupItem inherits Rectangle {
 
 component EntryCard inherits Card {
     property <int> value-index: -1;
+    // The value panel shows a row by its index: closed when the rows change
+    // under it (another entry, a section folded or opened, another view).
+    property <string> shown-dn: Browser.selected-dn;
+    property <int> row-count: Browser.attributes.length;
+    property <int> shown-view: Browser.entry-view;
+    changed shown-dn => { root.value-index = -1; }
+    changed row-count => { root.value-index = -1; }
+    changed shown-view => { root.value-index = -1; }
     property <bool> show-base64;
     // The Members / Member of view; in edit mode too, where it changes memberships.
     property <bool> show-groups: Browser.entry-view == 1 && !(Browser.editing && Browser.entry-deleted);

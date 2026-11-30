@@ -1,43 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Icons, Kinds, Changes } from "theme.slint";
-import { Button, Chip, EmptyState, Icon, IconButton, LoadingDot, Segmented, TextField } from "widgets.slint";
+import { Button, Chip, EmptyState, Icon, IconButton, LoadingDot, Segmented, TextField, ToggleChip } from "widgets.slint";
 import { Browser, LiveRow, LiveChange } from "state.slint";
-
-component KindToggle inherits Rectangle {
-    in property <int> kind;
-    in property <int> count;
-    in property <bool> shown;
-    height: 24px;
-    min-width: row.preferred-width;
-    border-radius: 12px;
-    background: shown ? Changes.color(kind).with-alpha(Theme.dark ? 0.18 : 0.12) : area.has-hover ? Theme.hover : transparent;
-    border-width: 1px;
-    border-color: shown ? Changes.color(kind).with-alpha(0.35) : Theme.border-strong;
-    animate background { duration: 120ms; }
-    area := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { Browser.live-kind-toggled(root.kind); }
-    }
-    row := HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 9px;
-        spacing: 5px;
-        Rectangle {
-            y: (parent.height - self.height) / 2;
-            width: 7px;
-            height: 7px;
-            border-radius: 3.5px;
-            background: root.shown ? Changes.color(root.kind) : Theme.text-muted;
-        }
-        Text {
-            text: Changes.label(root.kind) + " " + root.count;
-            font-size: Theme.text-xs;
-            font-weight: 500;
-            color: root.shown ? Theme.text : Theme.text-muted;
-            vertical-alignment: center;
-        }
-    }
-}
 
 component LiveItem inherits Rectangle {
     in property <LiveRow> item;
@@ -264,10 +228,12 @@ export component LivePane inherits VerticalLayout {
     // Counters (each a type filter), pause
     HorizontalLayout {
         spacing: 5px;
-        for kind in [0, 1, 2, 3]: KindToggle {
-            kind: kind;
+        for kind in [0, 1, 2, 3]: ToggleChip {
+            tint: Changes.color(kind);
+            label: Changes.label(kind);
             count: Browser.live-counts[kind];
             shown: Browser.live-shown[kind];
+            toggled => { Browser.live-kind-toggled(kind); }
         }
         Rectangle {
             horizontal-stretch: 1;

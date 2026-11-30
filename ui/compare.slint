@@ -1,7 +1,7 @@
 // The compare page: entries or subtrees of two connections side by side.
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { Banner, Button, Card, Chip, EmptyState, LoadingDot, Segmented, TextField } from "widgets.slint";
+import { Banner, Button, Card, Chip, EmptyState, LoadingDot, Segmented, TextField, ToggleChip } from "widgets.slint";
 import { Browser, CompareRow, AttributeDiff } from "state.slint";
 
 // Different, only left, only right, same.
@@ -29,40 +29,6 @@ global Diffs {
             return "Only right";
         }
         return "Same";
-    }
-}
-
-component DiffToggle inherits Rectangle {
-    in property <int> kind;
-    height: 24px;
-    min-width: row.preferred-width;
-    property <bool> shown: Browser.compare-shown[root.kind];
-    border-radius: 12px;
-    background: shown ? Diffs.color(kind).with-alpha(Theme.dark ? 0.18 : 0.12) : area.has-hover ? Theme.hover : transparent;
-    border-width: 1px;
-    border-color: shown ? Diffs.color(kind).with-alpha(0.35) : Theme.border-strong;
-    area := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { Browser.compare-toggle(root.kind); }
-    }
-    row := HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 9px;
-        spacing: 5px;
-        Rectangle {
-            y: (parent.height - self.height) / 2;
-            width: 7px;
-            height: 7px;
-            border-radius: 3.5px;
-            background: root.shown ? Diffs.color(root.kind) : Theme.text-muted;
-        }
-        Text {
-            text: Diffs.label(root.kind) + " " + Browser.compare-counts[root.kind];
-            font-size: Theme.text-xs;
-            font-weight: 500;
-            color: root.shown ? Theme.text : Theme.text-muted;
-            vertical-alignment: center;
-        }
     }
 }
 
@@ -296,11 +262,12 @@ export component ComparePage inherits VerticalLayout {
                 spacing: 6px;
                 HorizontalLayout {
                     spacing: 6px;
-                    DiffToggle {
-                        kind: 0;
-                    }
-                    DiffToggle {
-                        kind: 1;
+                    for k in [0, 1]: ToggleChip {
+                        tint: Diffs.color(k);
+                        label: Diffs.label(k);
+                        count: Browser.compare-counts[k];
+                        shown: Browser.compare-shown[k];
+                        toggled => { Browser.compare-toggle(k); }
                     }
                     Rectangle {
                         horizontal-stretch: 1;
@@ -308,11 +275,12 @@ export component ComparePage inherits VerticalLayout {
                 }
                 HorizontalLayout {
                     spacing: 6px;
-                    DiffToggle {
-                        kind: 2;
-                    }
-                    DiffToggle {
-                        kind: 3;
+                    for k in [2, 3]: ToggleChip {
+                        tint: Diffs.color(k);
+                        label: Diffs.label(k);
+                        count: Browser.compare-counts[k];
+                        shown: Browser.compare-shown[k];
+                        toggled => { Browser.compare-toggle(k); }
                     }
                     Rectangle {
                         horizontal-stretch: 1;

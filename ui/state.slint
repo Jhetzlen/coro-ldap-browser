@@ -17,6 +17,10 @@ export struct ConnectionInfo {
     profile: int,// sidebar rows: the saved connection, -1 for none
     security: int,// 0 plain, 1 TLS, 2 local socket
     server: string,
+    // What the root DSE says the server is: "OpenLDAP", "389 Directory Server 2.4",
+    // empty when it tells nothing; its vendorName and vendorVersion, for the tooltip.
+    server-type: string,
+    server-vendor: string,
     slot: int,
     tab: int,// sidebar rows: the open connection, -1 when offline
     title: string,
@@ -231,6 +235,8 @@ export global Browser {
     callback new-connection();
     callback profile-opened(int);
     callback profile-deleted(int);
+    // The Welcome page's trash: the form opens on its delete confirmation.
+    in-out property <bool> form-delete-asked;
 
     // Connect form
     in-out property <int> profile-index: -1;

@@ -2,7 +2,7 @@
 // account actions of edit mode and the password dialog (reset or change).
 import { Theme, Icons } from "theme.slint";
 import { Browser, Clipboard } from "state.slint";
-import { Button, Checkbox, Chip, Field, Hint, Icon, IconButton, LoadingDot, Segmented, TextField } from "widgets.slint";
+import { Button, Checkbox, Chip, DialogError, DialogFooter, DialogHeader, Field, Hint, Icon, IconButton, LoadingDot, Segmented, TextField } from "widgets.slint";
 
 export struct AccountChip {
     text: string,
@@ -119,44 +119,10 @@ export component AccountPasswordDialog inherits VerticalLayout {
         ? (Account.generate ? Account.generated != "" : root.typed-ok)
         : Account.current-password != "" && root.typed-ok);
     spacing: 14px;
-    HorizontalLayout {
-        spacing: 12px;
-        Rectangle {
-            width: 36px;
-            height: 36px;
-            border-radius: 10px;
-            background: Theme.accent.with-alpha(0.14);
-            Icon {
-                width: 18px;
-                height: 18px;
-                source: Icons.key;
-                tint: Theme.accent;
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            spacing: 2px;
-            Text {
-                text: "Set password";
-                font-size: Theme.text-lg;
-                font-weight: 600;
-                color: Theme.text;
-            }
-            Text {
-                text: Browser.target-dn;
-                font-size: Theme.text-sm;
-                font-family: Theme.mono;
-                color: Theme.text-muted;
-                overflow: elide;
-            }
-        }
-        Rectangle {
-            horizontal-stretch: 1;
-        }
-        IconButton {
-            icon: Icons.close;
-            clicked => { Browser.dialog-closed(); }
-        }
+    DialogHeader {
+        title: "Set password";
+        subtitle: Browser.target-dn;
+        icon: Icons.key;
     }
     if Account.offer-save: VerticalLayout {
         spacing: 12px;
@@ -269,31 +235,11 @@ export component AccountPasswordDialog inherits VerticalLayout {
             text: "User must change password at next logon";
             checked <=> Account.must-change-next;
         }
-        if Browser.dialog-error != "": Text {
-            text: Browser.dialog-error;
-            font-size: Theme.text-sm;
-            color: Theme.danger;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            spacing: 10px;
-            if Browser.dialog-busy: LoadingDot {
-                y: (parent.height - self.height) / 2;
-            }
-            Rectangle {
-                horizontal-stretch: 1;
-            }
-            Button {
-                text: "Cancel";
-                kind: "ghost";
-                clicked => { Browser.dialog-closed(); }
-            }
-            Button {
-                text: Account.mode == 0 ? "Reset password" : "Change password";
-                kind: "primary";
-                enabled: root.ready && !Browser.dialog-busy;
-                clicked => { Account.submit-password(); }
-            }
+        if Browser.dialog-error != "": DialogError { }
+        DialogFooter {
+            action: Account.mode == 0 ? "Reset password" : "Change password";
+            enabled: root.ready;
+            act => { Account.submit-password(); }
         }
     }
 }
