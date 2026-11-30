@@ -279,8 +279,9 @@ void app::run_import(const std::shared_ptr<tab> &t, bool dry)
 			  if (problem.empty()) {
 				  out.touched.push_back(r.dn);
 				  if (r.change == ldif_change::modrdn) {
-					  out.touched.push_back(
-						r.new_superior.empty() ? r.dn : std::format("{},{}", r.new_rdn, r.new_superior));
+					  // The new DN: under the new superior, else the same parent.
+					  const std::string parent = r.new_superior.empty() ? parent_text(r.dn) : r.new_superior;
+					  out.touched.push_back(parent.empty() ? r.new_rdn : std::format("{},{}", r.new_rdn, parent));
 				  }
 			  } else {
 				  ++out.failed;

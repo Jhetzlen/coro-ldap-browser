@@ -572,6 +572,9 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  }
 		  t->current = *e;
 		  t->has_current = true;
+		  if (t->rights && !same_dn(t->rights->dn, dn)) {
+			  t->rights.reset();// the previous entry's; this one's are read below (load_rights)
+		  }
 		  if (t->editing) {
 			  t->edit.emplace(e->user, t->schema);
 			  attach_rights(*t);
