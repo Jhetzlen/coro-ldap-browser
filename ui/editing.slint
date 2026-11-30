@@ -62,6 +62,10 @@ export component AttributeEditor inherits Rectangle {
             horizontal-stretch: 1;
             font-size: Theme.text-md;
             text: root.item.full;
+            // Typing breaks the binding above: a row the ListView reuses for
+            // another value (scrolling, a refresh) gets that value's text back.
+            property <string> shown: root.item.name + "|" + root.item.index + "|" + root.item.full;
+            changed shown => { self.text = root.item.full; }
             placeholder: root.item.hint != "" ? root.item.hint : "Value";
             edited => { Browser.value-edited(root.item.name, root.item.index, self.text); }
         }

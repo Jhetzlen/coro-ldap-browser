@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
 import { Browser, DropChoice } from "state.slint";
 
@@ -41,7 +42,9 @@ export component Button inherits Rectangle {
     height: 34px;
     min-width: layout.preferred-width;
     border-radius: Theme.radius-md;
-    background: !enabled ? (primary ? Theme.accent.with-alpha(0.45) : transparent)
+    // Disabled: primary and destructive keep a faded fill (white text on
+    // nothing would vanish), the others go flat.
+    background: !enabled ? (primary ? Theme.accent.with-alpha(0.45) : kind == "destructive" ? Theme.danger.with-alpha(0.45) : transparent)
         : primary ? (area.pressed ? Theme.accent-hover.darker(0.1) : area.has-hover ? Theme.accent-hover : Theme.accent)
         : kind == "destructive" ? (area.pressed ? Theme.danger.darker(0.2) : area.has-hover ? Theme.danger.darker(0.1) : Theme.danger)
         : kind == "danger" ? (area.has-hover ? Theme.danger-soft : transparent)
@@ -643,37 +646,44 @@ export component Dropdown inherits Rectangle {
             drop-shadow-color: #10182828;
             VerticalLayout {
                 padding: 4px;
-                spacing: 1px;
-                for c in root.items: Rectangle {
-                    height: c.detail != "" ? 42px : 30px;
-                    border-radius: Theme.radius-sm;
-                    background: c.key == root.selected ? Theme.accent-soft : item-area.has-hover && c.enabled ? Theme.hover : transparent;
-                    item-area := TouchArea {
-                        mouse-cursor: c.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
-                        clicked => {
-                            if c.enabled {
-                                root.picked(c.key);
-                                popup.close();
+                // Many certificates: a list that scrolls, not one past the window.
+                scroll := ScrollView {
+                    height: min(list.preferred-height, 300px);
+                    list := VerticalLayout {
+                        width: scroll.visible-width;
+                        spacing: 1px;
+                        for c in root.items: Rectangle {
+                            height: c.detail != "" ? 42px : 30px;
+                            border-radius: Theme.radius-sm;
+                            background: c.key == root.selected ? Theme.accent-soft : item-area.has-hover && c.enabled ? Theme.hover : transparent;
+                            item-area := TouchArea {
+                                mouse-cursor: c.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
+                                clicked => {
+                                    if c.enabled {
+                                        root.picked(c.key);
+                                        popup.close();
+                                    }
+                                }
                             }
-                        }
-                    }
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 1px;
-                            Text {
-                                text: c.label;
-                                font-size: Theme.text-md;
-                                color: !c.enabled ? Theme.text-muted : c.key == root.selected ? Theme.accent : Theme.text;
-                                overflow: elide;
-                            }
-                            if c.detail != "": Text {
-                                text: c.detail;
-                                font-size: Theme.text-xs;
-                                color: Theme.text-muted;
-                                overflow: elide;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 1px;
+                                    Text {
+                                        text: c.label;
+                                        font-size: Theme.text-md;
+                                        color: !c.enabled ? Theme.text-muted : c.key == root.selected ? Theme.accent : Theme.text;
+                                        overflow: elide;
+                                    }
+                                    if c.detail != "": Text {
+                                        text: c.detail;
+                                        font-size: Theme.text-xs;
+                                        color: Theme.text-muted;
+                                        overflow: elide;
+                                    }
+                                }
                             }
                         }
                     }
