@@ -1,5 +1,6 @@
 """A tiny fake Active Directory for tests/ranged_server_tests.cpp: anonymous
-bind, base and subtree searches (objectClass=* only), and AD's ranged
+bind, base and subtree searches (equality, presence, AND, OR and NOT filters;
+distinguishedName as an attribute), memberOf kept from member, and AD's ranged
 retrieval (MS-ADTS 3.1.1.3.1.3.3) with MaxValRange 1500: a group of 3200
 members comes back as member;range=0-1499 (next to a value-less member for
 "*"), member;range=1500-2999 and member;range=3000-*.
@@ -88,6 +89,22 @@ def build():
     add(f"CN=Everyone,OU=Groups,{BASE}", objectClass=["top", "group"], cn="Everyone", sAMAccountName="Everyone",
         member=[user(i) for i in range(BIG)])
     add(f"CN=Few,OU=Groups,{BASE}", objectClass=["top", "group"], cn="Few", member=[user(i) for i in range(3)])
+    # Few is in Nested; every user's primary group is Domain Users (RID 513), listed in no member.
+    add(f"CN=Nested,OU=Groups,{BASE}", objectClass=["top", "group"], cn="Nested", member=[f"CN=Few,OU=Groups,{BASE}"])
+    add(f"CN=Domain Users,OU=Groups,{BASE}", objectClass=["top", "group"], cn="Domain Users", objectSid=sid(513))
+    for i in range(3):
+        _, attrs = entries[user(i).lower()]
+        attrs["objectSid"] = [sid(1100 + i)]
+        attrs["primaryGroupID"] = ["513"]
+    for _, (dn, attrs) in list(entries.items()):
+        for m in attrs.get("member", []):
+            entries[m.lower()][1].setdefault("memberOf", []).append(dn)
+
+
+def sid(rid):
+    """S-1-5-21-1-2-3-rid in binary form."""
+    subs = [21, 1, 2, 3, rid]
+    return bytes([1, len(subs)]) + (5).to_bytes(6, "big") + b"".join(s.to_bytes(4, "little") for s in subs)
 
 
 def root_dse():
@@ -140,6 +157,30 @@ def done(mid, tag, code=0, msg=""):
     return seq(enc_int(0x02, mid), seq(enc_int(0x0A, code), enc_str(""), enc_str(msg), tag=tag))
 
 
+def as_bytes(v):
+    return v.lower().encode() if isinstance(v, str) else v
+
+
+def matches(tag, content, dn, attrs):
+    """RFC 4511 filters: and, or, not, equalityMatch, present; anything else matches."""
+    if tag in (0xA0, 0xA1):
+        results = [matches(t, c, dn, attrs) for t, c in children(content)]
+        return all(results) if tag == 0xA0 else any(results)
+    if tag == 0xA2:
+        t, c, _ = dec(content, 0)
+        return not matches(t, c, dn, attrs)
+    if tag == 0x87:
+        name = content.decode().lower()
+        return name == "objectclass" or any(k.lower() == name for k in attrs)
+    if tag == 0xA3:
+        (_, name), (_, value) = children(content)
+        name = name.decode().lower()
+        values = [dn] if name == "distinguishedname" else \
+            [v for k, vs in attrs.items() if k.lower() == name for v in vs]
+        return any(as_bytes(v) == value.lower() if isinstance(v, str) else v == value for v in values)
+    return True
+
+
 def search(mid, op):
     parts = children(op)
     base = parts[0][1].decode()
@@ -151,10 +192,11 @@ def search(mid, op):
     low = base.lower()
     if low not in entries:
         return [done(mid, 0x65, 32, "0000208D: NameErr: DSID-03100241, problem 2001 (NO_OBJECT)")]
+    tag, content = parts[6]
     out = []
     for k, (dn, attrs) in entries.items():
-        if (scope == 0 and k == low) or (scope == 1 and k.split(",", 1)[-1] == low) or \
-                (scope == 2 and (k == low or k.endswith("," + low))):
+        if ((scope == 0 and k == low) or (scope == 1 and k.split(",", 1)[-1] == low) or
+                (scope == 2 and (k == low or k.endswith("," + low)))) and matches(tag, content, dn, attrs):
             out.append(entry_msg(mid, dn, attrs, wanted))
     return out + [done(mid, 0x65)]
 

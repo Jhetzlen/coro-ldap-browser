@@ -38,6 +38,7 @@
 
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace browser {
@@ -246,8 +247,8 @@ class session
 	[[nodiscard]] auto group_members(std::string_view dn, const group_limits &limits = {})
 	  -> task<ldap::result<group_listing>>;
 	// The groups `dn` is in, directly or nested: by memberOf where the server
-	// keeps it, else member / uniqueMember / memberUid searches; on Active
-	// Directory LDAP_MATCHING_RULE_IN_CHAIN.
+	// keeps it (with the primary group on Active Directory), else member /
+	// uniqueMember / memberUid searches. A level of nesting at a time.
 	[[nodiscard]] auto group_memberships(std::string_view dn, const group_limits &limits = {})
 	  -> task<ldap::result<group_listing>>;
 
@@ -296,6 +297,13 @@ class session
   private:
 	// Groups matching `filter` under the roots, every page.
 	[[nodiscard]] auto find_groups(std::string filter) -> task<ldap::result<std::vector<group_ref>>>;
+	[[nodiscard]] auto find_groups(ldap::filter filter) -> task<ldap::result<std::vector<group_ref>>>;
+	// The entries `dns` name, by dn_key(), with `attributes`, read at once: on
+	// Active Directory one search per 50 under their naming context, else one
+	// base read each, in flight together. One left out: no such entry, or not
+	// readable.
+	[[nodiscard]] auto read_entries(std::vector<std::string> dns, std::vector<std::string> attributes)
+	  -> task<ldap::result<std::unordered_map<std::string, ldap::entry>>>;
 	// The entries each memberUid value names, added to `info`.
 	[[nodiscard]] auto resolve_uids(const std::vector<std::string> &uids, member_info &info) -> task<ldap::result<void>>;
 	auto load_schema(ldap::connection &c, const ldap::entry *root_dse) -> task<void>;
