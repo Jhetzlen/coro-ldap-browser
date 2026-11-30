@@ -64,6 +64,9 @@ component ConnectionRow inherits Rectangle {
         clicked => { root.selected(); }
         double-clicked => { root.activated(); }
     }
+    if root.info.server-type != "": Tooltip {
+        text: @markdown("\{root.info.server-type} at \{root.info.server}");
+    }
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 8px;
@@ -927,7 +930,25 @@ component SecurityBadge inherits Chip {
     fill: security == 1 ? Theme.success-soft : security == 2 ? Theme.hover : Theme.warning-soft;
 }
 
-// The header's Export, Import and New entry, behind one button in a narrow window.
+// The server's kind, after the address: a click opens the Server page.
+component ServerBadge inherits Chip {
+    in property <string> kind;
+    in property <string> vendor;
+    callback clicked();
+    text: kind;
+    has-icon: true;
+    icon: Icons.server;
+    fill: area.has-hover ? Theme.pressed : Theme.hover;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Tooltip {
+        text: @markdown("\{root.vendor != "" ? root.vendor : root.kind}: click for the Server page");
+    }
+}
+
+// The header's Export, Import and New entry, behind one button below 1400px.
 component HeaderMenuItem inherits Rectangle {
     in property <image> icon;
     in property <string> text;
@@ -1001,10 +1022,11 @@ component MoreActions inherits Rectangle {
 
 component Header inherits Rectangle {
     in property <ConnectionInfo> info;
-    // From the window's width: secondary actions as icons, the TLS badge as
-    // its icon and tighter tabs (compact), then Edit as an icon, Export, Import
-    // and New entry behind one button, tighter spacing (narrow), so the header
-    // never overflows.
+    // From the window's width: Export, Import and New entry behind one button,
+    // the TLS badge as its icon (plain LDAP keeps "Not encrypted", its way to
+    // encrypt), no Editing chip and tighter tabs (compact), then Edit and the
+    // plain badge as icons, no server badge, tighter spacing (narrow), so the
+    // header never overflows.
     in property <bool> compact;
     in property <bool> narrow;
     background: Theme.surface;
@@ -1045,7 +1067,7 @@ component Header inherits Rectangle {
                     SecurityBadge {
                         y: (parent.height - self.height) / 2;
                         security: root.info.security;
-                        icon-only: root.compact;
+                        icon-only: root.narrow || (root.compact && root.info.security != 0);
                         upgrading: root.info.busy && Browser.upgrading;
                         upgrade => { Browser.upgrade-tls(); }
                     }
@@ -1053,11 +1075,29 @@ component Header inherits Rectangle {
                         horizontal-stretch: 1;
                     }
                 }
-                Text {
-                    text: root.info.server + "  ·  " + root.info.identity;
-                    font-size: Theme.text-sm;
-                    color: Theme.text-muted;
-                    overflow: elide;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: root.info.server + "  ·  " + root.info.identity;
+                        font-size: Theme.text-sm;
+                        color: Theme.text-muted;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    // Narrow: no room; the sidebar row's tooltip and the Server tab say it.
+                    if root.info.server-type != "" && !root.narrow: ServerBadge {
+                        y: (parent.height - self.height) / 2;
+                        height: 18px;
+                        kind: root.info.server-type;
+                        vendor: root.info.server-vendor;
+                        clicked => {
+                            Browser.view = 2;
+                            Browser.view-changed();
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
                 }
             }
             Segmented {
@@ -1068,8 +1108,8 @@ component Header inherits Rectangle {
                 current <=> Browser.view;
                 changed => { Browser.view-changed(); }
             }
-            // Narrow: the accent bar and the Done button say it.
-            if Browser.editing && !root.narrow: Chip {
+            // Compact: the accent bar and the Done button say it.
+            if Browser.editing && !root.compact: Chip {
                 y: (parent.height - self.height) / 2;
                 text: "Editing";
                 has-icon: true;
@@ -1089,31 +1129,31 @@ component Header inherits Rectangle {
                 icon: Icons.refresh;
                 clicked => { Browser.refresh(); }
             }
-            if Browser.view == 0 && !root.narrow: Button {
+            if Browser.view == 0 && !root.compact: Button {
                 y: (parent.height - self.height) / 2;
-                text: root.compact ? "" : "Export";
+                text: "Export";
                 kind: "ghost";
                 has-icon: true;
                 icon: Icons.download;
                 clicked => { Browser.open-dialog("export", ""); }
             }
-            if Browser.view == 0 && !root.narrow: Button {
+            if Browser.view == 0 && !root.compact: Button {
                 y: (parent.height - self.height) / 2;
-                text: root.compact ? "" : "Import";
+                text: "Import";
                 kind: "ghost";
                 has-icon: true;
                 icon: Icons.upload;
                 clicked => { Browser.open-dialog("import", ""); }
             }
-            if Browser.view == 0 && !root.narrow: Button {
+            if Browser.view == 0 && !root.compact: Button {
                 y: (parent.height - self.height) / 2;
-                text: root.compact ? "" : "New entry";
+                text: "New entry";
                 kind: "ghost";
                 has-icon: true;
                 icon: Icons.file-plus;
                 clicked => { Browser.open-dialog("new-entry", ""); }
             }
-            if Browser.view == 0 && root.narrow: MoreActions {
+            if Browser.view == 0 && root.compact: MoreActions {
                 y: (parent.height - self.height) / 2;
             }
             if Browser.view == 0: Button {

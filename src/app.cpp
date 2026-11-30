@@ -21,6 +21,7 @@ namespace {
 		std::shared_ptr<const directory_schema> schema{};
 		server_kind server = server_kind::unknown;
 		bool password_modify = false;
+		std::optional<server_info> info{};// vendor and version, for the header's badge
 	};
 
 	using detail::patch;
@@ -394,6 +395,14 @@ void app::refresh_tabs()
 		auto info = info_for(t->params, t->title);
 		info.busy = t->pending > 0;
 		info.error = !t->error.empty();
+		// The header's server badge: "OpenLDAP 2.6.7"; vendorName and vendorVersion as its tooltip.
+		const std::string kind(server_kind_name(t->server_type));
+		const std::string vendor = t->server ? t->server->vendor : std::string();
+		const std::string version = t->server ? t->server->version : std::string();
+		const std::string name = kind.empty() ? vendor : kind;
+		const bool short_version = !version.empty() && version.size() <= 12;// longer ones: the tooltip
+		info.server_type = slint::SharedString(name.empty() || !short_version ? name : name + " " + version);
+		info.server_vendor = slint::SharedString(version.empty() ? vendor : vendor + " " + version);
 		infos.push_back(std::move(info));
 	}
 
@@ -1234,7 +1243,8 @@ void app::submit()
 			  co_return std::unexpected(std::move(opened.error()));
 		  }
 		  s = std::make_unique<session>(std::move(*opened));
-		  co_return opened_session{ .roots = s->roots(), .schema = s->schema(), .server = s->kind(), .password_modify = s->password_modify() };
+		  auto info = co_await s->read_server_info();
+		  co_return opened_session{ .roots = s->roots(), .schema = s->schema(), .server = s->kind(), .password_modify = s->password_modify(), .info = info ? std::optional(std::move(*info)) : std::nullopt };
 	  },
 	  [this, p, name, save, remember, previous](const std::shared_ptr<tab> &t,
 		ldap::result<opened_session> roots) {
@@ -1260,6 +1270,7 @@ void app::submit()
 		  t->schema = roots->schema;
 		  t->server_type = roots->server;
 		  t->password_modify = roots->password_modify;
+		  t->server = std::move(roots->info);
 		  connected(t, roots->roots);
 		  if (save) {
 			  save_profile(t, previous, p, name.empty() ? t->title : name, remember);
