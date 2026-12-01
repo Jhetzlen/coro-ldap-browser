@@ -920,8 +920,9 @@ auto session::subtree(std::string_view dn) -> task<ldap::result<std::vector<std:
 	co_return by_depth(std::move(depth), true);
 }
 
-auto session::remove(const std::vector<std::string> &dns, const std::function<void(std::size_t)> &progress)
-  -> task<delete_report>
+auto session::remove(const std::vector<std::string> &dns,
+  const std::function<void(std::size_t)> &progress,
+  std::stop_token stop) -> task<delete_report>
 {
 	delete_report report{ .total = dns.size() };
 	// A level (a run of DNs as deep) at a time, its deletes in flight
@@ -938,7 +939,17 @@ auto session::remove(const std::vector<std::string> &dns, const std::function<vo
 		}
 		parsed.push_back(std::move(*entry));
 	}
+	// One delete: not sent once stopped, else its error if it failed.
+	struct deleted_one
+	{
+		bool sent = false;
+		std::optional<ldap::error> error{};
+	};
 	for (std::size_t start = 0; start < parsed.size();) {
+		if (stop.stop_requested()) {
+			report.stopped = true;
+			co_return report;
+		}
 		std::size_t end = start + 1;
 		while (end < parsed.size() && parsed[end].rdns().size() == parsed[start].rdns().size()) {
 			++end;
@@ -947,18 +958,21 @@ auto session::remove(const std::vector<std::string> &dns, const std::function<vo
 		for (std::size_t i = start; i < end; ++i) {
 			level.push_back(i);
 		}
-		auto outcomes = co_await fan_out<std::optional<ldap::error>>(
-		  std::move(level), [&](std::size_t i) -> task<ldap::result<std::optional<ldap::error>>> {
+		auto outcomes =
+		  co_await fan_out<deleted_one>(std::move(level), [&](std::size_t i) -> task<ldap::result<deleted_one>> {
+			  if (stop.stop_requested()) {
+				  co_return deleted_one{};
+			  }
 			  auto done = co_await on_lease(false,
 				[&parsed, i](ldap::connection &conn) { return conn.del(ldap::del_params{ .entry = parsed[i] }); });
 			  if (!done) {
-				  co_return std::optional<ldap::error>(std::move(done.error()));
+				  co_return deleted_one{ .sent = true, .error = std::move(done.error()) };
 			  }
 			  ++report.deleted;
 			  if (progress) {
 				  progress(report.deleted);
 			  }
-			  co_return std::optional<ldap::error>{};
+			  co_return deleted_one{ .sent = true };
 		  });
 		if (!outcomes) {
 			report.failure = std::move(outcomes.error());
@@ -967,11 +981,15 @@ auto session::remove(const std::vector<std::string> &dns, const std::function<vo
 		}
 		// The first failure in order; the level's others went through or not, as counted.
 		for (std::size_t i = 0; i < outcomes->size(); ++i) {
-			if ((*outcomes)[i]) {
-				report.failure = std::move(*(*outcomes)[i]);
+			if ((*outcomes)[i].error) {
+				report.failure = std::move((*outcomes)[i].error);
 				report.failed_dn = dns[start + i];
 				co_return report;
 			}
+		}
+		if (std::ranges::any_of(*outcomes, [](const deleted_one &d) { return !d.sent; })) {
+			report.stopped = true;
+			co_return report;
 		}
 		start = end;
 	}

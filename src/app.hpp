@@ -421,6 +421,9 @@ class app
 	std::string file_attribute_{};
 	int file_index_ = -1;
 	std::vector<std::string> delete_list_{};
+	// The dialog's long operation (delete, export, import): its Cancel stops
+	// it between requests; a write already sent is let finish.
+	std::stop_source operation_stop_{};
 	// The restore dialog: the memberships to re-add, and whether each is chosen.
 	std::vector<std::pair<lost_membership, bool>> restore_groups_{};
 	// The membership dialog: what is added or removed, and the plan confirmed.

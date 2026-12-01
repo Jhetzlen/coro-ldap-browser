@@ -381,6 +381,7 @@ component DeleteDialog inherits VerticalLayout {
     }
     DialogFooter {
         cancel: !root.finished;
+        stoppable: true;
         kind: root.finished ? "secondary" : root.subtree && !Browser.delete-confirmed-subtree ? "danger" : "destructive";
         action: root.finished ? "Close" : Browser.delete-count < 0 ? "" : !root.subtree ? "Delete" : Browser.delete-confirmed-subtree ? "Delete \{Browser.delete-count} entries" : "Continue";
         act => {
@@ -675,6 +676,7 @@ component ExportDialog inherits VerticalLayout {
     }
     if Browser.dialog-error != "": DialogError { }
     DialogFooter {
+        stoppable: true;
         action: "Export";
         enabled: Browser.export-path != "";
         act => { Browser.run-export(); }
@@ -833,10 +835,17 @@ component ImportDialog inherits VerticalLayout {
             horizontal-stretch: 1;
         }
         Button {
-            text: Browser.import-state == 3 && !Browser.import-dry ? "Close" : "Cancel";
+            // While running: stops after the record in flight.
+            text: Browser.import-state == 2 && Browser.dialog-stopping ? "Cancelling…" : Browser.import-state == 3 && !Browser.import-dry ? "Close" : "Cancel";
             kind: "ghost";
-            enabled: Browser.import-state != 2;
-            clicked => { Browser.dialog-closed(); }
+            enabled: Browser.import-state != 2 || !Browser.dialog-stopping;
+            clicked => {
+                if Browser.import-state == 2 {
+                    Browser.cancel-operation();
+                } else {
+                    Browser.dialog-closed();
+                }
+            }
         }
         Button {
             text: "Dry run";

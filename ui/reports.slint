@@ -22,6 +22,7 @@ export global Reports {
     in property <string> error;
     callback opened();
     callback run(int, string);// the report, the days typed
+    callback stop();// the report running: abandoned
 }
 
 component ReportCard inherits Rectangle {
@@ -95,10 +96,16 @@ component ReportCard inherits Rectangle {
                 font-size: Theme.text-sm;
                 kind: "secondary";
                 has-icon: true;
-                icon: Icons.play;
-                text: Reports.running == root.index ? "…" : "Run";
-                enabled: Reports.running < 0;
-                clicked => { Reports.run(root.index, days.text); }
+                icon: Reports.running == root.index ? Icons.close : Icons.play;
+                text: Reports.running == root.index ? "Stop" : "Run";
+                enabled: Reports.running < 0 || Reports.running == root.index;
+                clicked => {
+                    if Reports.running == root.index {
+                        Reports.stop();
+                    } else {
+                        Reports.run(root.index, days.text);
+                    }
+                }
             }
         }
         if !root.item.takes-days: Button {
@@ -108,10 +115,16 @@ component ReportCard inherits Rectangle {
             font-size: Theme.text-sm;
             kind: "secondary";
             has-icon: true;
-            icon: Icons.play;
-            text: Reports.running == root.index ? "…" : "Run";
-            enabled: Reports.running < 0;
-            clicked => { Reports.run(root.index, ""); }
+            icon: Reports.running == root.index ? Icons.close : Icons.play;
+            text: Reports.running == root.index ? "Stop" : "Run";
+            enabled: Reports.running < 0 || Reports.running == root.index;
+            clicked => {
+                if Reports.running == root.index {
+                    Reports.stop();
+                } else {
+                    Reports.run(root.index, "");
+                }
+            }
         }
     }
 }

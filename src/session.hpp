@@ -101,6 +101,7 @@ struct delete_report
 	std::size_t total = 0;
 	std::optional<ldap::error> failure{};
 	std::string failed_dn{};
+	bool stopped = false;// cancelled: the rest not sent
 };
 
 // What a dry run has done so far: the DNs earlier records would add or
@@ -224,8 +225,11 @@ class session
 	// Deletes a run of equally deep DNs (a level: subtree() lists the deepest
 	// first) at a time, its deletes in flight together; stops after a level
 	// with an error, reporting its first in order. `progress` gets the count.
+	// Once `stop` is requested no further delete is sent (stopped); those in
+	// flight are let finish, never abandoned.
 	[[nodiscard]] auto remove(const std::vector<std::string> &dns,
-	  const std::function<void(std::size_t)> &progress = {}) -> task<delete_report>;
+	  const std::function<void(std::size_t)> &progress = {},
+	  std::stop_token stop = {}) -> task<delete_report>;
 
 	// User attributes ("*") of `base` and what `scope` takes below it, every
 	// page, parents before children.

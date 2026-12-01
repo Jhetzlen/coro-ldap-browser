@@ -252,6 +252,33 @@ TEST_CASE("a subtree is deleted a level at a time, deepest first", "[ranged-serv
 	CHECK(left->size() == 4);// the locked leaf, A, B and the OU
 }
 
+TEST_CASE("a cancelled subtree delete sends no further level", "[ranged-server]")
+{
+	auto s = fake_ad();
+	const auto ou = scratch_ou(s, "Cancelled");
+	for (const auto *rdn : { "CN=A", "CN=B", "CN=C" }) {
+		add_entry(s, std::format("{},{}", rdn, ou));
+	}
+	auto list = s.subtree(ou);
+	REQUIRE(list);
+	REQUIRE(list->size() == 4);
+	// Cancel as soon as the first delete is done: the level's were all sent, they finish.
+	std::stop_source stop;
+	const auto report = s.remove(*list, [&stop](std::size_t) { stop.request_stop(); }, stop.get_token());
+	CHECK(report.stopped);
+	CHECK_FALSE(report.failure);
+	CHECK(report.deleted == 3);
+	auto left = s.subtree(ou);
+	REQUIRE(left);
+	CHECK(left->size() == 1);// the OU itself, never sent
+
+	std::stop_source before;
+	before.request_stop();
+	const auto none = s.remove(*left, {}, before.get_token());
+	CHECK(none.stopped);
+	CHECK(none.deleted == 0);
+}
+
 TEST_CASE("an LDIF dry run reads every DN up front, the earlier records counted", "[ranged-server]")
 {
 	auto s = fake_ad();

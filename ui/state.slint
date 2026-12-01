@@ -428,6 +428,10 @@ export global Browser {
     in property <string> dialog-error;
     in property <bool> dialog-busy;
     callback dialog-closed();
+    // A long operation (delete, export, import) asked to stop: it ends after
+    // the request in flight, reporting how far it got.
+    callback cancel-operation();
+    in property <bool> dialog-stopping;
     callback open-dialog(string, string);// kind, DN (empty: the selected entry)
     callback guard-apply();
     callback guard-discard();

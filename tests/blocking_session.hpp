@@ -87,9 +87,11 @@ class blocking_session
 		return wait([&] { return s_->set_password(dn, std::move(new_password)); });
 	}
 	[[nodiscard]] auto subtree(std::string_view dn) { return wait([&] { return s_->subtree(dn); }); }
-	[[nodiscard]] auto remove(const std::vector<std::string> &dns, const std::function<void(std::size_t)> &progress = {})
+	[[nodiscard]] auto remove(const std::vector<std::string> &dns,
+	  const std::function<void(std::size_t)> &progress = {},
+	  std::stop_token stop = {})
 	{
-		return wait([&] { return s_->remove(dns, progress); });
+		return wait([&] { return s_->remove(dns, progress, stop); });
 	}
 	[[nodiscard]] auto entries(std::string_view base, ldap::search_scope scope)
 	{

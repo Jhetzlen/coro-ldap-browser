@@ -745,6 +745,8 @@ export component DialogFooter inherits HorizontalLayout {
     in property <string> kind: "primary";
     in property <bool> enabled: true;
     in property <bool> cancel: true;
+    // While busy, Cancel stops the operation (Browser.cancel-operation) instead of closing.
+    in property <bool> stoppable: false;
     callback act();
     spacing: 10px;
     if Browser.dialog-busy: LoadingDot {
@@ -756,9 +758,16 @@ export component DialogFooter inherits HorizontalLayout {
     // Extra buttons, before Cancel (membership's Back).
     @children
     if root.cancel: Button {
-        text: "Cancel";
+        text: Browser.dialog-busy && root.stoppable && Browser.dialog-stopping ? "Cancelling…" : "Cancel";
         kind: "ghost";
-        clicked => { Browser.dialog-closed(); }
+        enabled: !(Browser.dialog-busy && root.stoppable && Browser.dialog-stopping);
+        clicked => {
+            if Browser.dialog-busy && root.stoppable {
+                Browser.cancel-operation();
+            } else {
+                Browser.dialog-closed();
+            }
+        }
     }
     if root.action != "": Button {
         text: root.action;

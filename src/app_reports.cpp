@@ -54,6 +54,15 @@ void app::connect_report_callbacks()
 	r.on_run(with_active([this](const auto &t, int index, const slint::SharedString &days) {
 		run_report(t, index, detail::to_string(days));
 	}));
+	r.on_stop(with_active([this](const auto &t) {
+		// Its searches are reads: abandoned, the result dropped (another query).
+		if (t->table.running >= 0) {
+			(void)new_query(*t);
+			t->table.running = -1;
+			set_status(*t, "Report stopped");
+			push_reports(*t);
+		}
+	}));
 }
 
 void app::read_server_kind(const std::shared_ptr<tab> &t)
