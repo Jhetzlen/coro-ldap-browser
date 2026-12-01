@@ -490,7 +490,11 @@ auto session::open(connect_params p, std::function<void(std::string)> notice) ->
 	s.observer_ = std::make_unique<notices>(std::move(notice));
 	pool.observer = s.observer_.get();
 	s.client_ = std::make_unique<ldap::client>(runtime().context(), std::move(pool));
-	ldap::string_list wanted{ "namingContexts", "subschemaSubentry", "supportedControl", "supportedExtension" };
+	// Every attribute ("*", "+"): read_server_info() describes the server from
+	// it too; the ones used here named as well, for servers that hold back some.
+	ldap::string_list wanted{
+		"*", "+", "namingContexts", "subschemaSubentry", "supportedControl", "supportedExtension"
+	};
 	wanted.insert(wanted.end(), server_kind_attributes.begin(), server_kind_attributes.end());
 	auto dse = co_await conn->search(ldap::root_dse(std::move(wanted)));
 	if (!dse && p.base_dn.empty()) {
@@ -529,6 +533,9 @@ auto session::open(connect_params p, std::function<void(std::string)> notice) ->
 		s.password_modify_ = extensions != nullptr && std::ranges::find(*extensions, ldap::password_modify_oid) != extensions->end();
 	}
 	co_await s.load_schema(*conn, root);
+	if (root != nullptr) {
+		s.root_dse_ = *root;
+	}
 	if (conn->is_open()) {
 		(void)co_await conn->unbind();
 	}

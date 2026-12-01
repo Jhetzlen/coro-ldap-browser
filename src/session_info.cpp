@@ -13,17 +13,27 @@ namespace {
 
 }// namespace
 
-auto session::read_server_info() -> task<ldap::result<server_info>>
+auto session::opened_server_info() const -> std::optional<server_info>
 {
-	const auto dse_request = ldap::root_dse({ "*", "+" });
-	auto dse = co_await find(dse_request);
-	if (!dse) {
-		co_return std::unexpected(std::move(dse.error()));
+	return root_dse_ ? std::optional(describe_root_dse(*root_dse_)) : std::nullopt;
+}
+
+auto session::read_server_info(bool opened_root_dse) -> task<ldap::result<server_info>>
+{
+	ldap::entry root;
+	if (opened_root_dse && root_dse_) {
+		root = *root_dse_;
+	} else {
+		const auto dse_request = ldap::root_dse({ "*", "+" });
+		auto dse = co_await find(dse_request);
+		if (!dse) {
+			co_return std::unexpected(std::move(dse.error()));
+		}
+		if (dse->entries.empty()) {
+			co_return ldap::fail(ldap::errc::no_such_object, "the root DSE was not returned");
+		}
+		root = std::move(dse->entries.front());
 	}
-	if (dse->entries.empty()) {
-		co_return ldap::fail(ldap::errc::no_such_object, "the root DSE was not returned");
-	}
-	const auto &root = dse->entries.front();
 	auto info = describe_root_dse(root);
 	auto contexts = values_of(root, "monitorContext");
 	const std::string base = contexts.empty() ? std::string("cn=Monitor") : contexts.front();

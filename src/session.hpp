@@ -287,8 +287,12 @@ class session
 	// The plan's modify requests, one per group, in order, each tried.
 	[[nodiscard]] auto apply_membership(const membership_plan &plan) -> task<std::vector<membership_outcome>>;
 
-	// The root DSE, and cn=Monitor's counters when they can be read.
-	[[nodiscard]] auto read_server_info() -> task<ldap::result<server_info>>;
+	// The root DSE, and cn=Monitor's counters when they can be read; with
+	// `opened_root_dse`, the root DSE open() read (no request for it).
+	[[nodiscard]] auto read_server_info(bool opened_root_dse = false) -> task<ldap::result<server_info>>;
+	// The root DSE as open() read it, described (vendor, version...); no
+	// monitor counters. Nullopt when it could not be read.
+	[[nodiscard]] auto opened_server_info() const -> std::optional<server_info>;
 	// The subschema subentry's definitions, for browsing.
 	[[nodiscard]] auto read_schema() -> task<ldap::result<schema_catalog>>;
 
@@ -362,6 +366,7 @@ class session
 	std::shared_ptr<connect_params> credentials_{};
 	std::map<std::string, ad_policy, std::less<>> policies_{};// by domain DN
 	std::optional<std::string> authz_id_{};// the identity Get Effective Rights asks about, once known
+	std::optional<ldap::entry> root_dse_{};// as open() read it: every attribute
 };
 
 template<class F>
