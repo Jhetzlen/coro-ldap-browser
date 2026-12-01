@@ -277,6 +277,11 @@ TEST_CASE("session binds with SASL EXTERNAL over TLS and ldapi")
 	REQUIRE(validate(p).ok());
 	CHECK(blocking_session::open(p));
 
+	// The ldapi socket, when the tests run where it is (not from Windows
+	// against a slapd in WSL).
+	if (env("BROWSER_TEST_LDAPI").empty()) {
+		return;
+	}
 	connect_params local{
 		.security = transport::ldapi, .host = env("BROWSER_TEST_LDAPI"), .auth = auth_method::external
 	};

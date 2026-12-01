@@ -17,6 +17,11 @@
 # BROWSER_TEST_LARGE=N (default 2500, 0 for none) generates
 # ou=large,dc=example,dc=org with N entries cn=Person 00001...; the sssvlv
 # overlay (server-side sort and VLV) is loaded when the image has it.
+#
+# Without Docker, slapd runs directly when it is installed (Debian: slapd
+# libsasl2-modules), e.g. in WSL. BROWSER_TEST_WORKDIR puts the throwaway
+# files elsewhere than build/ (LMDB wants a native filesystem, not a
+# Windows drive mounted in WSL).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,11 +30,28 @@ tls_port=$((port + 1))
 image=coro-ldap-browser-slapd
 name="coro-ldap-browser-slapd-$$"
 
-docker build -q -t "$image" "$here/slapd" > /dev/null
-mkdir -p "$here/../build"
-dir="$(mktemp -d "$(cd "$here/../build" && pwd)/slapd.XXXXXX")"
+if command -v docker > /dev/null; then
+	native=
+	docker build -q -t "$image" "$here/slapd" > /dev/null
+elif command -v slapd > /dev/null; then
+	native=1
+else
+	echo "run_test_server.sh: needs Docker, or slapd installed (Debian: slapd libsasl2-modules)" >&2
+	exit 1
+fi
+workdir="${BROWSER_TEST_WORKDIR:-$here/../build}"
+mkdir -p "$workdir"
+dir="$(mktemp -d "$(cd "$workdir" && pwd)/slapd.XXXXXX")"
+pid=
 cleanup() {
-	docker rm -f "$name" > /dev/null 2>&1 || true
+	if [[ -n "$native" ]]; then
+		if [[ -n "$pid" ]]; then
+			kill "$pid" 2> /dev/null || true
+			wait "$pid" 2> /dev/null || true
+		fi
+	else
+		docker rm -f "$name" > /dev/null 2>&1 || true
+	fi
 	rm -rf "$dir"
 }
 trap cleanup EXIT
@@ -110,13 +132,24 @@ mkdir "$dir/data"
 
 socket="$dir/ldapi"
 socket_url="ldapi://$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$socket")"
-docker run -d --name "$name" --network host --user "$(id -u):$(id -g)" -v "$dir:$dir" "$image" \
-	sh -c "conf=$dir/slapd.conf; if [ -e /usr/lib/ldap/sssvlv.la ] || [ -e /usr/lib/ldap/sssvlv.so ]; then conf=$dir/slapd-sssvlv.conf; fi; if [ -e /usr/lib/ldap/back_monitor.la ] || [ -e /usr/lib/ldap/back_monitor.so ]; then sed -i 's/^moduleload back_mdb\$/&\\nmoduleload back_monitor/' \$conf && cat $dir/monitor.conf >> \$conf; fi; slapadd -f \$conf -l $dir/fixture.ldif -q && exec slapd -f \$conf -h 'ldap://127.0.0.1:$port/ ldaps://127.0.0.1:$tls_port/ $socket_url' -d 0" \
-	> /dev/null
+start="conf=$dir/slapd.conf; if [ -e /usr/lib/ldap/sssvlv.la ] || [ -e /usr/lib/ldap/sssvlv.so ]; then conf=$dir/slapd-sssvlv.conf; fi; if [ -e /usr/lib/ldap/back_monitor.la ] || [ -e /usr/lib/ldap/back_monitor.so ]; then sed -i 's/^moduleload back_mdb\$/&\\nmoduleload back_monitor/' \$conf && cat $dir/monitor.conf >> \$conf; fi; slapadd -f \$conf -l $dir/fixture.ldif -q && exec slapd -f \$conf -h 'ldap://127.0.0.1:$port/ ldaps://127.0.0.1:$tls_port/ $socket_url' -d 0"
+if [[ -n "$native" ]]; then
+	sh -c "$start" > "$dir/slapd.log" 2>&1 &
+	pid=$!
+else
+	docker run -d --name "$name" --network host --user "$(id -u):$(id -g)" -v "$dir:$dir" "$image" sh -c "$start" > /dev/null
+fi
+running() {
+	if [[ -n "$native" ]]; then
+		kill -0 "$pid" 2> /dev/null
+	else
+		[[ "$(docker inspect -f '{{.State.Running}}' "$name")" == true ]]
+	fi
+}
 for _ in $(seq 100); do
 	if [[ -S "$socket" ]] && (exec 3<> "/dev/tcp/127.0.0.1/$port") 2> /dev/null; then break; fi
-	if [[ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]]; then
-		docker logs "$name" >&2
+	if ! running; then
+		if [[ -n "$native" ]]; then cat "$dir/slapd.log" >&2; else docker logs "$name" >&2; fi
 		exit 1
 	fi
 	sleep 0.1
@@ -139,7 +172,7 @@ if [[ $# -eq 0 ]]; then
 	echo "slapd: ldap://localhost:$port (StartTLS), ldaps://localhost:$tls_port, ldapi socket $socket"
 	echo "CA $dir/ca.pem; client certificate $dir/client.pem, key $dir/client.key"
 	echo "bind $BROWSER_TEST_BIND_DN / secret; SCRAM-SHA-256 jdoe / jdoe-secret. Ctrl-C stops it."
-	docker wait "$name" > /dev/null
+	if [[ -n "$native" ]]; then wait "$pid"; else docker wait "$name" > /dev/null; fi
 else
 	"$@"
 fi

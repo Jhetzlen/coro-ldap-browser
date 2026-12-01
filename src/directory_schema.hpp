@@ -53,6 +53,8 @@ class directory_schema
 	[[nodiscard]] auto syntax(std::string_view attribute) const -> std::string;
 	// The equality rule, through SUP; empty when none.
 	[[nodiscard]] auto equality(std::string_view attribute) const -> std::string;
+	// The ordering rule, through SUP; empty when none.
+	[[nodiscard]] auto ordering(std::string_view attribute) const -> std::string;
 
 	// Names of the structural and auxiliary classes, sorted.
 	[[nodiscard]] auto classes_of(ldap::object_class_kind kind) const -> std::vector<std::string>;

@@ -224,6 +224,11 @@ auto directory_schema::equality(std::string_view name) const -> std::string
 	return inherited(name, &schema_attribute::equality);
 }
 
+auto directory_schema::ordering(std::string_view name) const -> std::string
+{
+	return inherited(name, &schema_attribute::ordering);
+}
+
 auto directory_schema::classes_of(ldap::object_class_kind kind) const -> std::vector<std::string>
 {
 	std::vector<std::string> out;
