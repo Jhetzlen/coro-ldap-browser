@@ -3,9 +3,57 @@
 #include "session.hpp"
 
 #include <format>
+#include <set>
 #include <utility>
 
 namespace browser {
+
+auto session::prefetch(const std::vector<ldif_record> &records, dry_run &state) -> task<void>
+{
+	std::vector<std::string> dns;
+	std::set<std::string> asked;
+	const auto ask = [&](std::string dn) {
+		if (!dn.empty() && asked.insert(dn_key(dn)).second) {
+			dns.push_back(std::move(dn));
+		}
+	};
+	for (const auto &r : records) {
+		auto dn = ldap::dn::parse(r.dn);
+		if (!dn) {
+			continue;
+		}
+		ask(r.dn);
+		std::string parent(dn->parent().to_string());
+		if (r.change == ldif_change::modrdn) {
+			const std::string superior = r.new_superior.empty() ? parent : r.new_superior;
+			auto rdn = ldap::rdn::parse(r.new_rdn);
+			auto under = ldap::dn::parse(superior);
+			if (rdn && under) {
+				if (auto moved = under->child(std::move(*rdn))) {
+					ask(std::string(moved->to_string()));
+				}
+			}
+			ask(superior);
+		}
+		ask(std::move(parent));
+	}
+	if (dns.empty()) {
+		co_return;
+	}
+	std::unordered_map<std::string, ldap::error> failed;
+	auto read = co_await read_entries(dns, { "1.1" }, &failed);
+	if (!read) {
+		co_return;// check() reads each one
+	}
+	for (const auto &dn : dns) {
+		auto key = dn_key(dn);
+		if (failed.contains(key)) {
+			continue;// refused or cut short: check() reads it alone, and says why
+		}
+		const bool there = read->contains(key);
+		state.known.insert_or_assign(std::move(key), there);
+	}
+}
 
 auto session::check(const ldif_record &r, dry_run &state) -> task<std::string>
 {
@@ -18,6 +66,9 @@ auto session::check(const ldif_record &r, dry_run &state) -> task<std::string>
 		}
 		if (state.removed.contains(k)) {
 			co_return false;
+		}
+		if (const auto known = state.known.find(k); known != state.known.end()) {
+			co_return known->second;
 		}
 		auto there = co_await exists(dn);
 		if (!there) {

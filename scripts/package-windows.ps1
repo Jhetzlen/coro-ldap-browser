@@ -80,8 +80,9 @@ function Write-Step([string]$m) { Write-Host "==> $m" -ForegroundColor Cyan }
 if (-not $VsInstallDir) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     if (Test-Path $vswhere) {
-        # The latest one with the C++ tools; with several installed, pass -VsInstallDir.
-        $VsInstallDir = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        # The newest one with the C++ tools, previews included (VS 2026's MSVC 19.5x:
+        # real symmetric transfer, no capy workaround); -VsInstallDir picks another.
+        $VsInstallDir = & $vswhere -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     }
 }
 if (-not $VsInstallDir -or -not (Test-Path $VsInstallDir)) { throw 'Visual Studio with the C++ tools not found: pass -VsInstallDir' }
@@ -159,6 +160,17 @@ if ($Sign) {
 }
 
 # --- configure and build ------------------------------------------------------------------
+# A build tree configured with another cl.exe (another Visual Studio) starts afresh:
+# CMake would otherwise mix the two compilers' objects.
+$cache = Join-Path $BuildDir 'CMakeCache.txt'
+if (-not $Clean -and (Test-Path $cache)) {
+    $cl = (Get-Command cl.exe -ErrorAction SilentlyContinue).Source
+    $cached = Select-String -Path $cache -Pattern '^CMAKE_CXX_COMPILER:\w+=(.*)$' | Select-Object -First 1
+    if ($cl -and $cached -and ([IO.Path]::GetFullPath($cached.Matches[0].Groups[1].Value) -ne [IO.Path]::GetFullPath($cl))) {
+        Write-Step "$BuildDir was configured with another compiler: starting afresh"
+        $Clean = $true
+    }
+}
 if ($Clean -and (Test-Path $BuildDir)) { Remove-Item -Recurse -Force $BuildDir }
 $cmakeArgs = @(
     '-S', $repo, '-B', $BuildDir, '-G', 'Ninja',

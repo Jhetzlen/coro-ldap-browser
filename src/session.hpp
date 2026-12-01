@@ -12,10 +12,11 @@
 #include "groups.hpp"
 #include "ldif.hpp"
 #include "membership.hpp"
-#include "ranged.hpp"
-#include "rights.hpp"
 #include "model.hpp"
+#include "ranged.hpp"
 #include "reports.hpp"
+#include "request_slots.hpp"
+#include "rights.hpp"
 #include "schema_catalog.hpp"
 #include "search.hpp"
 #include "server_info.hpp"
@@ -101,6 +102,7 @@ struct delete_report
 	std::size_t total = 0;
 	std::optional<ldap::error> failure{};
 	std::string failed_dn{};
+	bool stopped = false;// cancelled: the rest not sent
 };
 
 // What a dry run has done so far: the DNs earlier records would add or
@@ -109,6 +111,8 @@ struct dry_run
 {
 	std::set<std::string> added{};
 	std::set<std::string> removed{};
+	// Whether each entry was there before the import (session::prefetch()).
+	std::map<std::string, bool, std::less<>> known{};
 };
 
 // An Active Directory account as session::read_account() reads it.
@@ -219,9 +223,14 @@ class session
 	  -> task<ldap::result<std::optional<std::string>>>;
 	// `dn` and everything below it, deepest first.
 	[[nodiscard]] auto subtree(std::string_view dn) -> task<ldap::result<std::vector<std::string>>>;
-	// Deletes in order, stopping at the first error; `progress` gets the count.
+	// Deletes a run of equally deep DNs (a level: subtree() lists the deepest
+	// first) at a time, its deletes in flight together; stops after a level
+	// with an error, reporting its first in order. `progress` gets the count.
+	// Once `stop` is requested no further delete is sent (stopped); those in
+	// flight are let finish, never abandoned.
 	[[nodiscard]] auto remove(const std::vector<std::string> &dns,
-	  const std::function<void(std::size_t)> &progress = {}) -> task<delete_report>;
+	  const std::function<void(std::size_t)> &progress = {},
+	  std::stop_token stop = {}) -> task<delete_report>;
 
 	// User attributes ("*") of `base` and what `scope` takes below it, every
 	// page, parents before children.
@@ -235,8 +244,23 @@ class session
 	  const page_token *from,
 	  std::int32_t page_size,
 	  std::stop_token stop = {}) -> task<ldap::result<entry_page>>;
-	// User attributes of each DN, in order.
+	// User attributes of each DN, in order, ranged values completed; read
+	// together as read_entries() does. no_such_object when one is missing.
 	[[nodiscard]] auto entries(std::span<const std::string> dns) -> task<ldap::result<std::vector<ldap::entry>>>;
+	// The entries `dns` name, by dn_key(), with `attributes`, read at once: on
+	// Active Directory one search per 50 under their naming context, else one
+	// base read each, in flight together. One left out: no such entry, or not
+	// readable. With `failed`, the DNs (by dn_key()) whose read the server
+	// refused or could not answer, with why: absent from the map, yet not
+	// known not to exist (no_such_object, or not returned, means absent).
+	[[nodiscard]] auto read_entries(std::vector<std::string> dns,
+	  std::vector<std::string> attributes,
+	  std::unordered_map<std::string, ldap::error> *failed = nullptr)
+	  -> task<ldap::result<std::unordered_map<std::string, ldap::entry>>>;
+	// Whether each entry a dry run of `records` asks about exists (their DNs,
+	// parents, new superiors and new names), read in one batched pass into
+	// state.known; a failed read leaves it to check() (session_ldif.cpp).
+	[[nodiscard]] auto prefetch(const std::vector<ldif_record> &records, dry_run &state) -> task<void>;
 	// Why the record would fail (read only, after the earlier records of
 	// `state`); empty if it would go through (session_ldif.cpp).
 	[[nodiscard]] auto check(const ldif_record &r, dry_run &state) -> task<std::string>;
@@ -268,8 +292,12 @@ class session
 	// The plan's modify requests, one per group, in order, each tried.
 	[[nodiscard]] auto apply_membership(const membership_plan &plan) -> task<std::vector<membership_outcome>>;
 
-	// The root DSE, and cn=Monitor's counters when they can be read.
-	[[nodiscard]] auto read_server_info() -> task<ldap::result<server_info>>;
+	// The root DSE, and cn=Monitor's counters when they can be read; with
+	// `opened_root_dse`, the root DSE open() read (no request for it).
+	[[nodiscard]] auto read_server_info(bool opened_root_dse = false) -> task<ldap::result<server_info>>;
+	// The root DSE as open() read it, described (vendor, version...); no
+	// monitor counters. Nullopt when it could not be read.
+	[[nodiscard]] auto opened_server_info() const -> std::optional<server_info>;
 	// The subschema subentry's definitions, for browsing.
 	[[nodiscard]] auto read_schema() -> task<ldap::result<schema_catalog>>;
 
@@ -299,12 +327,6 @@ class session
 	// Groups matching `filter` under the roots, every page.
 	[[nodiscard]] auto find_groups(std::string filter) -> task<ldap::result<std::vector<group_ref>>>;
 	[[nodiscard]] auto find_groups(ldap::filter filter) -> task<ldap::result<std::vector<group_ref>>>;
-	// The entries `dns` name, by dn_key(), with `attributes`, read at once: on
-	// Active Directory one search per 50 under their naming context, else one
-	// base read each, in flight together. One left out: no such entry, or not
-	// readable.
-	[[nodiscard]] auto read_entries(std::vector<std::string> dns, std::vector<std::string> attributes)
-	  -> task<ldap::result<std::unordered_map<std::string, ldap::entry>>>;
 	// The entries each memberUid value names, added to `info`.
 	[[nodiscard]] auto resolve_uids(const std::vector<std::string> &uids, member_info &info) -> task<ldap::result<void>>;
 	auto load_schema(ldap::connection &c, const ldap::entry *root_dse) -> task<void>;
@@ -312,6 +334,9 @@ class session
 	// was lost (reads) or the request never left (any).
 	template<class F>
 	auto on_lease(bool read, F f) -> task<detail::made_value_t<F, ldap::connection &>>;
+	// f() holding one of paged_slots_, for a sequence of paged, sorted or VLV
+	// requests that must not overlap another's on the connection.
+	template<class F> auto in_paged_slot(F f) -> task<detail::made_value_t<F>>;
 	// One search, every page of one: reads through on_lease.
 	[[nodiscard]] auto find(const ldap::search_params &request) -> task<ldap::result<ldap::search_result>>;
 	[[nodiscard]] auto find_paged(const ldap::search_params &request, std::int32_t page_size)
@@ -349,6 +374,12 @@ class session
 	std::shared_ptr<connect_params> credentials_{};
 	std::map<std::string, ad_policy, std::less<>> policies_{};// by domain DN
 	std::optional<std::string> authz_id_{};// the identity Get Effective Rights asks about, once known
+	std::optional<ldap::entry> root_dse_{};// as open() read it: every attribute
+	// Paged (and sorted, VLV) searches at once on the one connection: one
+	// elsewhere (slapd keeps one paged state per connection: a new paged
+	// search ends the older one's cookie), a few on Active Directory (below
+	// its MaxResultSetsPerConn of 10).
+	std::unique_ptr<request_slots> paged_slots_ = std::make_unique<request_slots>(1);
 };
 
 template<class F>
@@ -369,6 +400,16 @@ auto session::on_lease(bool read, F f) -> task<detail::made_value_t<F, ldap::con
 			co_return r;
 		}
 	}
+}
+
+template<class F> auto session::in_paged_slot(F f) -> task<detail::made_value_t<F>>
+{
+	using R = detail::made_value_t<F>;
+	auto slot = co_await paged_slots_->take();
+	if (!slot) {
+		co_return R(std::unexpected(std::move(slot.error())));
+	}
+	co_return co_await f();
 }
 
 struct friendly_error

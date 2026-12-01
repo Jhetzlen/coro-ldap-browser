@@ -5,6 +5,8 @@
 #include "runtime.hpp"
 #include "session.hpp"
 
+#include "jhetz/ldap/cancel.hpp"
+
 #include <memory>
 #include <utility>
 
@@ -85,9 +87,11 @@ class blocking_session
 		return wait([&] { return s_->set_password(dn, std::move(new_password)); });
 	}
 	[[nodiscard]] auto subtree(std::string_view dn) { return wait([&] { return s_->subtree(dn); }); }
-	[[nodiscard]] auto remove(const std::vector<std::string> &dns, const std::function<void(std::size_t)> &progress = {})
+	[[nodiscard]] auto remove(const std::vector<std::string> &dns,
+	  const std::function<void(std::size_t)> &progress = {},
+	  std::stop_token stop = {})
 	{
-		return wait([&] { return s_->remove(dns, progress); });
+		return wait([&] { return s_->remove(dns, progress, stop); });
 	}
 	[[nodiscard]] auto entries(std::string_view base, ldap::search_scope scope)
 	{
@@ -102,6 +106,30 @@ class blocking_session
 		return wait([&] { return s_->entries_page(base, scope, from, page_size, stop); });
 	}
 	[[nodiscard]] auto entries(std::span<const std::string> dns) { return wait([&] { return s_->entries(dns); }); }
+	[[nodiscard]] auto read_entries(std::vector<std::string> dns,
+	  std::vector<std::string> attributes,
+	  std::unordered_map<std::string, ldap::error> *failed = nullptr)
+	{
+		return wait([&] { return s_->read_entries(std::move(dns), std::move(attributes), failed); });
+	}
+	void prefetch(const std::vector<ldif_record> &records, dry_run &state)
+	{
+		wait([&] { return s_->prefetch(records, state); });
+	}
+	[[nodiscard]] auto apply_membership(const membership_plan &plan)
+	{
+		return wait([&] { return s_->apply_membership(plan); });
+	}
+	// f(session)'s task, run to its end.
+	template<class F> [[nodiscard]] auto run(F f)
+	{
+		return wait([&] { return f(*s_); });
+	}
+	// f(session), its requests stopped by `stop` as a tab's job is (ldap::with_stop).
+	template<class F> [[nodiscard]] auto with_stop(std::stop_token stop, F f)
+	{
+		return wait([&] { return ldap::with_stop(std::move(stop), f(*s_)); });
+	}
 	[[nodiscard]] auto check(const ldif_record &r, dry_run &state) { return wait([&] { return s_->check(r, state); }); }
 	[[nodiscard]] auto apply(const ldif_record &r) { return wait([&] { return s_->apply(r); }); }
 	[[nodiscard]] auto group_members(std::string_view dn, const group_limits &limits = {})

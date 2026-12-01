@@ -87,6 +87,7 @@ namespace {
 		std::size_t done = 0;
 		std::size_t failed = 0;
 		bool stopped = false;
+		bool cancelled = false;// Cancel: the records left not tried
 		std::vector<std::string> touched{};// DNs whose parents' children changed
 	};
 
@@ -160,12 +161,21 @@ void app::run_export(const std::shared_ptr<tab> &t)
 		dns.push_back(dialog_dn_);
 	}
 	b.set_dialog_busy(true);
+	b.set_dialog_stopping(false);
 	b.set_dialog_error("");
+	const auto operation = start_operation();
+	const int op = operation.second;
+	const std::stop_token stop = operation.first;
 	run(
 	  t,
-	  [scope, csv, path, dns = std::move(dns)](
+	  [scope, csv, path, dns = std::move(dns), stop](
 		std::unique_ptr<session> &s) -> task<std::expected<std::size_t, std::string>> {
-		  auto found = co_await (scope == 1 ? s->entries(dns.front(), ldap::search_scope::whole_subtree) : s->entries(dns));
+		  // Reads only: Cancel abandons them.
+		  auto found = co_await ldap::with_stop(
+			stop, scope == 1 ? s->entries(dns.front(), ldap::search_scope::whole_subtree) : s->entries(dns));
+		  if (stop.stop_requested()) {
+			  co_return std::unexpected(std::string("Export cancelled: nothing was written"));
+		  }
 		  if (!found) {
 			  co_return std::unexpected(explain(found.error()).summary);
 		  }
@@ -175,9 +185,14 @@ void app::run_export(const std::shared_ptr<tab> &t)
 		  }
 		  co_return found->size();
 	  },
-	  [this, path](const std::shared_ptr<tab> &t, std::expected<std::size_t, std::string> written) {
+	  [this, path, op](const std::shared_ptr<tab> &t, std::expected<std::size_t, std::string> written) {
 		  const auto &b = ui_->global<Browser>();
+		  if (op != operation_serial_) {
+			  set_status(*t, written ? std::format("Exported {} to {}", *written, path) : written.error(), !written);
+			  return;
+		  }
 		  b.set_dialog_busy(false);
+		  b.set_dialog_stopping(false);
 		  if (!written) {
 			  b.set_dialog_error(slint::SharedString(written.error()));
 			  return;
@@ -186,7 +201,8 @@ void app::run_export(const std::shared_ptr<tab> &t)
 		  const std::string what = *written == 1 ? std::string("1 entry") : std::format("{} entries", *written);
 		  b.set_toast(slint::SharedString(std::format("Exported {}", what)));
 		  set_status(*t, std::format("Exported {} to {}", what, path));
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::read_import(const std::shared_ptr<tab> &t)
@@ -239,7 +255,8 @@ void app::read_import(const std::shared_ptr<tab> &t)
 		  if (import_records_.empty()) {
 			  b.set_dialog_error("No record to import in this file");
 		  }
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::run_import(const std::shared_ptr<tab> &t, bool dry)
@@ -261,13 +278,25 @@ void app::run_import(const std::shared_ptr<tab> &t, bool dry)
 	b.set_import_done(0);
 	b.set_import_result("");
 	b.set_dialog_error("");
+	b.set_dialog_stopping(false);
+	const auto operation = start_operation();
+	const int op = operation.second;
+	const std::stop_token stop = operation.first;
 	run(
 	  t,
-	  [this, generation, dry, stop_on_error, records = import_records_](
+	  [this, generation, dry, stop_on_error, records = import_records_, stop](
 		std::unique_ptr<session> &s) -> task<import_outcome> {
 		  import_outcome out;
 		  dry_run state;
+		  if (dry) {
+			  co_await s->prefetch(records, state);// every DN asked about, in one batched pass
+		  }
 		  for (std::size_t i = 0; i < records.size(); ++i) {
+			  // Between records only: one sent is let finish.
+			  if (stop.stop_requested()) {
+				  out.cancelled = true;
+				  break;
+			  }
 			  const auto &r = records[i];
 			  std::string problem;
 			  if (dry) {
@@ -303,12 +332,15 @@ void app::run_import(const std::shared_ptr<tab> &t, bool dry)
 		  }
 		  co_return out;
 	  },
-	  [this, generation, dry, total = import_records_.size()](const std::shared_ptr<tab> &t, import_outcome out) {
+	  [this, generation, dry, op, total = import_records_.size()](const std::shared_ptr<tab> &t, import_outcome out) {
 		  if (generation != import_generation_) {
 			  return;
 		  }
 		  const auto &b = ui_->global<Browser>();
 		  b.set_import_state(3);
+		  if (op == operation_serial_) {
+			  b.set_dialog_stopping(false);
+		  }
 		  const std::size_t ok = out.done - out.failed;
 		  std::string result = dry ? std::format("Dry run: {} of {} records would go through", ok, total)
 								   : std::format("Applied {} of {} records", ok, total);
@@ -318,12 +350,16 @@ void app::run_import(const std::shared_ptr<tab> &t, bool dry)
 		  if (out.stopped) {
 			  result += std::format("; stopped at the first error, {} not tried", total - out.done);
 		  }
+		  if (out.cancelled) {
+			  result += std::format("; cancelled, {} not tried", total - out.done);
+		  }
 		  b.set_import_result(slint::SharedString(result));
 		  if (!dry) {
 			  set_status(*t, result);
 			  refresh_after(t, out.touched);
 		  }
-	  });
+	  },
+	  { .read = dry });// a dry run only reads
 }
 
 void app::refresh_after(const std::shared_ptr<tab> &t, const std::vector<std::string> &dns)
@@ -334,8 +370,20 @@ void app::refresh_after(const std::shared_ptr<tab> &t, const std::vector<std::st
 		parents.insert(parent_text(dn));
 		shown |= same_dn(dn, t->selected);
 	}
+	// Listings run together now: a node below another one reloaded would
+	// land first and be cleared by its ancestor's, which lists it anew anyway.
+	std::vector<std::string> reloaded;
 	for (const auto &p : parents) {
-		if (t->tree.loaded(p) && t->tree.reload(p)) {
+		if (t->tree.loaded(p)) {
+			reloaded.push_back(dn_key(p));
+		}
+	}
+	const auto below_another = [&reloaded](const std::string &key) {
+		return std::ranges::any_of(
+		  reloaded, [&key](const std::string &a) { return !a.empty() && key.ends_with("," + a); });
+	};
+	for (const auto &p : parents) {
+		if (t->tree.loaded(p) && !below_another(dn_key(p)) && t->tree.reload(p)) {
 			load_children(t, p);
 		}
 	}

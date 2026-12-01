@@ -94,9 +94,10 @@ export component AccountActions inherits HorizontalLayout {
     if !Account.computer: Checkbox {
         y: (parent.height - self.height) / 2;
         text: root.narrow ? "Must change password" : "User must change password at next logon";
-        checked <=> Account.must-change;
+        controlled: true;
+        checked: Account.must-change;
         enabled: !Account.busy;
-        toggled => { Account.set-must-change(self.checked); }
+        toggled => { Account.must-change = !self.checked; Account.set-must-change(self.checked); }
     }
     if Account.busy: LoadingDot {
         y: (parent.height - self.height) / 2;
@@ -105,11 +106,17 @@ export component AccountActions inherits HorizontalLayout {
 
 component PasswordField inherits Field {
     in-out property <string> text;
+    in property <bool> controlled;// as TextField's
+    in property <string> value;
     callback accepted();
+    callback edited();
     TextField {
         password: true;
         text <=> root.text;
+        controlled: root.controlled;
+        value: root.value;
         accepted => { root.accepted(); }
+        edited => { root.edited(); }
     }
 }
 
@@ -172,7 +179,9 @@ export component AccountPasswordDialog inherits VerticalLayout {
         }
         Segmented {
             options: ["Reset", Account.is-self ? "Change my password" : "Change (knowing the current one)"];
-            current <=> Account.mode;
+            controlled: true;
+            current: Account.mode;
+            changed(i) => { Account.mode = i; }
         }
         Hint {
             text: Account.mode == 0
@@ -181,12 +190,16 @@ export component AccountPasswordDialog inherits VerticalLayout {
         }
         if Account.mode == 1: PasswordField {
             label: "Current password";
-            text <=> Account.current-password;
+            controlled: true;
+            value: Account.current-password;
+            edited => { Account.current-password = self.text; }
         }
         if Account.mode == 0: Checkbox {
             text: "Generate a strong password";
-            checked <=> Account.generate;
+            controlled: true;
+            checked: Account.generate;
             toggled => {
+                Account.generate = !self.checked;
                 if self.checked {
                     Account.regenerate();
                 }
@@ -221,12 +234,16 @@ export component AccountPasswordDialog inherits VerticalLayout {
         }
         if Account.mode == 1 || !Account.generate: PasswordField {
             label: "New password";
-            text <=> Account.new-password;
+            controlled: true;
+            value: Account.new-password;
+            edited => { Account.new-password = self.text; }
         }
         if Account.mode == 1 || !Account.generate: PasswordField {
             label: "Confirm";
             error: Account.confirm-password != "" && Account.confirm-password != Account.new-password ? "The passwords differ" : "";
-            text <=> Account.confirm-password;
+            controlled: true;
+            value: Account.confirm-password;
+            edited => { Account.confirm-password = self.text; }
             accepted => {
                 if root.ready {
                     Account.submit-password();
@@ -235,7 +252,9 @@ export component AccountPasswordDialog inherits VerticalLayout {
         }
         if Account.mode == 0 && !Account.computer: Checkbox {
             text: "User must change password at next logon";
-            checked <=> Account.must-change-next;
+            controlled: true;
+            checked: Account.must-change-next;
+            toggled => { Account.must-change-next = !self.checked; }
         }
         if Browser.dialog-error != "": DialogError { }
         DialogFooter {

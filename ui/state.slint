@@ -336,6 +336,10 @@ export global Browser {
 
     // The active connection
     in property <[TreeRow]> tree;
+    // The tree row to bring into view (an index in `tree`), each time the
+    // serial changes; -1: none.
+    in property <int> tree-scroll-row: -1;
+    in property <int> tree-scroll-serial;
     in property <[AttrRow]> attributes;
     in property <[ResultRow]> results;
     in property <string> selected-dn;
@@ -428,6 +432,10 @@ export global Browser {
     in property <string> dialog-error;
     in property <bool> dialog-busy;
     callback dialog-closed();
+    // A long operation (delete, export, import) asked to stop: it ends after
+    // the request in flight, reporting how far it got.
+    callback cancel-operation();
+    in property <bool> dialog-stopping;
     callback open-dialog(string, string);// kind, DN (empty: the selected entry)
     callback guard-apply();
     callback guard-discard();

@@ -54,6 +54,16 @@ void app::connect_report_callbacks()
 	r.on_run(with_active([this](const auto &t, int index, const slint::SharedString &days) {
 		run_report(t, index, detail::to_string(days));
 	}));
+	r.on_stop(with_active([this](const auto &t) {
+		// Its searches are reads: abandoned, the result dropped (another query).
+		if (t->table.running >= 0) {
+			(void)new_query(*t);
+			t->table.running = -1;
+			++t->table.report_serial;// its late done() leaves the next run alone
+			set_status(*t, "Report stopped");
+			push_reports(*t);
+		}
+	}));
 }
 
 void app::read_server_kind(const std::shared_ptr<tab> &t)
@@ -77,7 +87,8 @@ void app::read_server_kind(const std::shared_ptr<tab> &t)
 		  if (v.picker_open) {
 			  push_column_choices(*t);
 		  }
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::push_reports(const tab &t)
@@ -128,6 +139,7 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 	}
 	v.report_error.clear();
 	v.running = index;
+	const int serial = ++v.report_serial;
 	push_reports(*t);
 	const int query = new_query(*t);
 	const report_context context{ .now = now_seconds() };
@@ -139,7 +151,11 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 		  report_answer out;
 		  auto ctx = context;
 		  if (needs_policies(kind)) {
-			  auto policies = co_await s->password_policies();
+			  // Stop (the query's) abandons this read too.
+			  auto policies = co_await ldap::with_stop(stop, s->password_policies());
+			  if (stop.stop_requested()) {
+				  co_return out;// dropped: the query is no longer this one
+			  }
 			  if (!policies) {
 				  out.query = std::unexpected(
 					std::format("The password policies could not be read: {}", explain(policies.error()).summary));
@@ -162,9 +178,11 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 			out.query->attributes);
 		  co_return out;
 	  },
-	  [this, d, days, context, base, query](const std::shared_ptr<tab> &t, report_answer answer) {
+	  [this, d, days, context, base, query, serial](const std::shared_ptr<tab> &t, report_answer answer) {
 		  auto &v = t->table;
-		  v.running = -1;
+		  if (serial == v.report_serial) {
+			  v.running = -1;
+		  }
 		  if (query != t->query) {
 			  push_reports(*t);// another search or report since
 			  return;
@@ -193,7 +211,8 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 		  push_table(*t);
 		  push_reports(*t);
 		  show_query_results(t, query, std::move(*answer.hits), answer.query->attributes);
-	  });
+	  },
+	  { .read = true });
 }
 
 }// namespace browser

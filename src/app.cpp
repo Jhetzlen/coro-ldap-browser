@@ -1,5 +1,7 @@
 #include "app.hpp"
 #include "app_detail.hpp"
+#include "fan_out.hpp"
+#include "text.hpp"
 #include "values.hpp"
 
 #include <algorithm>
@@ -19,6 +21,60 @@ namespace {
 	using detail::page_welcome;
 	using detail::patch;
 	using detail::to_string;
+
+	// What selecting an entry reads, sent together: the entry (user and
+	// operational attributes), its Active Directory account and, on AD or
+	// without Get Effective Rights, its rights; GER asks about the entry's
+	// attributes, so it follows the entry.
+	struct entry_load
+	{
+		ldap::result<entry_data> entry{};
+		ldap::result<std::optional<account_read>> account{};
+		ldap::result<entry_rights> rights{};
+	};
+
+	// Named by a container's attribute (ou=, dc=, o=, c=, l=, st=): no account to read.
+	auto container_name(std::string_view dn) -> bool
+	{
+		const auto eq = dn.find('=');
+		if (eq == std::string_view::npos) {
+			return false;
+		}
+		const auto type = dn.substr(0, eq);
+		return std::ranges::any_of(std::array<std::string_view, 6>{ "ou", "dc", "o", "c", "l", "st" },
+		  [type](std::string_view t) { return text::iequals(type, t); });
+	}
+
+	auto read_account_of(session &s, std::string dn) -> task<ldap::result<std::optional<account_read>>>
+	{
+		if (!ad_family(s.kind()) || container_name(dn)) {
+			co_return std::optional<account_read>{};
+		}
+		auto read = co_await s.read_account(dn);
+		if (!read) {
+			co_return std::unexpected(std::move(read.error()));
+		}
+		co_return std::optional<account_read>(std::move(*read));
+	}
+
+	auto rights_alone(const session &s) -> bool { return s.active_directory() || !s.support().effective_rights; }
+
+	auto load_entry(session &s, std::string dn) -> task<entry_load>
+	{
+		const bool rights_now = rights_alone(s);
+		auto [ec, entry, account, rights] = co_await boost::capy::when_all(settle(s.read(dn)),
+		  settle(read_account_of(s, dn)),
+		  settle(rights_now ? s.read_rights(dn, {})
+							: []() -> task<ldap::result<entry_rights>> { co_return entry_rights{}; }()));
+		entry_load out{ .entry = std::move(entry), .account = std::move(account), .rights = std::move(rights) };
+		if (ec && out.entry) {
+			out.entry = ldap::fail(ec, "reading the entry");
+		}
+		if (!rights_now && out.entry) {
+			out.rights = co_await s.read_rights(dn, rights_request_attributes(out.entry->user, s.schema().get()));
+		}
+		co_return out;
+	}
 
 	// Typed searches start at this many code points.
 	constexpr std::size_t min_search_letters = 2;
@@ -59,7 +115,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	b.on_toggle_node(with_active([this](const auto &t, const slint::SharedString &dn) { toggle(t, to_string(dn)); }));
 	b.on_load_more(with_active([this](const auto &t, const slint::SharedString &dn) { load_more(t, to_string(dn)); }));
 	b.on_more_results(with_active([this](const auto &t) { more_results(t); }));
-	b.on_open_dn(with_active([this](const auto &t, const slint::SharedString &dn) { open_entry(t, to_string(dn)); }));
+	b.on_open_dn(with_active([this](const auto &t, const slint::SharedString &dn) { follow_link(t, to_string(dn)); }));
 	b.on_select_entry(with_active([this](const auto &t, const slint::SharedString &text) {
 		const std::string dn = to_string(text);
 		if (same_dn(dn, t->selected) && unsaved(*t)) {
@@ -102,6 +158,12 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	}));
 	b.on_entry_view_changed(with_active([this](const auto &t) {
 		stash(*t);
+		if (t->entry_view != 1 && t->groups_loading) {
+			// Back to the attributes: the listing stops, and starts over when shown again.
+			detail::restart(t->groups_stop);
+			t->groups_loading = false;
+			t->groups_for.clear();
+		}
 		load_groups(t);
 	}));
 	connect_edit_callbacks();
@@ -170,6 +232,7 @@ void app::show(const tab &t)
 	b.set_result_cursor(t.result_cursor);
 	b.set_search_scope(t.scope);
 	b.set_left_tab(t.left_tab);
+	b.set_tree_scroll_row(t.tree_scroll_row);
 	b.set_attribute_filter(slint::SharedString(t.attribute_filter));
 	b.set_entry_view(t.entry_view);
 	b.set_group_rows(t.group_model);
@@ -413,7 +476,8 @@ void app::load_children(const std::shared_ptr<tab> &t, const std::string &dn)
 		  if (!t->reveal_target.empty()) {
 			  continue_reveal(t);
 		  }
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::load_more(const std::shared_ptr<tab> &t, const std::string &dn)
@@ -441,14 +505,23 @@ void app::load_more(const std::shared_ptr<tab> &t, const std::string &dn)
 			  set_status(*t, children_status(dn, n, next ? &*next : nullptr));
 		  }
 		  push_tree(*t);
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 {
 	stash(*t);
+	// The previous entry's reads, queued or in flight, are of no use now.
+	detail::restart(t->entry_stop);
+	detail::restart(t->groups_stop);
+	if (t->reveal_quiet && !same_dn(dn, t->reveal_target)) {
+		t->reveal_target.clear();// another entry picked: the link's reveal is moot
+		t->reveal_quiet = false;
+	}
 	t->selected = dn;
 	visited(*t, dn);
+	scroll_tree_to(*t, dn);
 	t->entry_loading = true;
 	t->deleted.reset();
 	push_deleted(*t);
@@ -460,11 +533,12 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 	push_status(*t);
 	run(
 	  t,
-	  [dn](std::unique_ptr<session> &s) { return s->read(dn); },
-	  [this, dn](const std::shared_ptr<tab> &t, ldap::result<entry_data> e) {
+	  [dn](std::unique_ptr<session> &s) { return load_entry(*s, dn); },
+	  [this, dn](const std::shared_ptr<tab> &t, entry_load loaded) {
 		  if (dn != t->selected) {
 			  return;
 		  }
+		  auto &e = loaded.entry;
 		  t->entry_loading = false;
 		  if (!e) {
 			  t->has_current = false;
@@ -518,10 +592,11 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  push_entry(*t);
 		  push_edit(*t);
 		  load_groups(t);
-		  load_account(t);
-		  load_rights(t);
+		  show_account(t, dn, std::move(loaded.account));
+		  show_rights(t, dn, std::move(loaded.rights));
 		  set_status(*t, std::format("{} attributes", std::ranges::count_if(t->rows, &attribute_row::first)));
-	  });
+	  },
+	  { .read = true, .stop = t->entry_stop.get_token() });
 }
 
 void app::push_groups(const tab &t)
@@ -544,6 +619,7 @@ void app::load_groups(const std::shared_ptr<tab> &t)
 	}
 	const std::string dn = t->selected;
 	const bool group = is_group(t->current.user);
+	detail::restart(t->groups_stop);// a listing still running for this entry: read again
 	t->groups_for = dn;
 	t->groups_loading = true;
 	t->groups_summary.clear();
@@ -584,7 +660,8 @@ void app::load_groups(const std::shared_ptr<tab> &t)
 								: std::format("{} {}", listing->direct, noun);
 		  t->groups_note = listing->note;
 		  push_groups(*t);
-	  });
+	  },
+	  { .read = true, .stop = t->groups_stop.get_token() });
 }
 
 void app::continue_reveal(const std::shared_ptr<tab> &t)
@@ -594,22 +671,63 @@ void app::continue_reveal(const std::shared_ptr<tab> &t)
 	}
 	const auto step = t->tree.reveal(t->reveal_target);
 	push_tree(*t);
+	const bool quiet = std::exchange(t->reveal_quiet, false);
 	if (step.visible) {
 		t->reveal_target.clear();
-		const std::string &dn = step.dn;
-		t->left_tab = 0;
-		if (dn != t->selected) {
+		const std::string dn = step.dn;
+		if (!quiet) {
+			t->left_tab = 0;
+		}
+		if (!same_dn(dn, t->selected)) {
 			select(t, dn);
 		}
+		scroll_tree_to(*t, dn);
 		narrow_search(*t, dn);
 		push_status(*t);
 		return;
 	}
 	if (!step.load.empty()) {
+		t->reveal_quiet = quiet;
 		load_children(t, step.load);
 		return;
 	}
+	if (quiet) {
+		t->reveal_target.clear();// not under the tree (another naming context): shown, not placed
+		return;
+	}
 	set_status(*t, std::format("{} is not under this connection's tree", std::exchange(t->reveal_target, {})), true);
+}
+
+void app::follow_link(const std::shared_ptr<tab> &t, const std::string &dn)
+{
+	if (same_dn(dn, t->selected) && unsaved(*t)) {
+		return;
+	}
+	leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) {
+		select(t, dn);
+		if (t->filtered) {
+			return;// the filtered tree is left as it is (select placed a result there)
+		}
+		t->reveal_target = dn;
+		t->reveal_quiet = true;
+		continue_reveal(t);
+	});
+}
+
+void app::scroll_tree_to(tab &t, const std::string &dn)
+{
+	const auto rows = tree_rows(t);
+	const auto it = std::ranges::find_if(rows, [&dn](const tree_row &r) { return !r.more && same_dn(r.dn, dn); });
+	if (it == rows.end()) {
+		return;
+	}
+	t.tree_scroll_row = static_cast<int>(it - rows.begin());
+	++t.tree_scroll_serial;
+	if (shown(t)) {
+		const auto &b = ui_->global<Browser>();
+		b.set_tree_scroll_row(t.tree_scroll_row);
+		b.set_tree_scroll_serial(t.tree_scroll_serial);
+	}
 }
 
 void app::reveal(std::string dn)
@@ -732,9 +850,12 @@ void app::search(bool typed)
 		push_table(*t);// its title and columns gone
 	}
 	const auto columns = t->table.requested();
-	run(t, results_page(*t, false, columns), [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
-		show_query_results(t, query, std::move(hits), columns);
-	});
+	run(t,
+	  results_page(*t, false, columns),
+	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
+		  show_query_results(t, query, std::move(hits), columns);
+	  },
+	  { .read = true });
 }
 
 void app::more_results(const std::shared_ptr<tab> &t)
@@ -746,8 +867,7 @@ void app::more_results(const std::shared_ptr<tab> &t)
 	push_status(*t);
 	const int query = t->query;
 	const auto columns = t->table.requested();
-	run(
-	  t,
+	run(t,
 	  results_page(*t, true, columns),
 	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
 		  if (query != t->query) {
@@ -768,7 +888,8 @@ void app::more_results(const std::shared_ptr<tab> &t)
 		  push_results(*t, hits->entries, true);
 		  filter_results(t, hits->entries, true);
 		  set_status(*t, std::format("{} entries found", t->result_model->row_count()));
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::push_results(tab &t, const std::vector<search_hit> &hits, bool append)

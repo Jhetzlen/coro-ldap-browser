@@ -75,8 +75,9 @@ component NewEntryDialog inherits VerticalLayout {
     }
     Segmented {
         options: ["Person", "Group", "Organizational unit", "Custom"];
-        current <=> Browser.new-template;
-        changed => { Browser.new-template-changed(); }
+        controlled: true;
+        current: Browser.new-template;
+        changed(i) => { Browser.new-template = i; Browser.new-template-changed(); }
     }
     if Browser.new-template == 3: HorizontalLayout {
         spacing: 12px;
@@ -92,8 +93,9 @@ component NewEntryDialog inherits VerticalLayout {
                 has-icon: true;
                 icon: Icons.search;
                 placeholder: "Filter classes";
-                text <=> Browser.picker-filter;
-                edited => { Browser.picker-filter-changed(); }
+                controlled: true;
+                value: Browser.picker-filter;
+                edited => { Browser.picker-filter = self.text; Browser.picker-filter-changed(); }
             }
             ChoiceList {
                 vertical-stretch: 1;
@@ -199,8 +201,9 @@ component NewEntryDialog inherits VerticalLayout {
                 has-icon: true;
                 icon: Icons.search;
                 placeholder: "Find";
-                text <=> Browser.optional-filter;
-                edited => { Browser.optional-filter-changed(); }
+                controlled: true;
+                value: Browser.optional-filter;
+                edited => { Browser.optional-filter = self.text; Browser.optional-filter-changed(); }
             }
             for c[i] in Browser.new-optional: Rectangle {
                 height: 26px;
@@ -251,13 +254,17 @@ component RenameDialog inherits VerticalLayout {
         hint: "attribute=value, e.g. cn=Jane Doe";
         TextField {
             mono: true;
-            text <=> Browser.rename-rdn;
+            controlled: true;
+            value: Browser.rename-rdn;
+            edited => { Browser.rename-rdn = self.text; }
             accepted => { Browser.rename-entry(); }
         }
     }
     Checkbox {
         text: "Remove the old naming value from the entry";
-        checked <=> Browser.rename-delete-old;
+        controlled: true;
+        checked: Browser.rename-delete-old;
+        toggled => { Browser.rename-delete-old = !self.checked; }
     }
     if Browser.dialog-error != "": DialogError { }
     DialogFooter {
@@ -287,7 +294,9 @@ component MoveDialog inherits VerticalLayout {
         mono: true;
         font-size: Theme.text-sm;
         placeholder: "or type a DN";
-        text <=> Browser.move-superior;
+        controlled: true;
+        value: Browser.move-superior;
+        edited => { Browser.move-superior = self.text; }
         accepted => { Browser.move-entry(); }
     }
     if Browser.dialog-error != "": DialogError { }
@@ -381,6 +390,7 @@ component DeleteDialog inherits VerticalLayout {
     }
     DialogFooter {
         cancel: !root.finished;
+        stoppable: true;
         kind: root.finished ? "secondary" : root.subtree && !Browser.delete-confirmed-subtree ? "danger" : "destructive";
         action: root.finished ? "Close" : Browser.delete-count < 0 ? "" : !root.subtree ? "Delete" : Browser.delete-confirmed-subtree ? "Delete \{Browser.delete-count} entries" : "Continue";
         act => {
@@ -407,13 +417,17 @@ component PasswordDialog inherits VerticalLayout {
     }
     Checkbox {
         text: "Let the server generate one";
-        checked <=> Browser.generate-password;
+        controlled: true;
+        checked: Browser.generate-password;
+        toggled => { Browser.generate-password = !self.checked; }
     }
     if !Browser.generate-password: Field {
         label: "New password";
         TextField {
             password: true;
-            text <=> Browser.new-password;
+            controlled: true;
+            value: Browser.new-password;
+            edited => { Browser.new-password = self.text; }
         }
     }
     if !Browser.generate-password: Field {
@@ -421,7 +435,9 @@ component PasswordDialog inherits VerticalLayout {
         error: Browser.confirm-password != "" && Browser.confirm-password != Browser.new-password ? "The passwords differ" : "";
         TextField {
             password: true;
-            text <=> Browser.confirm-password;
+            controlled: true;
+            value: Browser.confirm-password;
+            edited => { Browser.confirm-password = self.text; }
             accepted => { Browser.set-password(); }
         }
     }
@@ -470,8 +486,9 @@ component FileDialog inherits VerticalLayout {
         TextField {
             mono: true;
             placeholder: "/home/me/photo.jpg";
-            text <=> Browser.file-path;
-            edited => { Browser.file-path-changed(); }
+            controlled: true;
+            value: Browser.file-path;
+            edited => { Browser.file-path = self.text; Browser.file-path-changed(); }
             accepted => { Browser.file-chosen(); }
         }
     }
@@ -521,8 +538,9 @@ component AddAttributeDialog inherits VerticalLayout {
         has-icon: true;
         icon: Icons.search;
         placeholder: "Filter by name";
-        text <=> Browser.picker-filter;
-        edited => { Browser.picker-filter-changed(); }
+        controlled: true;
+        value: Browser.picker-filter;
+        edited => { Browser.picker-filter = self.text; Browser.picker-filter-changed(); }
         accepted => {
             if Browser.addable.length > 0 {
                 Browser.attribute-added(Browser.addable[0].name);
@@ -653,7 +671,9 @@ component ExportDialog inherits VerticalLayout {
         label: "What";
         Segmented {
             options: ["This entry", "Entry and everything below", "Search results"];
-            current <=> Browser.export-scope;
+            controlled: true;
+            current: Browser.export-scope;
+            changed(i) => { Browser.export-scope = i; }
         }
     }
     Field {
@@ -661,20 +681,24 @@ component ExportDialog inherits VerticalLayout {
         hint: Browser.export-format == 0 ? "RFC 2849: base64 for binary and non-ASCII values, lines folded at 76 columns" : "UTF-8, one row per entry, one column per attribute; several values on separate lines of a cell";
         Segmented {
             options: ["LDIF", "CSV"];
-            current <=> Browser.export-format;
-            changed => { Browser.export-format-changed(); }
+            controlled: true;
+            current: Browser.export-format;
+            changed(i) => { Browser.export-format = i; Browser.export-format-changed(); }
         }
     }
     Field {
         label: "File";
         TextField {
             mono: true;
-            text <=> Browser.export-path;
+            controlled: true;
+            value: Browser.export-path;
+            edited => { Browser.export-path = self.text; }
             accepted => { Browser.run-export(); }
         }
     }
     if Browser.dialog-error != "": DialogError { }
     DialogFooter {
+        stoppable: true;
         action: "Export";
         enabled: Browser.export-path != "";
         act => { Browser.run-export(); }
@@ -766,7 +790,9 @@ component ImportDialog inherits VerticalLayout {
             horizontal-stretch: 1;
             mono: true;
             placeholder: "~/changes.ldif";
-            text <=> Browser.import-path;
+            controlled: true;
+            value: Browser.import-path;
+            edited => { Browser.import-path = self.text; }
             accepted => { Browser.import-read(); }
         }
         Button {
@@ -824,7 +850,9 @@ component ImportDialog inherits VerticalLayout {
         spacing: 10px;
         Checkbox {
             text: "Stop at the first error";
-            checked <=> Browser.import-stop-on-error;
+            controlled: true;
+            checked: Browser.import-stop-on-error;
+            toggled => { Browser.import-stop-on-error = !self.checked; }
         }
         if Browser.dialog-busy || Browser.import-state == 2: LoadingDot {
             y: (parent.height - self.height) / 2;
@@ -833,10 +861,17 @@ component ImportDialog inherits VerticalLayout {
             horizontal-stretch: 1;
         }
         Button {
-            text: Browser.import-state == 3 && !Browser.import-dry ? "Close" : "Cancel";
+            // While running: stops after the record in flight.
+            text: Browser.import-state == 2 && Browser.dialog-stopping ? "Cancelling…" : Browser.import-state == 3 && !Browser.import-dry ? "Close" : "Cancel";
             kind: "ghost";
-            enabled: Browser.import-state != 2;
-            clicked => { Browser.dialog-closed(); }
+            enabled: Browser.import-state != 2 || !Browser.dialog-stopping;
+            clicked => {
+                if Browser.import-state == 2 {
+                    Browser.cancel-operation();
+                } else {
+                    Browser.dialog-closed();
+                }
+            }
         }
         Button {
             text: "Dry run";

@@ -88,12 +88,15 @@ void app::read_ancestors(const std::shared_ptr<tab> &t, std::vector<std::string>
 	run(
 	  t,
 	  [dns = std::move(dns)](std::unique_ptr<session> &s) -> task<std::vector<std::pair<std::string, entry_kind>>> {
-		  // One base-object read each; one that fails keeps its guess.
+		  // Read together (batched on AD); one not read keeps its guess.
 		  std::vector<std::pair<std::string, entry_kind>> out;
+		  auto read = co_await s->read_entries(dns, { "objectClass" });
+		  if (!read) {
+			  co_return out;
+		  }
 		  for (const auto &dn : dns) {
-			  auto e = co_await s->entries(std::span<const std::string>(&dn, 1));
-			  if (e && !e->empty()) {
-				  out.emplace_back(dn, kind_of(e->front().find("objectClass")));
+			  if (const auto it = read->find(dn_key(dn)); it != read->end()) {
+				  out.emplace_back(dn, kind_of(it->second.find("objectClass")));
 			  }
 		  }
 		  co_return out;
@@ -106,7 +109,8 @@ void app::read_ancestors(const std::shared_ptr<tab> &t, std::vector<std::string>
 			  t->filter.set_kind(dn, kind);
 		  }
 		  push_tree(*t);
-	  });
+	  },
+	  { .read = true });
 }
 
 auto app::reveal_filtered(const std::shared_ptr<tab> &t) -> bool

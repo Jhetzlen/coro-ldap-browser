@@ -48,6 +48,7 @@ struct table_view
 	std::shared_ptr<const directory_schema> schema{};
 	std::vector<report_definition> reports{};
 	int running = -1;// the report being run
+	int report_serial = 0;// the run `running` is about; Stop moves it on
 	std::string report_error{};
 
 	bool picker_open = false;

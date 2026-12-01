@@ -7,6 +7,8 @@
 #include "live_feed.hpp"
 #include "tree_filter.hpp"
 
+#include "jhetz/ldap/cancel.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -25,6 +27,13 @@
 namespace browser::detail {
 
 inline auto to_string(const slint::SharedString &s) -> std::string { return std::string(std::string_view(s)); }
+
+// Stops what `source` was handed to and starts a new one.
+inline void restart(std::stop_source &source)
+{
+	source.request_stop();
+	source = std::stop_source();
+}
 
 // The search scope of a UI index: 0 base, 1 one level, 2 subtree.
 constexpr auto scope_of(int index) -> ldap::search_scope
@@ -133,37 +142,80 @@ inline auto identity(const connect_params &p) -> std::string
 
 namespace browser {
 
-// A tab's session and its jobs, which run one at a time, in order, as
-// coroutines on the I/O thread; shared with them, so that it ends there.
+// A tab's session and its jobs, coroutines on the I/O thread; shared with
+// them, so that it ends there. Jobs start in order: reads together (their
+// requests multiplexed on the one connection), anything else alone, once
+// the jobs before it have ended (a write, then the read that shows it; a
+// connect or reconnect, which replaces `conn` under the others).
 struct app::backend
 {
 	using job = std::move_only_function<task<void>()>;
+	struct queued
+	{
+		job run;
+		bool read = false;
+	};
 
 	// Touched only on the I/O thread.
 	std::unique_ptr<session> conn{};
-	std::deque<job> jobs{};
-	bool draining = false;
+	std::deque<queued> jobs{};
+	int reading = 0;// read jobs running
+	bool barrier = false;// a job that runs alone is running
+	bool pumping = false;// pump() on the stack: a job ending inline asks it to look again
+	bool again = false;
 	// Stops the tab's operations when it closes.
 	std::stop_source stop{};
 
-	// From the UI thread: queues `j`, run after the jobs before it.
-	static void post(const std::shared_ptr<backend> &io, job j)
+	// From the UI thread: queues `j`, started as said above.
+	static void post(const std::shared_ptr<backend> &io, job j, bool read = false)
 	{
 		runtime().spawn(
-		  [io, j = std::move(j)]() mutable -> task<void> {
-			  io->jobs.push_back(std::move(j));
-			  if (io->draining) {
-				  co_return;
-			  }
-			  io->draining = true;
-			  while (!io->jobs.empty()) {
-				  auto next = std::move(io->jobs.front());
-				  io->jobs.pop_front();
-				  co_await next();
-			  }
-			  io->draining = false;
+		  [io, j = std::move(j), read]() mutable -> task<void> {
+			  io->jobs.push_back({ .run = std::move(j), .read = read });
+			  pump(io);
+			  co_return;
 		  },
 		  io->stop.get_token());
+	}
+
+	// On the I/O thread: starts the jobs at the front that may run now. Not
+	// re-entered: a job that ends while being started (a skipped one, say)
+	// has the loop look again instead of recursing.
+	static void pump(const std::shared_ptr<backend> &io)
+	{
+		if (io->pumping) {
+			io->again = true;
+			return;
+		}
+		io->pumping = true;
+		do {
+			io->again = false;
+			start_ready(io);
+		} while (io->again);
+		io->pumping = false;
+	}
+
+	static void start_ready(const std::shared_ptr<backend> &io)
+	{
+		while (!io->jobs.empty() && !io->barrier && (io->jobs.front().read || io->reading == 0)) {
+			auto next = std::move(io->jobs.front());
+			io->jobs.pop_front();
+			if (next.read) {
+				++io->reading;
+			} else {
+				io->barrier = true;
+			}
+			runtime().spawn([j = std::move(next.run)]() mutable { return j(); },
+			  io->stop.get_token(),
+			  [io, read = next.read] {
+				  if (read) {
+					  --io->reading;
+				  } else {
+					  io->barrier = false;
+				  }
+				  pump(io);
+			  });
+		}
 	}
 };
 
@@ -206,8 +258,18 @@ struct app::tab
 	std::vector<attribute_row> rows{};
 	std::string selected{};
 	std::string reveal_target{};
+	// The reveal follows a link: the tree shows the entry if it can, quietly
+	// (no tab switch, no error when it is not under the tree).
+	bool reveal_quiet = false;
+	int tree_scroll_row = -1;
+	int tree_scroll_serial = 0;
 	bool entry_loading = false;
 	bool operational_open = false;
+	// Stopped when another entry is selected: that entry's reads, queued or in
+	// flight, are skipped or abandoned (job_options::stop).
+	std::stop_source entry_stop{};
+	// The groups view's listing: stopped as well when the view is left.
+	std::stop_source groups_stop{};
 
 	std::string entry_title{};
 	std::string entry_initials{};
@@ -385,37 +447,51 @@ namespace detail {
 	}
 }// namespace detail
 
-// Runs work(session) after the tab's earlier jobs, on the I/O thread (a
-// coroutine when it returns a task, awaited there), then done(tab, result)
-// on the UI thread if the tab still exists and was not reconnected in
-// between.
-template<class Work, class Done> void app::run(const std::shared_ptr<tab> &t, Work work, Done done)
+// Runs work(session) on the I/O thread as `options` says (a coroutine when
+// it returns a task, awaited there), then done(tab, result) on the UI thread
+// if the tab still exists, was not reconnected in between and options.stop
+// was not requested.
+template<class Work, class Done> void app::run(const std::shared_ptr<tab> &t, Work work, Done done, job_options options)
 {
 	++t->pending;
 	refresh_tabs();
 	push_status(*t);
 	backend *io = t->io.get();
-	backend::post(t->io,
+	backend::post(
+	  t->io,
 	  [this,
 		io,
 		weak = std::weak_ptr<tab>(t),
 		work = std::move(work),
 		done = std::move(done),
+		stop = std::move(options.stop),
 		generation = t->generation]() mutable -> task<void> {
-		  auto r = co_await detail::run_work(work, io->conn);
-		  slint::invoke_from_event_loop([this, weak, r = std::move(r), done = std::move(done), generation]() mutable {
-			  const auto t = weak.lock();
-			  if (!t) {
-				  return;
+		  using result_type = detail::work_value_t<Work>;
+		  std::optional<result_type> r;
+		  if (!stop.stop_requested()) {
+			  if (stop.stop_possible()) {
+				  r.emplace(co_await ldap::with_stop(stop, detail::run_work(work, io->conn)));
+			  } else {
+				  r.emplace(co_await detail::run_work(work, io->conn));
 			  }
-			  --t->pending;
-			  if (generation == t->generation) {
-				  done(t, std::move(r));
-			  }
-			  refresh_tabs();
-			  push_status(*t);
-		  });
-	  });
+		  }
+		  const bool wanted = r.has_value() && !stop.stop_requested();
+		  // done goes back to the UI thread either way: it may hold its models.
+		  slint::invoke_from_event_loop(
+			[this, weak, r = std::move(r), done = std::move(done), generation, wanted]() mutable {
+				const auto t = weak.lock();
+				if (!t) {
+					return;
+				}
+				--t->pending;
+				if (wanted && generation == t->generation) {
+					done(t, std::move(*r));
+				}
+				refresh_tabs();
+				push_status(*t);
+			});
+	  },
+	  options.read);
 }
 
 template<class Work, class Done> void app::run_secret(Work work, Done done)

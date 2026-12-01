@@ -85,14 +85,17 @@ export component IconButton inherits Rectangle {
     in property <color> tint: Theme.text-secondary;
     in property <length> size: 30px;
     in property <bool> active;
+    in property <bool> enabled: true;
     callback clicked();
     width: size;
     height: size;
     border-radius: Theme.radius-sm;
+    opacity: root.enabled ? 1 : 0.4;
     background: area.pressed ? Theme.pressed : area.has-hover || active ? Theme.hover : transparent;
     animate background { duration: 100ms; }
     area := TouchArea {
-        mouse-cursor: pointer;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => { root.clicked(); }
     }
     Icon {
@@ -103,6 +106,22 @@ export component IconButton inherits Rectangle {
 
 export component TextField inherits Rectangle {
     in-out property <string> text <=> input.text;
+    // Controlled: shows `value`, a one-way binding, and reports edits through
+    // edited() for the owner to store, instead of a `text <=> Global.x` link.
+    // Slint's C++ link_two_way leaves a binding on the global each time a
+    // component holding such a link is created, and nests the next one in it.
+    in property <bool> controlled;
+    in property <string> value;
+    changed value => {
+        if root.controlled && input.text != root.value {
+            input.text = root.value;
+        }
+    }
+    init => {
+        if root.controlled {
+            input.text = root.value;
+        }
+    }
     in property <string> placeholder;
     in property <bool> password;
     in property <bool> mono;
@@ -245,6 +264,9 @@ export component Checkbox inherits Rectangle {
     in property <string> text;
     in-out property <bool> checked;
     in property <bool> enabled: true;
+    // Controlled: `checked` is left to its binding, toggled() asks the owner
+    // to change it (no `checked <=> Global.x`: see TextField).
+    in property <bool> controlled;
     callback toggled();
     height: 24px;
     min-width: row.preferred-width;
@@ -253,7 +275,9 @@ export component Checkbox inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => {
-            root.checked = !root.checked;
+            if !root.controlled {
+                root.checked = !root.checked;
+            }
             root.toggled();
         }
     }
@@ -288,6 +312,9 @@ export component Checkbox inherits Rectangle {
 export component Segmented inherits Rectangle {
     in property <[string]> options;
     in-out property <int> current;
+    // Controlled: `current` is left to its binding, changed(i) asks the owner
+    // to change it (no `current <=> Global.x`: see TextField).
+    in property <bool> controlled;
     in property <length> item-height: 30px;
     // Around each label, both sides together: less in a narrow window.
     in property <length> item-padding: 24px;
@@ -314,7 +341,9 @@ export component Segmented inherits Rectangle {
             touch := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
-                    root.current = i;
+                    if !root.controlled {
+                        root.current = i;
+                    }
                     root.changed(i);
                 }
             }
@@ -736,6 +765,8 @@ export component DialogHeader inherits HorizontalLayout {
     }
     IconButton {
         icon: Icons.close;
+        // A delete, export or import running: Cancel stops it; the dialog says how far it got.
+        enabled: !Browser.dialog-busy && !(Browser.dialog == "import" && Browser.import-state == 2);
         clicked => { Browser.dialog-closed(); }
     }
 }
@@ -745,6 +776,8 @@ export component DialogFooter inherits HorizontalLayout {
     in property <string> kind: "primary";
     in property <bool> enabled: true;
     in property <bool> cancel: true;
+    // While busy, Cancel stops the operation (Browser.cancel-operation) instead of closing.
+    in property <bool> stoppable: false;
     callback act();
     spacing: 10px;
     if Browser.dialog-busy: LoadingDot {
@@ -756,9 +789,16 @@ export component DialogFooter inherits HorizontalLayout {
     // Extra buttons, before Cancel (membership's Back).
     @children
     if root.cancel: Button {
-        text: "Cancel";
+        text: Browser.dialog-busy && root.stoppable && Browser.dialog-stopping ? "Cancelling…" : "Cancel";
         kind: "ghost";
-        clicked => { Browser.dialog-closed(); }
+        enabled: !(Browser.dialog-busy && root.stoppable && Browser.dialog-stopping);
+        clicked => {
+            if Browser.dialog-busy && root.stoppable {
+                Browser.cancel-operation();
+            } else {
+                Browser.dialog-closed();
+            }
+        }
     }
     if root.action != "": Button {
         text: root.action;

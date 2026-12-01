@@ -142,12 +142,16 @@ export component LivePane inherits VerticalLayout {
             has-icon: true;
             icon: Icons.folder;
             placeholder: "Base DN";
-            text <=> Browser.live-base;
+            controlled: true;
+            value: Browser.live-base;
+            edited => { Browser.live-base = self.text; }
         }
         Segmented {
             item-height: 24px;
             options: ["Base", "One", "Sub"];
-            current <=> Browser.live-scope;
+            controlled: true;
+            current: Browser.live-scope;
+            changed(i) => { Browser.live-scope = i; }
         }
     }
     HorizontalLayout {
@@ -159,7 +163,9 @@ export component LivePane inherits VerticalLayout {
             font-size: Theme.text-sm;
             read-only: root.running;
             placeholder: "(objectClass=*)";
-            text <=> Browser.live-filter;
+            controlled: true;
+            value: Browser.live-filter;
+            edited => { Browser.live-filter = self.text; }
             accepted => {
                 if !root.running {
                     Browser.live-start();
@@ -256,8 +262,9 @@ export component LivePane inherits VerticalLayout {
         has-icon: true;
         icon: Icons.search;
         placeholder: "Filter by DN, attribute or value";
-        text <=> Browser.live-search;
-        edited => { Browser.live-search-changed(); }
+        controlled: true;
+        value: Browser.live-search;
+        edited => { Browser.live-search = self.text; Browser.live-search-changed(); }
     }
     if Browser.live-paused: Chip {
         text: Browser.live-unseen > 0 ? "Paused · " + Browser.live-unseen + " new" : "Paused";
@@ -290,7 +297,9 @@ export component LivePane inherits VerticalLayout {
             mono: true;
             font-size: Theme.text-xs;
             placeholder: "~/live-changes.json";
-            text <=> Browser.live-export-path;
+            controlled: true;
+            value: Browser.live-export-path;
+            edited => { Browser.live-export-path = self.text; }
             accepted => { Browser.live-export(); }
         }
         Button {

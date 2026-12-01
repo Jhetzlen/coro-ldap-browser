@@ -254,8 +254,13 @@ void app::submit()
 			  co_return std::unexpected(std::move(opened.error()));
 		  }
 		  s = std::make_unique<session>(std::move(*opened));
-		  auto info = co_await s->read_server_info();
-		  co_return opened_session{ .roots = s->roots(), .schema = s->schema(), .server = s->kind(), .password_modify = s->password_modify(), .info = info ? std::optional(std::move(*info)) : std::nullopt };
+		  // The header's badge from the root DSE open() read; cn=Monitor
+		  // after, beside the tree's first level (connected()).
+		  co_return opened_session{ .roots = s->roots(),
+			  .schema = s->schema(),
+			  .server = s->kind(),
+			  .password_modify = s->password_modify(),
+			  .info = s->opened_server_info() };
 	  },
 	  [this, p, name, save, remember, previous](const std::shared_ptr<tab> &t,
 		ldap::result<opened_session> roots) {
@@ -301,6 +306,19 @@ void app::connected(const std::shared_ptr<tab> &t, const std::vector<std::string
 	if (roots.size() == 1) {
 		toggle(t, roots.front());
 	}
+	// The server page's monitor counters, read alongside the first level.
+	t->server_loading = true;
+	run(
+	  t,
+	  [](std::unique_ptr<session> &s) { return s->read_server_info(true); },
+	  [this](const std::shared_ptr<tab> &t, ldap::result<server_info> info) {
+		  t->server_loading = false;
+		  if (info) {
+			  t->server = std::move(*info);
+		  }
+		  push_server(*t);
+	  },
+	  { .read = true });
 }
 
 void app::push_profiles()

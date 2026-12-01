@@ -1,6 +1,8 @@
 """A tiny fake Active Directory for tests/ranged_server_tests.cpp: anonymous
 bind, base and subtree searches (equality, presence, AND, OR and NOT filters;
-distinguishedName as an attribute), memberOf kept from member, and AD's ranged
+distinguishedName as an attribute), memberOf kept from member, adds, modifies
+and deletes (a leaf only; refused for an entry whose RDN value starts with
+"Locked"), a busy answer to a search whose base or filter says "Busy", and AD's ranged
 retrieval (MS-ADTS 3.1.1.3.1.3.3) with MaxValRange 1500: a group of 3200
 members comes back as member;range=0-1499 (next to a value-less member for
 "*"), member;range=1500-2999 and member;range=3000-*.
@@ -187,6 +189,8 @@ def search(mid, op):
     scope = as_int(parts[1][1])
     wanted = [c.decode() for _, c in children(parts[7][1])]
     print(f"search base={base!r} scope={scope} attrs={wanted}", file=sys.stderr, flush=True)
+    if b"busy" in base.lower().encode() or b"busy" in parts[6][1].lower():
+        return [done(mid, 0x65, 51, "00002024: SvcErr: DSID-02080490, problem 5001 (BUSY)")]
     if base == "" and scope == 0:
         return [entry_msg(mid, "", root_dse(), wanted), done(mid, 0x65)]
     low = base.lower()
@@ -199,6 +203,95 @@ def search(mid, op):
                 (scope == 2 and (k == low or k.endswith("," + low)))) and matches(tag, content, dn, attrs):
             out.append(entry_msg(mid, dn, attrs, wanted))
     return out + [done(mid, 0x65)]
+
+
+def attributes_of(content):
+    """A SEQUENCE OF {type, SET OF value} as {type: [values]}."""
+    out = {}
+    for _, a in children(content):
+        (_, name), (_, values) = children(a)
+        out[name.decode()] = [v.decode() for _, v in children(values)]
+    return out
+
+
+def locked(dn):
+    return dn.split(",", 1)[0].split("=", 1)[-1].startswith("Locked")
+
+
+def has_children(low):
+    return any(k.endswith("," + low) for k in entries)
+
+
+def set_member_of(group_dn, member, present):
+    target = entries.get(member.lower())
+    if target is None:
+        return
+    values = target[1].setdefault("memberOf", [])
+    if present and group_dn not in values:
+        values.append(group_dn)
+    elif not present and group_dn in values:
+        values.remove(group_dn)
+
+
+def add_op(op):
+    (_, dn), (_, attrs) = children(op)
+    dn = dn.decode()
+    print(f"add {dn!r}", file=sys.stderr, flush=True)
+    low = dn.lower()
+    if low in entries:
+        return 68, "00000524: UpdErr: DSID-031A11E2, problem 6005 (ENTRY_EXISTS)"
+    if low.split(",", 1)[-1] not in entries:
+        return 32, "0000208D: NameErr: DSID-03100241, problem 2001 (NO_OBJECT)"
+    entries[low] = (dn, attributes_of(attrs))
+    for m in entries[low][1].get("member", []):
+        set_member_of(dn, m, True)
+    return 0, ""
+
+
+def modify_op(op):
+    (_, dn), (_, changes) = children(op)
+    dn = dn.decode()
+    print(f"modify {dn!r}", file=sys.stderr, flush=True)
+    low = dn.lower()
+    if low not in entries:
+        return 32, "0000208D: NameErr: DSID-03100241, problem 2001 (NO_OBJECT)"
+    if locked(dn):
+        return 50, "00002098: SecErr: DSID-03150F94, problem 4003 (INSUFF_ACCESS_RIGHTS)"
+    attrs = entries[low][1]
+    for _, change in children(changes):
+        (_, operation), (_, partial) = children(change)
+        (_, name), (_, values) = children(partial)
+        name = name.decode()
+        values = [v.decode() for _, v in children(values)]
+        key = next((k for k in attrs if k.lower() == name.lower()), name)
+        current = attrs.setdefault(key, [])
+        operation = as_int(operation)
+        if operation == 0:
+            current.extend(v for v in values if v not in current)
+        elif operation == 1:
+            for v in values or list(current):
+                if v in current:
+                    current.remove(v)
+        else:
+            current[:] = values
+        if key.lower() == "member":
+            for v in values:
+                set_member_of(dn, v, operation != 1)
+    return 0, ""
+
+
+def delete_op(op):
+    dn = op.decode()
+    print(f"delete {dn!r}", file=sys.stderr, flush=True)
+    low = dn.lower()
+    if low not in entries:
+        return 32, "0000208D: NameErr: DSID-03100241, problem 2001 (NO_OBJECT)"
+    if locked(dn):
+        return 50, "00002098: SecErr: DSID-03150F94, problem 4003 (INSUFF_ACCESS_RIGHTS)"
+    if has_children(low):
+        return 66, "00002015: UpdErr: DSID-030A0AF3, problem 6003 (CANT_ON_NON_LEAF)"
+    del entries[low]
+    return 0, ""
 
 
 async def handle(reader, writer):
@@ -230,6 +323,9 @@ async def handle(reader, writer):
                         writer.write(m)
                 elif tag == 0x50:
                     pass
+                elif tag in (0x68, 0x66, 0x4A):
+                    code, why = {0x68: add_op, 0x66: modify_op, 0x4A: delete_op}[tag](op)
+                    writer.write(done(mid, {0x68: 0x69, 0x66: 0x67, 0x4A: 0x6B}[tag], code, why))
                 elif tag == 0x77:
                     writer.write(seq(enc_int(0x02, mid),
                                      seq(enc_int(0x0A, 2), enc_str(""), enc_str("unsupported"), tag=0x78)))

@@ -33,21 +33,26 @@ void app::load_rights(const std::shared_ptr<tab> &t)
 	  t,
 	  [dn = t->selected, attributes = rights_request_attributes(t->current.user, t->schema.get())](
 		std::unique_ptr<session> &s) { return s->read_rights(dn, attributes); },
-	  [this, dn = t->selected](const std::shared_ptr<tab> &t, ldap::result<entry_rights> read) {
-		  if (dn != t->selected) {
-			  return;
-		  }
-		  // Not allowed to read them, say: unknown, as on a server that does not tell.
-		  auto rights = read ? std::move(*read) : entry_rights{};
-		  rights.dn = dn;
-		  t->rights = std::make_shared<const entry_rights>(std::move(rights));
-		  attach_rights(*t);
-		  push_rights(*t);
-		  if (t->editing && t->edit && shown(*t)) {
-			  push_attributes(*t);
-			  push_addable(*t);
-		  }
-	  });
+	  [this, dn = t->selected](
+		const std::shared_ptr<tab> &t, ldap::result<entry_rights> read) { show_rights(t, dn, std::move(read)); },
+	  { .read = true, .stop = t->entry_stop.get_token() });
+}
+
+void app::show_rights(const std::shared_ptr<tab> &t, const std::string &dn, ldap::result<entry_rights> read)
+{
+	if (dn != t->selected) {
+		return;
+	}
+	// Not allowed to read them, say: unknown, as on a server that does not tell.
+	auto rights = read ? std::move(*read) : entry_rights{};
+	rights.dn = dn;
+	t->rights = std::make_shared<const entry_rights>(std::move(rights));
+	attach_rights(*t);
+	push_rights(*t);
+	if (t->editing && t->edit && shown(*t)) {
+		push_attributes(*t);
+		push_addable(*t);
+	}
 }
 
 void app::attach_rights(tab &t)

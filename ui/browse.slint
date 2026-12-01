@@ -273,7 +273,9 @@ component NavigatorPane inherits Card {
             horizontal-stretch: 1;
             item-height: 26px;
             options: ["Directory", Browser.searched ? "Results · \{Browser.results.length}" : "Results", Browser.live-state >= 1 && Browser.live-state <= 4 ? "Live ●" : "Live"];
-            current <=> Browser.left-tab;
+            controlled: true;
+            current: Browser.left-tab;
+            changed(i) => { Browser.left-tab = i; }
         }
         if Browser.left-tab == 0: keys := FocusScope {
             vertical-stretch: 1;
@@ -304,7 +306,24 @@ component NavigatorPane inherits Card {
                 }
                 reject
             }
-            ListView {
+            tree-list := ListView {
+                // Brings Browser.tree-scroll-row into view: centred when it is
+                // out of sight, left alone when it already shows.
+                property <int> scroll-serial: Browser.tree-scroll-serial;
+                changed scroll-serial => { self.bring-into-view(); }
+                init => { self.bring-into-view(); }
+                function bring-into-view() {
+                    if Browser.tree-scroll-row < 0 {
+                        return;
+                    }
+                    let row-height = 30px;
+                    let top = Browser.tree-scroll-row * row-height;
+                    if top >= -self.content-y && top + row-height <= -self.content-y + self.visible-height {
+                        return;
+                    }
+                    let lowest = min(0px, self.visible-height - Browser.tree.length * row-height);
+                    self.content-y = max(lowest, min(0px, self.visible-height / 2 - top - row-height / 2));
+                }
                 for row in Browser.tree: TreeItem {
                     node: row;
                     selected: !row.more && row.dn == Browser.selected-dn;
@@ -790,8 +809,9 @@ component EntryCard inherits Card {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
                 options: ["Attributes", Browser.entry-is-group ? "Members" : "Member of"];
-                current <=> Browser.entry-view;
-                changed => { Browser.entry-view-changed(); }
+                controlled: true;
+                current: Browser.entry-view;
+                changed(i) => { Browser.entry-view = i; Browser.entry-view-changed(); }
             }
             Rectangle {
                 horizontal-stretch: 1;
@@ -816,8 +836,10 @@ component EntryCard inherits Card {
                 has-icon: true;
                 icon: Icons.search;
                 placeholder: "Filter attributes";
-                text <=> Browser.attribute-filter;
+                controlled: true;
+                value: Browser.attribute-filter;
                 edited => {
+                    Browser.attribute-filter = self.text;
                     root.value-index = -1;
                     Browser.attribute-filter-changed();
                 }

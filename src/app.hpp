@@ -71,7 +71,19 @@ class app
 	// Edits made and not applied (nor being applied).
 	[[nodiscard]] static auto unsaved(const tab &t) -> bool;
 
-	template<class Work, class Done> void run(const std::shared_ptr<tab> &t, Work work, Done done);
+	// How a tab's job runs (run()). A read runs alongside the other reads on
+	// the multiplexed connection; anything else (a write, a connect or
+	// reconnect, which replace the session) waits for the jobs before it to
+	// end and holds back the ones after it. `stop`, once requested, skips the
+	// job if it has not started, abandons its requests if it has, and drops
+	// its done(): for work nobody wants any more (another entry selected).
+	struct job_options
+	{
+		bool read = false;
+		std::stop_token stop{};
+	};
+	template<class Work, class Done>
+	void run(const std::shared_ptr<tab> &t, Work work, Done done, job_options options = {});
 	// Runs work(secret store) on the secrets worker, then done(its result)
 	// on the UI thread; idle() waits for it.
 	template<class Work, class Done> void run_secret(Work work, Done done);
@@ -140,6 +152,10 @@ class app
 	void connect_account_callbacks();
 	// The selected entry's account state, read when it is an AD account.
 	void load_account(const std::shared_ptr<tab> &t);
+	// The account read of entry `dn` (none: not an AD account), shown if still selected.
+	void show_account(const std::shared_ptr<tab> &t,
+	  const std::string &dn,
+	  ldap::result<std::optional<account_read>> read);
 	void push_account(const tab &t);
 	void run_account_change(const std::shared_ptr<tab> &t, account_action action, account_change change);
 	// The entry read again after an account change (only its state while edits are pending).
@@ -172,6 +188,8 @@ class app
 	// app_rights.cpp: what the bound identity may do on the entry shown.
 	// Read after the entry; unknown (and today's behaviour) without AD or the control.
 	void load_rights(const std::shared_ptr<tab> &t);
+	// The rights read of entry `dn`, shown if still selected.
+	void show_rights(const std::shared_ptr<tab> &t, const std::string &dn, ldap::result<entry_rights> read);
 	void push_rights(const tab &t);
 	// The tab's edit locks what its rights refuse.
 	static void attach_rights(tab &t);
@@ -294,6 +312,10 @@ class app
 	void more_results(const std::shared_ptr<tab> &t);
 	void push_results(tab &t, const std::vector<search_hit> &hits, bool append);
 	void select(const std::shared_ptr<tab> &t, const std::string &dn);
+	// A link followed: `dn` shown at once, then found in the tree and scrolled to.
+	void follow_link(const std::shared_ptr<tab> &t, const std::string &dn);
+	// The tree scrolled to `dn`'s row when it is listed and out of sight.
+	void scroll_tree_to(tab &t, const std::string &dn);
 	void continue_reveal(const std::shared_ptr<tab> &t);
 
 	// app_filter.cpp: the Directory tree filtered to the search results.
@@ -403,6 +425,16 @@ class app
 	std::string file_attribute_{};
 	int file_index_ = -1;
 	std::vector<std::string> delete_list_{};
+	// The dialog's long operation (delete, export, import): its Cancel stops
+	// it between requests; a write already sent is let finish.
+	std::stop_source operation_stop_{};// the latest operation's own; Cancel stops it alone
+	int operation_serial_ = 0;// the latest operation: an earlier one's done leaves the dialog alone
+	// A new operation: its own stop source (the earlier one's left running) and serial.
+	auto start_operation() -> std::pair<std::stop_token, int>
+	{
+		operation_stop_ = std::stop_source();
+		return { operation_stop_.get_token(), ++operation_serial_ };
+	}
 	// The restore dialog: the memberships to re-add, and whether each is chosen.
 	std::vector<std::pair<lost_membership, bool>> restore_groups_{};
 	// The membership dialog: what is added or removed, and the plan confirmed.

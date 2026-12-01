@@ -126,7 +126,8 @@ void app::load_view(const std::shared_ptr<tab> &t, bool force)
 			  }
 			  push_schema_list(*t);
 			  push_schema_info(*t);
-		  });
+		  },
+		  { .read = true });
 	}
 	if (t->view == view_server && (force || (!t->server && !t->server_loading))) {
 		t->server_loading = true;
@@ -143,7 +144,8 @@ void app::load_view(const std::shared_ptr<tab> &t, bool force)
 				  t->server = std::move(*info);
 			  }
 			  push_server(*t);
-		  });
+		  },
+		  { .read = true });
 	}
 }
 
