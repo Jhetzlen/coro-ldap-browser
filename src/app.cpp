@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "app_detail.hpp"
 #include "fan_out.hpp"
+#include "text.hpp"
 #include "values.hpp"
 
 #include <algorithm>
@@ -32,9 +33,21 @@ namespace {
 		ldap::result<entry_rights> rights{};
 	};
 
+	// Named by a container's attribute (ou=, dc=, o=, c=, l=, st=): no account to read.
+	auto container_name(std::string_view dn) -> bool
+	{
+		const auto eq = dn.find('=');
+		if (eq == std::string_view::npos) {
+			return false;
+		}
+		const auto type = dn.substr(0, eq);
+		return std::ranges::any_of(std::array<std::string_view, 6>{ "ou", "dc", "o", "c", "l", "st" },
+		  [type](std::string_view t) { return text::iequals(type, t); });
+	}
+
 	auto read_account_of(session &s, std::string dn) -> task<ldap::result<std::optional<account_read>>>
 	{
-		if (!ad_family(s.kind())) {
+		if (!ad_family(s.kind()) || container_name(dn)) {
 			co_return std::optional<account_read>{};
 		}
 		auto read = co_await s.read_account(dn);

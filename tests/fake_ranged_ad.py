@@ -2,7 +2,7 @@
 bind, base and subtree searches (equality, presence, AND, OR and NOT filters;
 distinguishedName as an attribute), memberOf kept from member, adds, modifies
 and deletes (a leaf only; refused for an entry whose RDN value starts with
-"Locked"), and AD's ranged
+"Locked"), a busy answer to a search whose base or filter says "Busy", and AD's ranged
 retrieval (MS-ADTS 3.1.1.3.1.3.3) with MaxValRange 1500: a group of 3200
 members comes back as member;range=0-1499 (next to a value-less member for
 "*"), member;range=1500-2999 and member;range=3000-*.
@@ -189,6 +189,8 @@ def search(mid, op):
     scope = as_int(parts[1][1])
     wanted = [c.decode() for _, c in children(parts[7][1])]
     print(f"search base={base!r} scope={scope} attrs={wanted}", file=sys.stderr, flush=True)
+    if b"busy" in base.lower().encode() or b"busy" in parts[6][1].lower():
+        return [done(mid, 0x65, 51, "00002024: SvcErr: DSID-02080490, problem 5001 (BUSY)")]
     if base == "" and scope == 0:
         return [entry_msg(mid, "", root_dse(), wanted), done(mid, 0x65)]
     low = base.lower()

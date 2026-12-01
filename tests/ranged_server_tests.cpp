@@ -2,6 +2,7 @@
 // with MaxValRange 1500 and a group of 3200 members); skipped unless
 // BROWSER_TEST_RANGED_HOST is set (and BROWSER_TEST_RANGED_PORT).
 #include "blocking_session.hpp"
+#include "fan_out.hpp"
 #include "model.hpp"
 #include "session.hpp"
 
@@ -14,6 +15,7 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <unordered_map>
 
 using namespace browser;
 
@@ -322,4 +324,85 @@ TEST_CASE("a stopped group listing sends no further requests", "[ranged-server]"
 	REQUIRE_FALSE(listing);
 	CHECK(listing.error().code == ldap::cond::canceled);
 	CHECK(s.read(few));// the session stays usable
+}
+
+TEST_CASE("paged searches at once on the connection all complete", "[ranged-server]")
+{
+	auto s = fake_ad();
+	// Small ones: thousands of entries in one search inside when_all overflow
+	// the stack (coro-ldap / capy, before this change too).
+	const auto sizes = s.run([](session &x) -> task<std::vector<std::size_t>> {
+		static const std::string groups = "OU=Groups,DC=corp,DC=example,DC=com";
+		static const std::string base = "DC=corp,DC=example,DC=com";
+		auto [ec, a, b, c, d] = co_await boost::capy::when_all(settle(x.subtree(groups)),
+		  settle(x.entries(groups, ldap::search_scope::whole_subtree)),
+		  settle(x.children_page(groups)),
+		  settle(x.children_page(base)));
+		if (ec || !a || !b || !c || !d) {
+			co_return std::vector<std::size_t>{};
+		}
+		co_return std::vector<std::size_t>{ a->size(), b->size(), c->children.size(), d->children.size() };
+	});
+	REQUIRE(sizes.size() == 4);
+	CHECK(sizes[0] == 5);// the OU and its four groups
+	CHECK(sizes[1] == 5);
+	CHECK(sizes[2] == 4);
+	CHECK(sizes[3] >= 2);
+}
+
+TEST_CASE("read_entries tells a refused read from a missing entry", "[ranged-server]")
+{
+	auto s = fake_ad();
+	const std::string busy = "CN=Busy One,OU=Staff,DC=corp,DC=example,DC=com";
+	std::unordered_map<std::string, ldap::error> failed;
+	auto read = s.read_entries({ user(1), busy }, { "cn" }, &failed);
+	REQUIRE(read);
+	CHECK(read->empty());// one search for both: refused as a whole
+	CHECK(failed.contains(dn_key(user(1))));
+	CHECK(failed.contains(dn_key(busy)));
+	CHECK(failed.at(dn_key(busy)).code == ldap::errc::busy);
+
+	failed.clear();
+	auto fine = s.read_entries({ user(1), "CN=Nobody,OU=Staff,DC=corp,DC=example,DC=com" }, { "cn" }, &failed);
+	REQUIRE(fine);
+	CHECK(fine->size() == 1);
+	CHECK(failed.empty());// missing is not refused
+
+	const std::vector<std::string> dns{ user(1), busy };
+	auto e = s.entries(std::span<const std::string>(dns));
+	REQUIRE_FALSE(e);
+	CHECK(e.error().code == ldap::errc::busy);
+
+	// The dry run leaves them to check(), which reads each and says why.
+	const std::vector<ldif_record> records{ { .dn = busy, .change = ldif_change::add } };
+	dry_run state;
+	s.prefetch(records, state);
+	CHECK_FALSE(state.known.contains(dn_key(busy)));
+	CHECK(s.check(records[0], state).starts_with("The server is busy"));
+}
+
+TEST_CASE("membership outcomes say which modifies a stop kept from going", "[ranged-server]")
+{
+	auto s = fake_ad();
+	const auto ou = scratch_ou(s, "Unsent");
+	const std::vector<std::string> groups{ "CN=G1," + ou, "CN=G2," + ou };
+	for (const auto &g : groups) {
+		add_entry(s, g, { "top", "group" });
+	}
+	membership_plan plan{ .op = membership_op::add };
+	for (const auto &g : groups) {
+		plan.changes.push_back({ .group = g, .attributes = { { .attribute = "member", .values = { user(8) } } } });
+	}
+	std::stop_source stop;
+	stop.request_stop();
+	const auto outcomes = s.with_stop(stop.get_token(), [&plan](session &x) { return x.apply_membership(plan); });
+	REQUIRE(outcomes.size() == 2);
+	for (std::size_t i = 0; i < groups.size(); ++i) {
+		CHECK(outcomes[i].group == groups[i]);
+		REQUIRE(outcomes[i].error);
+		CHECK(outcomes[i].error->code == ldap::cond::canceled);
+	}
+	auto g1 = s.read(groups[0]);
+	REQUIRE(g1);
+	CHECK(g1->user.find("member") == nullptr);// not sent
 }

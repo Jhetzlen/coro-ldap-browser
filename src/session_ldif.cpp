@@ -40,12 +40,16 @@ auto session::prefetch(const std::vector<ldif_record> &records, dry_run &state) 
 	if (dns.empty()) {
 		co_return;
 	}
-	auto read = co_await read_entries(dns, { "1.1" });
+	std::unordered_map<std::string, ldap::error> failed;
+	auto read = co_await read_entries(dns, { "1.1" }, &failed);
 	if (!read) {
 		co_return;// check() reads each one
 	}
 	for (const auto &dn : dns) {
 		auto key = dn_key(dn);
+		if (failed.contains(key)) {
+			continue;// refused or cut short: check() reads it alone, and says why
+		}
 		const bool there = read->contains(key);
 		state.known.insert_or_assign(std::move(key), there);
 	}

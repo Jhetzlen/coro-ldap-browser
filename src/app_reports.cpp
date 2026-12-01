@@ -59,6 +59,7 @@ void app::connect_report_callbacks()
 		if (t->table.running >= 0) {
 			(void)new_query(*t);
 			t->table.running = -1;
+			++t->table.report_serial;// its late done() leaves the next run alone
 			set_status(*t, "Report stopped");
 			push_reports(*t);
 		}
@@ -138,6 +139,7 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 	}
 	v.report_error.clear();
 	v.running = index;
+	const int serial = ++v.report_serial;
 	push_reports(*t);
 	const int query = new_query(*t);
 	const report_context context{ .now = now_seconds() };
@@ -149,7 +151,11 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 		  report_answer out;
 		  auto ctx = context;
 		  if (needs_policies(kind)) {
-			  auto policies = co_await s->password_policies();
+			  // Stop (the query's) abandons this read too.
+			  auto policies = co_await ldap::with_stop(stop, s->password_policies());
+			  if (stop.stop_requested()) {
+				  co_return out;// dropped: the query is no longer this one
+			  }
 			  if (!policies) {
 				  out.query = std::unexpected(
 					std::format("The password policies could not be read: {}", explain(policies.error()).summary));
@@ -172,9 +178,11 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 			out.query->attributes);
 		  co_return out;
 	  },
-	  [this, d, days, context, base, query](const std::shared_ptr<tab> &t, report_answer answer) {
+	  [this, d, days, context, base, query, serial](const std::shared_ptr<tab> &t, report_answer answer) {
 		  auto &v = t->table;
-		  v.running = -1;
+		  if (serial == v.report_serial) {
+			  v.running = -1;
+		  }
 		  if (query != t->query) {
 			  push_reports(*t);// another search or report since
 			  return;

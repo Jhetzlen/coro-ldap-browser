@@ -114,9 +114,16 @@ auto session::find_groups(ldap::filter filter) -> task<ldap::result<std::vector<
 	co_return out;
 }
 
-auto session::read_entries(std::vector<std::string> dns, std::vector<std::string> attributes)
+auto session::read_entries(std::vector<std::string> dns,
+  std::vector<std::string> attributes,
+  std::unordered_map<std::string, ldap::error> *failed)
   -> task<ldap::result<std::unordered_map<std::string, ldap::entry>>>
 {
+	const auto refused = [failed](const std::string &dn, const ldap::error &e) {
+		if (failed != nullptr && e.code != ldap::errc::no_such_object) {
+			failed->insert_or_assign(dn_key(dn), e);
+		}
+	};
 	std::unordered_map<std::string, ldap::entry> out;
 	std::unordered_set<std::string> keys;
 	std::vector<std::string> alone;// read one by one
@@ -157,7 +164,7 @@ auto session::read_entries(std::vector<std::string> dns, std::vector<std::string
 
 	if (!chunks.empty()) {
 		auto found = co_await fan_out<ldap::search_result>(std::move(chunks),
-		  [this, &attributes](const dn_chunk &c) -> task<ldap::result<ldap::search_result>> {
+		  [this, &attributes, &refused](const dn_chunk &c) -> task<ldap::result<ldap::search_result>> {
 			  auto base = ldap::dn::parse(c.base);
 			  if (!base) {
 				  co_return ldap::search_result{};
@@ -174,9 +181,26 @@ auto session::read_entries(std::vector<std::string> dns, std::vector<std::string
 			  auto hits = co_await find(request);
 			  if (!hits) {
 				  if (unreadable(hits.error())) {
+					  for (const auto &dn : c.dns) {
+						  refused(dn, hits.error());// the whole chunk: unknown, not absent
+					  }
 					  co_return ldap::search_result{};
 				  }
 				  co_return std::unexpected(std::move(hits.error()));
+			  }
+			  if (!hits->is_success()) {
+				  // A search that ended on a limit or an error: those not returned are unknown.
+				  auto e = ldap::make_error(hits->code(), "search");
+				  e.diagnostic_message = std::string(hits->diagnostic_message);
+				  std::unordered_set<std::string> got;
+				  for (const auto &e2 : hits->entries) {
+					  got.insert(dn_key(e2.dn));
+				  }
+				  for (const auto &dn : c.dns) {
+					  if (!got.contains(dn_key(dn))) {
+						  refused(dn, e);
+					  }
+				  }
 			  }
 			  co_return std::move(*hits);
 		  });
@@ -193,9 +217,10 @@ auto session::read_entries(std::vector<std::string> dns, std::vector<std::string
 
 	if (!alone.empty()) {
 		auto found = co_await fan_out<std::optional<ldap::entry>>(alone,
-		  [this, &attributes](const std::string &dn) -> task<ldap::result<std::optional<ldap::entry>>> {
+		  [this, &attributes, &refused](const std::string &dn) -> task<ldap::result<std::optional<ldap::entry>>> {
 			  auto one = co_await read_one(std::string_view(dn), attributes);
 			  if (!one && unreadable(one.error())) {
+				  refused(dn, one.error());
 				  co_return std::optional<ldap::entry>{};
 			  }
 			  co_return std::move(one);

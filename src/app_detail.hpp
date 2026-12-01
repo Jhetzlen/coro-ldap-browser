@@ -161,6 +161,8 @@ struct app::backend
 	std::deque<queued> jobs{};
 	int reading = 0;// read jobs running
 	bool barrier = false;// a job that runs alone is running
+	bool pumping = false;// pump() on the stack: a job ending inline asks it to look again
+	bool again = false;
 	// Stops the tab's operations when it closes.
 	std::stop_source stop{};
 
@@ -176,8 +178,24 @@ struct app::backend
 		  io->stop.get_token());
 	}
 
-	// On the I/O thread: starts the jobs at the front that may run now.
+	// On the I/O thread: starts the jobs at the front that may run now. Not
+	// re-entered: a job that ends while being started (a skipped one, say)
+	// has the loop look again instead of recursing.
 	static void pump(const std::shared_ptr<backend> &io)
+	{
+		if (io->pumping) {
+			io->again = true;
+			return;
+		}
+		io->pumping = true;
+		do {
+			io->again = false;
+			start_ready(io);
+		} while (io->again);
+		io->pumping = false;
+	}
+
+	static void start_ready(const std::shared_ptr<backend> &io)
 	{
 		while (!io->jobs.empty() && !io->barrier && (io->jobs.front().read || io->reading == 0)) {
 			auto next = std::move(io->jobs.front());

@@ -85,14 +85,17 @@ export component IconButton inherits Rectangle {
     in property <color> tint: Theme.text-secondary;
     in property <length> size: 30px;
     in property <bool> active;
+    in property <bool> enabled: true;
     callback clicked();
     width: size;
     height: size;
     border-radius: Theme.radius-sm;
+    opacity: root.enabled ? 1 : 0.4;
     background: area.pressed ? Theme.pressed : area.has-hover || active ? Theme.hover : transparent;
     animate background { duration: 100ms; }
     area := TouchArea {
-        mouse-cursor: pointer;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => { root.clicked(); }
     }
     Icon {
@@ -736,6 +739,8 @@ export component DialogHeader inherits HorizontalLayout {
     }
     IconButton {
         icon: Icons.close;
+        // A delete, export or import running: Cancel stops it; the dialog says how far it got.
+        enabled: !Browser.dialog-busy && !(Browser.dialog == "import" && Browser.import-state == 2);
         clicked => { Browser.dialog-closed(); }
     }
 }

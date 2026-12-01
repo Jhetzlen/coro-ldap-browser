@@ -106,9 +106,11 @@ class blocking_session
 		return wait([&] { return s_->entries_page(base, scope, from, page_size, stop); });
 	}
 	[[nodiscard]] auto entries(std::span<const std::string> dns) { return wait([&] { return s_->entries(dns); }); }
-	[[nodiscard]] auto read_entries(std::vector<std::string> dns, std::vector<std::string> attributes)
+	[[nodiscard]] auto read_entries(std::vector<std::string> dns,
+	  std::vector<std::string> attributes,
+	  std::unordered_map<std::string, ldap::error> *failed = nullptr)
 	{
-		return wait([&] { return s_->read_entries(std::move(dns), std::move(attributes)); });
+		return wait([&] { return s_->read_entries(std::move(dns), std::move(attributes), failed); });
 	}
 	void prefetch(const std::vector<ldif_record> &records, dry_run &state)
 	{
@@ -117,6 +119,11 @@ class blocking_session
 	[[nodiscard]] auto apply_membership(const membership_plan &plan)
 	{
 		return wait([&] { return s_->apply_membership(plan); });
+	}
+	// f(session)'s task, run to its end.
+	template<class F> [[nodiscard]] auto run(F f)
+	{
+		return wait([&] { return f(*s_); });
 	}
 	// f(session), its requests stopped by `stop` as a tab's job is (ldap::with_stop).
 	template<class F> [[nodiscard]] auto with_stop(std::stop_token stop, F f)

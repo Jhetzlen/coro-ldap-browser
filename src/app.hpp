@@ -423,7 +423,14 @@ class app
 	std::vector<std::string> delete_list_{};
 	// The dialog's long operation (delete, export, import): its Cancel stops
 	// it between requests; a write already sent is let finish.
-	std::stop_source operation_stop_{};
+	std::stop_source operation_stop_{};// the latest operation's own; Cancel stops it alone
+	int operation_serial_ = 0;// the latest operation: an earlier one's done leaves the dialog alone
+	// A new operation: its own stop source (the earlier one's left running) and serial.
+	auto start_operation() -> std::pair<std::stop_token, int>
+	{
+		operation_stop_ = std::stop_source();
+		return { operation_stop_.get_token(), ++operation_serial_ };
+	}
 	// The restore dialog: the memberships to re-add, and whether each is chosen.
 	std::vector<std::pair<lost_membership, bool>> restore_groups_{};
 	// The membership dialog: what is added or removed, and the plan confirmed.

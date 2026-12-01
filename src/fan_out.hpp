@@ -16,6 +16,8 @@
 
 namespace browser {
 
+namespace ldap = jhetz::ldap;
+
 // Requests a fan_out keeps in flight. Below Active Directory's
 // MaxResultSetsPerConn (10 by default) for the paged ones too.
 inline constexpr std::size_t request_window = 8;

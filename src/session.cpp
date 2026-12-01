@@ -409,8 +409,10 @@ auto session::read_one(std::string_view dn, std::vector<std::string> attributes,
 auto session::find_paged(const ldap::search_params &request, std::int32_t page_size)
   -> task<ldap::result<ldap::search_result>>
 {
-	return on_lease(true, [&request, page_size](ldap::connection &conn) {
-		return ldap::search_paged(conn, ldap::search_params(request), page_size);
+	return in_paged_slot([this, &request, page_size] {
+		return on_lease(true, [&request, page_size](ldap::connection &conn) {
+			return ldap::search_paged(conn, ldap::search_params(request), page_size);
+		});
 	});
 }
 
@@ -529,6 +531,9 @@ auto session::open(connect_params p, std::function<void(std::string)> notice) ->
 	}
 	if (root != nullptr) {
 		s.kind_ = detect_server(*root);
+		if (ad_family(s.kind_)) {
+			s.paged_slots_ = std::make_unique<request_slots>(request_window);
+		}
 		const auto *extensions = root->find("supportedExtension");
 		s.password_modify_ = extensions != nullptr && std::ranges::find(*extensions, ldap::password_modify_oid) != extensions->end();
 	}
@@ -607,46 +612,50 @@ auto session::children_page(std::string_view dn, const page_token *from, std::in
 	if (!base) {
 		co_return std::unexpected(std::move(base.error()));
 	}
-	co_return co_await on_lease(true, [&](ldap::connection &conn) -> task<ldap::result<browser::children_page>> {
-		if (from != nullptr && from->offset > 0) {
-			auto window = co_await vlv_page(
-			  conn, *base, from->offset, from->total, from->context, from->sort_key, from->loaded, page_size);
-			if (window || window.error().code.category() != ldap::result_category()) {
-				co_return window;
+	// One slot for the whole sequence: the unsorted page, its end, the sorted or VLV one.
+	co_return co_await in_paged_slot([&] {
+		return on_lease(true, [&](ldap::connection &conn) -> task<ldap::result<browser::children_page>> {
+			if (from != nullptr && from->offset > 0) {
+				auto window = co_await vlv_page(
+				  conn, *base, from->offset, from->total, from->context, from->sort_key, from->loaded, page_size);
+				if (window || window.error().code.category() != ldap::result_category()) {
+					co_return window;
+				}
+				// The window failed: paged, from where it got to.
+				const page_token restart{ .sort_key = from->sort_key, .loaded = from->loaded };
+				co_return co_await paged_children(conn, *base, restart.sort_key, &restart, page_size);
 			}
-			// The window failed: paged, from where it got to.
-			const page_token restart{ .sort_key = from->sort_key, .loaded = from->loaded };
-			co_return co_await paged_children(conn, *base, restart.sort_key, &restart, page_size);
-		}
-		if (from != nullptr) {
-			co_return co_await paged_children(conn, *base, from->sort_key, from, page_size);
-		}
-		auto first = co_await paged_children(conn, *base, {}, nullptr, page_size);
-		if (!first || !first->next || first->children.empty() || !support_.sort) {
-			co_return first;
-		}
-		std::string key;
-		if (auto d = ldap::dn::parse(first->children.front().dn); d && !d->empty() && !d->rdns().front().avas.empty()) {
-			key = std::string(d->rdns().front().avas.front().type.name());
-		}
-		if (key.empty()) {
-			co_return first;
-		}
-		// Ends the unsorted paged search (a page size of 0, RFC 2696 section 3).
-		(void)co_await fetch_page(conn, one_level(*base), 0, first->next->cookie, {});
-		if (support_.vlv) {
-			auto window = co_await vlv_page(conn, *base, 1, 0, {}, key, 0, page_size);
-			if (window) {
-				co_return window;
+			if (from != nullptr) {
+				co_return co_await paged_children(conn, *base, from->sort_key, from, page_size);
 			}
-		}
-		auto sorted = co_await paged_children(conn, *base, key, nullptr, page_size);
-		if (sorted) {
-			co_return sorted;
-		}
-		// The first page's cookie may be gone: the next page restarts and skips.
-		first->next = page_token{ .loaded = first->children.size() };
-		co_return first;
+			auto first = co_await paged_children(conn, *base, {}, nullptr, page_size);
+			if (!first || !first->next || first->children.empty() || !support_.sort) {
+				co_return first;
+			}
+			std::string key;
+			if (auto d = ldap::dn::parse(first->children.front().dn);
+			  d && !d->empty() && !d->rdns().front().avas.empty()) {
+				key = std::string(d->rdns().front().avas.front().type.name());
+			}
+			if (key.empty()) {
+				co_return first;
+			}
+			// Ends the unsorted paged search (a page size of 0, RFC 2696 section 3).
+			(void)co_await fetch_page(conn, one_level(*base), 0, first->next->cookie, {});
+			if (support_.vlv) {
+				auto window = co_await vlv_page(conn, *base, 1, 0, {}, key, 0, page_size);
+				if (window) {
+					co_return window;
+				}
+			}
+			auto sorted = co_await paged_children(conn, *base, key, nullptr, page_size);
+			if (sorted) {
+				co_return sorted;
+			}
+			// The first page's cookie may be gone: the next page restarts and skips.
+			first->next = page_token{ .loaded = first->children.size() };
+			co_return first;
+		});
 	});
 }
 
@@ -767,8 +776,9 @@ auto session::run_search(std::string_view base,
 		.size_limit = support_.paged ? 0 : size_limit,
 		.time_limit = search_time_limit,
 	};
-	auto page = co_await on_lease(
-	  true, [&](ldap::connection &conn) { return page_from(conn, params, size_limit, from, stop); });
+	auto page = co_await in_paged_slot([&] {
+		return on_lease(true, [&](ldap::connection &conn) { return page_from(conn, params, size_limit, from, stop); });
+	});
 	if (!page) {
 		co_return std::unexpected(std::move(page.error()));
 	}
@@ -1044,8 +1054,9 @@ auto session::entries_page(std::string_view base,
 		.attributes = { "*" },
 		.size_limit = support_.paged ? 0 : page_size,
 	};
-	auto page = co_await on_lease(
-	  true, [&](ldap::connection &conn) { return page_from(conn, params, page_size, from, stop); });
+	auto page = co_await in_paged_slot([&] {
+		return on_lease(true, [&](ldap::connection &conn) { return page_from(conn, params, page_size, from, stop); });
+	});
 	if (!page) {
 		co_return std::unexpected(std::move(page.error()));
 	}
@@ -1066,7 +1077,8 @@ auto session::entries_page(std::string_view base,
 
 auto session::entries(std::span<const std::string> dns) -> task<ldap::result<std::vector<ldap::entry>>>
 {
-	auto read = co_await read_entries(std::vector<std::string>(dns.begin(), dns.end()), { "*" });
+	std::unordered_map<std::string, ldap::error> failed;
+	auto read = co_await read_entries(std::vector<std::string>(dns.begin(), dns.end()), { "*" }, &failed);
 	if (!read) {
 		co_return std::unexpected(std::move(read.error()));
 	}
@@ -1081,6 +1093,10 @@ auto session::entries(std::span<const std::string> dns) -> task<ldap::result<std
 			continue;
 		}
 		const auto it = read->find(key);
+		if (const auto why = failed.find(key); it == read->end() && why != failed.end()) {
+			co_return std::unexpected(
+			  ldap::detail::with_context(ldap::error(why->second), std::format("DN \"{}\"", dn)));
+		}
 		if (it == read->end()) {
 			co_return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", dn));
 		}

@@ -108,21 +108,25 @@ auto session::membership_state(std::vector<std::string> groups, std::vector<memb
 auto session::apply_membership(const membership_plan &plan) -> task<std::vector<membership_outcome>>
 {
 	// Each group is an entry of its own: the modifies in flight together.
+	// Each outcome kept as it comes: one whose request never left (the tab
+	// closing) says so, whatever became of the others.
+	std::vector<membership_outcome> out;
+	out.reserve(plan.changes.size());
+	for (const auto &c : plan.changes) {
+		out.push_back({ .group = c.group,
+		  .error = ldap::make_error(ldap::client_errc::not_sent, "the modify request was not sent") });
+	}
 	std::vector<std::size_t> order(plan.changes.size());
 	for (std::size_t i = 0; i < order.size(); ++i) {
 		order[i] = i;
 	}
-	auto out = co_await fan_out<membership_outcome>(
-	  std::move(order), [this, &plan](std::size_t i) -> task<ldap::result<membership_outcome>> {
-		  const auto &c = plan.changes[i];
-		  auto done = co_await modify(c.group, to_modify(c, plan.op), std::nullopt);
-		  membership_outcome o{ .group = c.group };
-		  if (!done) {
-			  o.error = std::move(done.error());
-		  }
-		  co_return o;
-	  });
-	co_return out ? std::move(*out) : std::vector<membership_outcome>{};
+	(void)co_await fan_out<bool>(std::move(order), [this, &plan, &out](std::size_t i) -> task<ldap::result<bool>> {
+		const auto &c = plan.changes[i];
+		auto done = co_await modify(c.group, to_modify(c, plan.op), std::nullopt);
+		out[i].error = done ? std::nullopt : std::optional<ldap::error>(std::move(done.error()));
+		co_return true;
+	});
+	co_return out;
 }
 
 }// namespace browser

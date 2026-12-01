@@ -229,7 +229,7 @@ void app::connect_edit_callbacks()
 	}));
 	b.on_dialog_closed([this] { close_dialog(); });
 	b.on_cancel_operation([this] {
-		operation_stop_.request_stop();
+		operation_stop_.request_stop();// the running operation's: the dialog can't be closed meanwhile
 		ui_->global<Browser>().set_dialog_stopping(true);
 	});
 	b.on_picker_filter_changed(with_active([this](const auto &t) {
@@ -765,36 +765,47 @@ void app::delete_entry(const std::shared_ptr<tab> &t)
 	b.set_dialog_busy(true);
 	b.set_dialog_stopping(false);
 	b.set_delete_done(0);
-	detail::restart(operation_stop_);
+	const auto operation = start_operation();
+	const int op = operation.second;
+	const std::stop_token stop = operation.first;
 	run(
 	  t,
-	  [this, list = delete_list_, stop = operation_stop_.get_token()](
-		std::unique_ptr<session> &s) -> task<delete_report> {
+	  [this, list = delete_list_, stop](std::unique_ptr<session> &s) -> task<delete_report> {
 		  const std::function<void(std::size_t)> progress = [this](std::size_t n) {
 			  slint::invoke_from_event_loop([this, n] { ui_->global<Browser>().set_delete_done(static_cast<int>(n)); });
 		  };
 		  co_return co_await s->remove(list, progress, stop);
 	  },
-	  [this, dn = dialog_dn_](const std::shared_ptr<tab> &t, delete_report report) {
+	  [this, dn = dialog_dn_, op](const std::shared_ptr<tab> &t, delete_report report) {
 		  const auto &b = ui_->global<Browser>();
-		  b.set_dialog_busy(false);
-		  b.set_dialog_stopping(false);
 		  const std::string parent = parent_text(dn);
 		  if (report.deleted > 0 && t->tree.reload(parent)) {
 			  load_children(t, parent);
 		  }
+		  std::string stopped;
 		  if (report.stopped) {
-			  const auto result = std::format("Cancelled after deleting {} of {}", report.deleted, report.total);
-			  b.set_delete_result(slint::SharedString(result));
-			  set_status(*t, result);
-			  return;
-		  }
-		  if (report.failure) {
-			  b.set_delete_result(slint::SharedString(std::format("Stopped after deleting {} of {}: {} (at {})",
+			  stopped = std::format("Cancelled after deleting {} of {}", report.deleted, report.total);
+		  } else if (report.failure) {
+			  stopped = std::format("Stopped after deleting {} of {}: {} (at {})",
 				report.deleted,
 				report.total,
 				explain(*report.failure).summary,
-				report.failed_dn)));
+				report.failed_dn);
+		  }
+		  if (op != operation_serial_) {
+			  // Another dialog's operation since: the status line alone.
+			  set_status(*t,
+				stopped.empty() ? std::format("Deleted {} entries", report.deleted) : stopped,
+				!stopped.empty() && !report.stopped);
+			  return;
+		  }
+		  b.set_dialog_busy(false);
+		  b.set_dialog_stopping(false);
+		  if (!stopped.empty()) {
+			  b.set_delete_result(slint::SharedString(stopped));
+			  if (report.stopped) {
+				  set_status(*t, stopped);
+			  }
 			  return;
 		  }
 		  close_dialog();

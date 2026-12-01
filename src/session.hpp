@@ -12,10 +12,11 @@
 #include "groups.hpp"
 #include "ldif.hpp"
 #include "membership.hpp"
-#include "ranged.hpp"
-#include "rights.hpp"
 #include "model.hpp"
+#include "ranged.hpp"
 #include "reports.hpp"
+#include "request_slots.hpp"
+#include "rights.hpp"
 #include "schema_catalog.hpp"
 #include "search.hpp"
 #include "server_info.hpp"
@@ -249,8 +250,12 @@ class session
 	// The entries `dns` name, by dn_key(), with `attributes`, read at once: on
 	// Active Directory one search per 50 under their naming context, else one
 	// base read each, in flight together. One left out: no such entry, or not
-	// readable.
-	[[nodiscard]] auto read_entries(std::vector<std::string> dns, std::vector<std::string> attributes)
+	// readable. With `failed`, the DNs (by dn_key()) whose read the server
+	// refused or could not answer, with why: absent from the map, yet not
+	// known not to exist (no_such_object, or not returned, means absent).
+	[[nodiscard]] auto read_entries(std::vector<std::string> dns,
+	  std::vector<std::string> attributes,
+	  std::unordered_map<std::string, ldap::error> *failed = nullptr)
 	  -> task<ldap::result<std::unordered_map<std::string, ldap::entry>>>;
 	// Whether each entry a dry run of `records` asks about exists (their DNs,
 	// parents, new superiors and new names), read in one batched pass into
@@ -329,6 +334,9 @@ class session
 	// was lost (reads) or the request never left (any).
 	template<class F>
 	auto on_lease(bool read, F f) -> task<detail::made_value_t<F, ldap::connection &>>;
+	// f() holding one of paged_slots_, for a sequence of paged, sorted or VLV
+	// requests that must not overlap another's on the connection.
+	template<class F> auto in_paged_slot(F f) -> task<detail::made_value_t<F>>;
 	// One search, every page of one: reads through on_lease.
 	[[nodiscard]] auto find(const ldap::search_params &request) -> task<ldap::result<ldap::search_result>>;
 	[[nodiscard]] auto find_paged(const ldap::search_params &request, std::int32_t page_size)
@@ -367,6 +375,11 @@ class session
 	std::map<std::string, ad_policy, std::less<>> policies_{};// by domain DN
 	std::optional<std::string> authz_id_{};// the identity Get Effective Rights asks about, once known
 	std::optional<ldap::entry> root_dse_{};// as open() read it: every attribute
+	// Paged (and sorted, VLV) searches at once on the one connection: one
+	// elsewhere (slapd keeps one paged state per connection: a new paged
+	// search ends the older one's cookie), a few on Active Directory (below
+	// its MaxResultSetsPerConn of 10).
+	std::unique_ptr<request_slots> paged_slots_ = std::make_unique<request_slots>(1);
 };
 
 template<class F>
@@ -387,6 +400,16 @@ auto session::on_lease(bool read, F f) -> task<detail::made_value_t<F, ldap::con
 			co_return r;
 		}
 	}
+}
+
+template<class F> auto session::in_paged_slot(F f) -> task<detail::made_value_t<F>>
+{
+	using R = detail::made_value_t<F>;
+	auto slot = co_await paged_slots_->take();
+	if (!slot) {
+		co_return R(std::unexpected(std::move(slot.error())));
+	}
+	co_return co_await f();
 }
 
 struct friendly_error
