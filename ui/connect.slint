@@ -215,7 +215,9 @@ component CaPicker inherits VerticalLayout {
     if Browser.form-ca-key == "file:": Field {
         label: "CA certificates file (PEM)";
         TextField {
-            text <=> Browser.form-ca-file;
+            controlled: true;
+            value: Browser.form-ca-file;
+            edited => { Browser.form-ca-file = self.text; }
             mono: true;
             placeholder: Browser.windows ? "C:\\certs\\corp-ca.pem" : "/etc/ssl/certs/my-ca.pem";
         }
@@ -242,7 +244,9 @@ component ClientCertPicker inherits VerticalLayout {
     if Browser.form-cert-key == "file:": Field {
         label: "Certificate file (PEM, or .pfx / .p12)";
         TextField {
-            text <=> Browser.form-cert-file;
+            controlled: true;
+            value: Browser.form-cert-file;
+            edited => { Browser.form-cert-file = self.text; }
             mono: true;
             placeholder: "client.pem or client.pfx";
             invalid: Browser.form-errors.tls != "";
@@ -251,7 +255,9 @@ component ClientCertPicker inherits VerticalLayout {
     if Browser.form-cert-key == "file:" && !Browser.is-pkcs12(Browser.form-cert-file): Field {
         label: "Private key file (PEM)";
         TextField {
-            text <=> Browser.form-key-file;
+            controlled: true;
+            value: Browser.form-key-file;
+            edited => { Browser.form-key-file = self.text; }
             mono: true;
             placeholder: "client.key";
             invalid: Browser.form-errors.tls != "";
@@ -261,7 +267,9 @@ component ClientCertPicker inherits VerticalLayout {
         label: "File password";
         hint: "Not saved: asked again when connecting.";
         TextField {
-            text <=> Browser.form-cert-password;
+            controlled: true;
+            value: Browser.form-cert-password;
+            edited => { Browser.form-cert-password = self.text; }
             password: true;
             accepted => { Browser.form-submit(); }
         }
@@ -347,7 +355,16 @@ export component ConnectPage inherits Rectangle {
                                                 height: 100%;
                                                 vertical-alignment: center;
                                                 single-line: true;
-                                                text <=> Browser.form-name;
+                                                // Shown from Browser.form-name and stored back on edit: no <=> with a
+                                                // global (see TextField's controlled).
+                                                property <string> source: Browser.form-name;
+                                                changed source => {
+                                                    if self.text != self.source {
+                                                        self.text = self.source;
+                                                    }
+                                                }
+                                                init => { self.text = self.source; }
+                                                edited => { Browser.form-name = self.text; }
                                                 font-size: Theme.text-xl;
                                                 font-weight: 600;
                                                 color: Theme.text;
@@ -392,7 +409,9 @@ export component ConnectPage inherits Rectangle {
                             title: "SERVER";
                             Segmented {
                                 options: ["LDAP", "LDAP + StartTLS", "LDAPS", "Local socket"];
-                                current <=> Browser.form-security;
+                                controlled: true;
+                                current: Browser.form-security;
+                                changed(i) => { Browser.form-security = i; }
                             }
                             HorizontalLayout {
                                 spacing: 12px;
@@ -401,7 +420,9 @@ export component ConnectPage inherits Rectangle {
                                     error: Browser.form-errors.host;
                                     horizontal-stretch: 1;
                                     TextField {
-                                        text <=> Browser.form-host;
+                                        controlled: true;
+                                        value: Browser.form-host;
+                                        edited => { Browser.form-host = self.text; }
                                         placeholder: root.ldapi ? "/run/slapd/ldapi" : "ldap.example.org";
                                         invalid: Browser.form-errors.host != "";
                                         accepted => { Browser.form-submit(); }
@@ -412,7 +433,9 @@ export component ConnectPage inherits Rectangle {
                                     error: Browser.form-errors.port;
                                     width: 110px;
                                     TextField {
-                                        text <=> Browser.form-port;
+                                        controlled: true;
+                                        value: Browser.form-port;
+                                        edited => { Browser.form-port = self.text; }
                                         placeholder: Browser.form-security == 2 ? "636" : "389";
                                         invalid: Browser.form-errors.port != "";
                                         accepted => { Browser.form-submit(); }
@@ -424,7 +447,9 @@ export component ConnectPage inherits Rectangle {
                                 hint: "Leave empty to start from the server's naming contexts.";
                                 error: Browser.form-errors.base-dn;
                                 TextField {
-                                    text <=> Browser.form-base-dn;
+                                    controlled: true;
+                                    value: Browser.form-base-dn;
+                                    edited => { Browser.form-base-dn = self.text; }
                                     mono: true;
                                     placeholder: "dc=example,dc=org";
                                     invalid: Browser.form-errors.base-dn != "";
@@ -433,7 +458,9 @@ export component ConnectPage inherits Rectangle {
                             }
                             if root.tls: Checkbox {
                                 text: "Verify the server certificate";
-                                checked <=> Browser.form-verify;
+                                controlled: true;
+                                checked: Browser.form-verify;
+                                toggled => { Browser.form-verify = !self.checked; }
                             }
                         }
 
@@ -444,7 +471,9 @@ export component ConnectPage inherits Rectangle {
                                 options: Browser.gssapi-available
                                     ? ["Anonymous", "Password", "Certificate", "SCRAM", "NTLM", Browser.windows ? "Windows" : "Kerberos"]
                                     : ["Anonymous", "Password", "Certificate", "SCRAM", "NTLM"];
-                                current <=> Browser.form-auth;
+                                controlled: true;
+                                current: Browser.form-auth;
+                                changed(i) => { Browser.form-auth = i; }
                             }
                             if Browser.form-errors.auth != "": Text {
                                 text: Browser.form-errors.auth;
@@ -471,7 +500,9 @@ export component ConnectPage inherits Rectangle {
                                 label: "Bind DN";
                                 error: Browser.form-errors.bind-dn;
                                 TextField {
-                                    text <=> Browser.form-bind-dn;
+                                    controlled: true;
+                                    value: Browser.form-bind-dn;
+                                    edited => { Browser.form-bind-dn = self.text; }
                                     mono: true;
                                     placeholder: "cn=admin,dc=example,dc=org";
                                     invalid: Browser.form-errors.bind-dn != "";
@@ -485,7 +516,9 @@ export component ConnectPage inherits Rectangle {
                                     : "Empty: your default Kerberos credentials.";
                                 error: Browser.form-errors.username;
                                 TextField {
-                                    text <=> Browser.form-username;
+                                    controlled: true;
+                                    value: Browser.form-username;
+                                    edited => { Browser.form-username = self.text; }
                                     placeholder: Browser.form-auth == 3 ? "jdoe"
                                         : Browser.form-auth == 4 ? "CORP\\jdoe or jdoe@corp.example.com"
                                         : "jdoe@EXAMPLE.ORG";
@@ -497,7 +530,9 @@ export component ConnectPage inherits Rectangle {
                                 label: "Password";
                                 error: Browser.form-errors.password;
                                 TextField {
-                                    text <=> Browser.form-password;
+                                    controlled: true;
+                                    value: Browser.form-password;
+                                    edited => { Browser.form-password = self.text; }
                                     password: true;
                                     invalid: Browser.form-errors.password != "";
                                     accepted => { Browser.form-submit(); }
@@ -505,11 +540,15 @@ export component ConnectPage inherits Rectangle {
                             }
                             if root.password-auth: Checkbox {
                                 text: "Remember the password";
-                                checked <=> Browser.form-remember-password;
+                                controlled: true;
+                                checked: Browser.form-remember-password;
+                                toggled => { Browser.form-remember-password = !self.checked; }
                             }
                             if Browser.form-security == 0 && Browser.form-auth == 1: Checkbox {
                                 text: "Allow the password over an unencrypted connection";
-                                checked <=> Browser.form-allow-cleartext;
+                                controlled: true;
+                                checked: Browser.form-allow-cleartext;
+                                toggled => { Browser.form-allow-cleartext = !self.checked; }
                             }
                         }
 
@@ -553,13 +592,17 @@ export component ConnectPage inherits Rectangle {
                                         : "No channel binding: for testing a domain controller that refuses it; one that enforces it refuses this.";
                                     Segmented {
                                         options: ["Automatic", "None"];
-                                        current <=> Browser.form-ntlm-binding;
+                                        controlled: true;
+                                        current: Browser.form-ntlm-binding;
+                                        changed(i) => { Browser.form-ntlm-binding = i; }
                                     }
                                 }
                                 if root.authz-auth: Field {
                                     label: "Authorization identity (optional)";
                                     TextField {
-                                        text <=> Browser.form-authz-id;
+                                        controlled: true;
+                                        value: Browser.form-authz-id;
+                                        edited => { Browser.form-authz-id = self.text; }
                                         mono: true;
                                         placeholder: "dn:uid=jdoe,dc=example,dc=org";
                                         accepted => { Browser.form-submit(); }

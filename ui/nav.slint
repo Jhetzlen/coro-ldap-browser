@@ -346,9 +346,11 @@ export component CommandPalette inherits Rectangle {
                 has-icon: true;
                 icon: Icons.search;
                 font-size: Theme.text-lg;
-                text <=> Nav.query;
+                controlled: true;
+                value: Nav.query;
                 placeholder: "Go to an entry: type a name, or paste a DN";
                 edited => {
+                    Nav.query = self.text;
                     Nav.cursor = 0;
                     Nav.query-changed();
                 }

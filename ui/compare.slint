@@ -175,8 +175,9 @@ export component ComparePage inherits VerticalLayout {
                     mono: true;
                     font-size: Theme.text-sm;
                     placeholder: "Base DN on this connection";
-                    text <=> Browser.compare-left-base;
-                    edited => { Browser.compare-edited(); }
+                    controlled: true;
+                    value: Browser.compare-left-base;
+                    edited => { Browser.compare-left-base = self.text; Browser.compare-edited(); }
                     accepted => { Browser.compare-start(); }
                 }
             }
@@ -186,8 +187,9 @@ export component ComparePage inherits VerticalLayout {
                     y: (parent.height - self.height) / 2;
                     item-height: 28px;
                     options: Browser.compare-connections;
-                    current <=> Browser.compare-right;
-                    changed => { Browser.compare-edited(); }
+                    controlled: true;
+                    current: Browser.compare-right;
+                    changed(i) => { Browser.compare-right = i; Browser.compare-edited(); }
                 }
                 TextField {
                     height: 34px;
@@ -195,8 +197,9 @@ export component ComparePage inherits VerticalLayout {
                     mono: true;
                     font-size: Theme.text-sm;
                     placeholder: "Base DN on the other connection";
-                    text <=> Browser.compare-right-base;
-                    edited => { Browser.compare-edited(); }
+                    controlled: true;
+                    value: Browser.compare-right-base;
+                    edited => { Browser.compare-right-base = self.text; Browser.compare-edited(); }
                     accepted => { Browser.compare-start(); }
                 }
             }
@@ -206,16 +209,18 @@ export component ComparePage inherits VerticalLayout {
                     y: (parent.height - self.height) / 2;
                     item-height: 28px;
                     options: ["Entry", "One level", "Subtree"];
-                    current <=> Browser.compare-scope;
-                    changed => { Browser.compare-edited(); }
+                    controlled: true;
+                    current: Browser.compare-scope;
+                    changed(i) => { Browser.compare-scope = i; Browser.compare-edited(); }
                 }
                 TextField {
                     height: 34px;
                     horizontal-stretch: 1;
                     font-size: Theme.text-sm;
                     placeholder: "Attributes to ignore, e.g. modifiersName, userPassword";
-                    text <=> Browser.compare-ignore;
-                    edited => { Browser.compare-edited(); }
+                    controlled: true;
+                    value: Browser.compare-ignore;
+                    edited => { Browser.compare-ignore = self.text; Browser.compare-edited(); }
                 }
                 if Browser.compare-running: LoadingDot {
                     y: (parent.height - self.height) / 2;

@@ -120,6 +120,7 @@ component MoreActions inherits Rectangle {
 component ViewMenu inherits Rectangle {
     in property <[string]> options;
     in-out property <int> current;
+    in property <bool> controlled;// as Segmented's
     callback changed(int);
     width: label-row.preferred-width;
     height: 34px;
@@ -166,7 +167,9 @@ component ViewMenu inherits Rectangle {
                     icon: i == root.current ? Icons.check : @image-url("");
                     text: option;
                     clicked => {
-                        root.current = i;
+                        if !root.controlled {
+                            root.current = i;
+                        }
                         root.changed(i);
                     }
                 }
@@ -261,15 +264,17 @@ export component Header inherits Rectangle {
                 item-height: 28px;
                 options: root.views;
                 item-padding: root.compact ? 16px : 24px;
-                current <=> Browser.view;
-                changed => { Browser.view-changed(); }
+                controlled: true;
+                current: Browser.view;
+                changed(i) => { Browser.view = i; Browser.view-changed(); }
             }
             // Narrow: the five tabs would squeeze the connection's name to "…".
             if root.narrow: ViewMenu {
                 y: (parent.height - self.height) / 2;
                 options: root.views;
-                current <=> Browser.view;
-                changed => { Browser.view-changed(); }
+                controlled: true;
+                current: Browser.view;
+                changed(i) => { Browser.view = i; Browser.view-changed(); }
             }
             // Compact: the accent bar and the Done button say it.
             if Browser.editing && !root.compact: Chip {
@@ -343,11 +348,13 @@ export component Header inherits Rectangle {
                 horizontal-stretch: 1;
                 has-icon: true;
                 icon: Icons.search;
-                text <=> Browser.search-text;
+                controlled: true;
+                value: Browser.search-text;
                 chip: Browser.scope-label != "" ? "in: " + Browser.scope-label : "";
                 chip-max-width: root.narrow ? 120px : 220px;
                 placeholder: "Search any field: a name, a mail, a phone number… or an LDAP filter like (mail=*@example.org)";
                 edited => {
+                    Browser.search-text = self.text;
                     Browser.result-cursor = -1;
                     debounce.running = true;
                     debounce.restart();
@@ -390,22 +397,25 @@ export component Header inherits Rectangle {
                 item-height: 28px;
                 options: ["Contains", "Starts with"];
                 item-padding: root.narrow ? 12px : 24px;
-                current <=> Browser.search-mode;
-                changed => { Browser.run-search(true); }
+                controlled: true;
+                current: Browser.search-mode;
+                changed(i) => { Browser.search-mode = i; Browser.run-search(true); }
             }
             Segmented {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
                 options: ["Base", "One level", "Subtree"];
                 item-padding: root.narrow ? 12px : 24px;
-                current <=> Browser.search-scope;
-                changed => { Browser.run-search(true); }
+                controlled: true;
+                current: Browser.search-scope;
+                changed(i) => { Browser.search-scope = i; Browser.run-search(true); }
             }
             Checkbox {
                 y: (parent.height - self.height) / 2;
                 text: "Filter tree";
-                checked <=> Browser.filter-tree;
-                toggled => { Browser.filter-tree-toggled(); }
+                controlled: true;
+                checked: Browser.filter-tree;
+                toggled => { Browser.filter-tree = !self.checked; Browser.filter-tree-toggled(); }
             }
         }
         if Browser.view == 0 && SavedSearches.available && (SavedSearches.items.length > 0 || SavedSearches.can-save || SavedSearches.editing != -2): SavedSearchBar { }

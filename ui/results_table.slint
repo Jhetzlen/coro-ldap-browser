@@ -108,8 +108,9 @@ export component ResultsToolbar inherits HorizontalLayout {
         item-height: 24px;
         width: 128px;
         options: ["List", "Table"];
-        current <=> ResultsTable.view;
-        changed => { ResultsTable.view-toggled(); }
+        controlled: true;
+        current: ResultsTable.view;
+        changed(i) => { ResultsTable.view = i; ResultsTable.view-toggled(); }
     }
     if ResultsTable.view == 1: Button {
         height: 26px;
@@ -248,8 +249,9 @@ component ColumnPicker inherits Rectangle {
             icon: Icons.search;
             mono: true;
             placeholder: "Attribute name";
-            text <=> ResultsTable.picker-filter;
-            edited => { ResultsTable.picker-filter-changed(); }
+            controlled: true;
+            value: ResultsTable.picker-filter;
+            edited => { ResultsTable.picker-filter = self.text; ResultsTable.picker-filter-changed(); }
             accepted => {
                 if ResultsTable.picker-choices.length > 0 {
                     ResultsTable.column-toggled(ResultsTable.picker-choices[0].name);

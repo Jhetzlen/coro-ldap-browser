@@ -219,8 +219,10 @@ export component MembershipDialog inherits VerticalLayout {
                 has-icon: true;
                 icon: Icons.search;
                 placeholder: Membership.placeholder;
-                text <=> Membership.query;
+                controlled: true;
+                value: Membership.query;
                 edited => {
+                    Membership.query = self.text;
                     debounce.running = true;
                     debounce.restart();
                 }

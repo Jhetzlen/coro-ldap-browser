@@ -132,7 +132,9 @@ export component SavedSearchBar inherits HorizontalLayout {
             font-size: Theme.text-sm;
             placeholder: "Name of the search";
             invalid: SavedSearches.error != "";
-            text <=> SavedSearches.draft;
+            controlled: true;
+            value: SavedSearches.draft;
+            edited => { SavedSearches.draft = self.text; }
             accepted => { SavedSearches.confirmed(); }
             key-pressed(event) => {
                 if event.text == Key.Escape {

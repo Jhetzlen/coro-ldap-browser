@@ -127,8 +127,9 @@ export component SchemaPage inherits HorizontalLayout {
             Segmented {
                 item-height: 26px;
                 options: ["Classes", "Attributes", "Rules", "Syntaxes"];
-                current <=> Browser.schema-kind;
-                changed => { Browser.schema-kind-changed(); }
+                controlled: true;
+                current: Browser.schema-kind;
+                changed(i) => { Browser.schema-kind = i; Browser.schema-kind-changed(); }
             }
             TextField {
                 height: 32px;
@@ -136,8 +137,9 @@ export component SchemaPage inherits HorizontalLayout {
                 has-icon: true;
                 icon: Icons.search;
                 placeholder: "Filter by name, OID or description";
-                text <=> Browser.schema-filter;
-                edited => { Browser.schema-filter-changed(); }
+                controlled: true;
+                value: Browser.schema-filter;
+                edited => { Browser.schema-filter = self.text; Browser.schema-filter-changed(); }
             }
             Text {
                 text: "\{Browser.schema-items.length} of \{Browser.schema-counts[Browser.schema-kind]}";

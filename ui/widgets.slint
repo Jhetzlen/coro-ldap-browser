@@ -106,6 +106,22 @@ export component IconButton inherits Rectangle {
 
 export component TextField inherits Rectangle {
     in-out property <string> text <=> input.text;
+    // Controlled: shows `value`, a one-way binding, and reports edits through
+    // edited() for the owner to store, instead of a `text <=> Global.x` link.
+    // Slint's C++ link_two_way leaves a binding on the global each time a
+    // component holding such a link is created, and nests the next one in it.
+    in property <bool> controlled;
+    in property <string> value;
+    changed value => {
+        if root.controlled && input.text != root.value {
+            input.text = root.value;
+        }
+    }
+    init => {
+        if root.controlled {
+            input.text = root.value;
+        }
+    }
     in property <string> placeholder;
     in property <bool> password;
     in property <bool> mono;
@@ -248,6 +264,9 @@ export component Checkbox inherits Rectangle {
     in property <string> text;
     in-out property <bool> checked;
     in property <bool> enabled: true;
+    // Controlled: `checked` is left to its binding, toggled() asks the owner
+    // to change it (no `checked <=> Global.x`: see TextField).
+    in property <bool> controlled;
     callback toggled();
     height: 24px;
     min-width: row.preferred-width;
@@ -256,7 +275,9 @@ export component Checkbox inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => {
-            root.checked = !root.checked;
+            if !root.controlled {
+                root.checked = !root.checked;
+            }
             root.toggled();
         }
     }
@@ -291,6 +312,9 @@ export component Checkbox inherits Rectangle {
 export component Segmented inherits Rectangle {
     in property <[string]> options;
     in-out property <int> current;
+    // Controlled: `current` is left to its binding, changed(i) asks the owner
+    // to change it (no `current <=> Global.x`: see TextField).
+    in property <bool> controlled;
     in property <length> item-height: 30px;
     // Around each label, both sides together: less in a narrow window.
     in property <length> item-padding: 24px;
@@ -317,7 +341,9 @@ export component Segmented inherits Rectangle {
             touch := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
-                    root.current = i;
+                    if !root.controlled {
+                        root.current = i;
+                    }
                     root.changed(i);
                 }
             }
