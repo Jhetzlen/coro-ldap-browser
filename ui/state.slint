@@ -336,6 +336,10 @@ export global Browser {
 
     // The active connection
     in property <[TreeRow]> tree;
+    // The tree row to bring into view (an index in `tree`), each time the
+    // serial changes; -1: none.
+    in property <int> tree-scroll-row: -1;
+    in property <int> tree-scroll-serial;
     in property <[AttrRow]> attributes;
     in property <[ResultRow]> results;
     in property <string> selected-dn;

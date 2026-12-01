@@ -258,6 +258,11 @@ struct app::tab
 	std::vector<attribute_row> rows{};
 	std::string selected{};
 	std::string reveal_target{};
+	// The reveal follows a link: the tree shows the entry if it can, quietly
+	// (no tab switch, no error when it is not under the tree).
+	bool reveal_quiet = false;
+	int tree_scroll_row = -1;
+	int tree_scroll_serial = 0;
 	bool entry_loading = false;
 	bool operational_open = false;
 	// Stopped when another entry is selected: that entry's reads, queued or in

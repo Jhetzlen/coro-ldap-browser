@@ -287,6 +287,15 @@ namespace {
 		if (o.scene == "search-tree") {
 			steps.emplace_back([browser] { browser().set_left_tab(0); });
 		}
+		if (o.scene == "follow-link") {
+			// --select's Members view, then a click on the member --search names:
+			// the entry shown, its row found and scrolled to in the tree.
+			steps.emplace_back([browser] {
+				browser().set_entry_view(1);
+				browser().invoke_entry_view_changed();
+			});
+			steps.emplace_back([browser, &o] { browser().invoke_open_dn(slint::SharedString(o.search)); });
+		}
 		if (o.scene == "groups") {
 			// --select's Members / Member of view: nested groups, a level at a time.
 			steps.emplace_back([browser] {

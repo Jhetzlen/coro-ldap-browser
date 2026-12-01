@@ -304,7 +304,24 @@ component NavigatorPane inherits Card {
                 }
                 reject
             }
-            ListView {
+            tree-list := ListView {
+                // Brings Browser.tree-scroll-row into view: centred when it is
+                // out of sight, left alone when it already shows.
+                property <int> scroll-serial: Browser.tree-scroll-serial;
+                changed scroll-serial => { self.bring-into-view(); }
+                init => { self.bring-into-view(); }
+                function bring-into-view() {
+                    if Browser.tree-scroll-row < 0 {
+                        return;
+                    }
+                    let row-height = 30px;
+                    let top = Browser.tree-scroll-row * row-height;
+                    if top >= -self.content-y && top + row-height <= -self.content-y + self.visible-height {
+                        return;
+                    }
+                    let lowest = min(0px, self.visible-height - Browser.tree.length * row-height);
+                    self.content-y = max(lowest, min(0px, self.visible-height / 2 - top - row-height / 2));
+                }
                 for row in Browser.tree: TreeItem {
                     node: row;
                     selected: !row.more && row.dn == Browser.selected-dn;

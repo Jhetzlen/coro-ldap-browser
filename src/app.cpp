@@ -115,7 +115,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	b.on_toggle_node(with_active([this](const auto &t, const slint::SharedString &dn) { toggle(t, to_string(dn)); }));
 	b.on_load_more(with_active([this](const auto &t, const slint::SharedString &dn) { load_more(t, to_string(dn)); }));
 	b.on_more_results(with_active([this](const auto &t) { more_results(t); }));
-	b.on_open_dn(with_active([this](const auto &t, const slint::SharedString &dn) { open_entry(t, to_string(dn)); }));
+	b.on_open_dn(with_active([this](const auto &t, const slint::SharedString &dn) { follow_link(t, to_string(dn)); }));
 	b.on_select_entry(with_active([this](const auto &t, const slint::SharedString &text) {
 		const std::string dn = to_string(text);
 		if (same_dn(dn, t->selected) && unsaved(*t)) {
@@ -232,6 +232,7 @@ void app::show(const tab &t)
 	b.set_result_cursor(t.result_cursor);
 	b.set_search_scope(t.scope);
 	b.set_left_tab(t.left_tab);
+	b.set_tree_scroll_row(t.tree_scroll_row);
 	b.set_attribute_filter(slint::SharedString(t.attribute_filter));
 	b.set_entry_view(t.entry_view);
 	b.set_group_rows(t.group_model);
@@ -514,8 +515,13 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 	// The previous entry's reads, queued or in flight, are of no use now.
 	detail::restart(t->entry_stop);
 	detail::restart(t->groups_stop);
+	if (t->reveal_quiet && !same_dn(dn, t->reveal_target)) {
+		t->reveal_target.clear();// another entry picked: the link's reveal is moot
+		t->reveal_quiet = false;
+	}
 	t->selected = dn;
 	visited(*t, dn);
+	scroll_tree_to(*t, dn);
 	t->entry_loading = true;
 	t->deleted.reset();
 	push_deleted(*t);
@@ -665,22 +671,63 @@ void app::continue_reveal(const std::shared_ptr<tab> &t)
 	}
 	const auto step = t->tree.reveal(t->reveal_target);
 	push_tree(*t);
+	const bool quiet = std::exchange(t->reveal_quiet, false);
 	if (step.visible) {
 		t->reveal_target.clear();
-		const std::string &dn = step.dn;
-		t->left_tab = 0;
-		if (dn != t->selected) {
+		const std::string dn = step.dn;
+		if (!quiet) {
+			t->left_tab = 0;
+		}
+		if (!same_dn(dn, t->selected)) {
 			select(t, dn);
 		}
+		scroll_tree_to(*t, dn);
 		narrow_search(*t, dn);
 		push_status(*t);
 		return;
 	}
 	if (!step.load.empty()) {
+		t->reveal_quiet = quiet;
 		load_children(t, step.load);
 		return;
 	}
+	if (quiet) {
+		t->reveal_target.clear();// not under the tree (another naming context): shown, not placed
+		return;
+	}
 	set_status(*t, std::format("{} is not under this connection's tree", std::exchange(t->reveal_target, {})), true);
+}
+
+void app::follow_link(const std::shared_ptr<tab> &t, const std::string &dn)
+{
+	if (same_dn(dn, t->selected) && unsaved(*t)) {
+		return;
+	}
+	leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) {
+		select(t, dn);
+		if (t->filtered) {
+			return;// the filtered tree is left as it is (select placed a result there)
+		}
+		t->reveal_target = dn;
+		t->reveal_quiet = true;
+		continue_reveal(t);
+	});
+}
+
+void app::scroll_tree_to(tab &t, const std::string &dn)
+{
+	const auto rows = tree_rows(t);
+	const auto it = std::ranges::find_if(rows, [&dn](const tree_row &r) { return !r.more && same_dn(r.dn, dn); });
+	if (it == rows.end()) {
+		return;
+	}
+	t.tree_scroll_row = static_cast<int>(it - rows.begin());
+	++t.tree_scroll_serial;
+	if (shown(t)) {
+		const auto &b = ui_->global<Browser>();
+		b.set_tree_scroll_row(t.tree_scroll_row);
+		b.set_tree_scroll_serial(t.tree_scroll_serial);
+	}
 }
 
 void app::reveal(std::string dn)

@@ -312,6 +312,10 @@ class app
 	void more_results(const std::shared_ptr<tab> &t);
 	void push_results(tab &t, const std::vector<search_hit> &hits, bool append);
 	void select(const std::shared_ptr<tab> &t, const std::string &dn);
+	// A link followed: `dn` shown at once, then found in the tree and scrolled to.
+	void follow_link(const std::shared_ptr<tab> &t, const std::string &dn);
+	// The tree scrolled to `dn`'s row when it is listed and out of sight.
+	void scroll_tree_to(tab &t, const std::string &dn);
 	void continue_reveal(const std::shared_ptr<tab> &t);
 
 	// app_filter.cpp: the Directory tree filtered to the search results.
