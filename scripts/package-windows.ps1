@@ -26,6 +26,8 @@
     before zipping, then checks them with `signtool verify /pa`; any failure fails the package.
     The certificate is -CertThumbprint (CurrentUser\My or LocalMachine\My) or -PfxPath, whose
     password is read from $env:CORO_LDAP_BROWSER_PFX_PASSWORD (never a parameter, never printed).
+    With -AllowUntrustedRoot (a self-signed certificate), its public part is packaged beside the
+    exe as coro-ldap-browser-signing.cer, with TRUST-THE-CERTIFICATE.txt on how to trust it.
 
 .EXAMPLE
     pwsh -File scripts/package-windows.ps1 -Flavor dlls
@@ -319,6 +321,31 @@ if ($Sign) {
             & $signTool verify /pa $file
             if ($LASTEXITCODE -ne 0) { throw "signtool verify /pa failed on $file" }
         }
+    }
+    if ($AllowUntrustedRoot) {
+        # A self-signed certificate: its public part (never the key) beside the exe, for the
+        # PCs that are to trust it, with how to.
+        $cerName = 'coro-ldap-browser-signing.cer'
+        [IO.File]::WriteAllBytes((Join-Path $stage $cerName), $signCert.Export('Cert'))
+        @"
+coro-ldap-browser is signed with a self-signed certificate:
+  $($signCert.Subject)
+  thumbprint (SHA-1) $($signCert.Thumbprint), valid until $($signCert.NotAfter.ToString('yyyy-MM-dd'))
+
+Windows shows the publisher as unknown until a PC trusts this certificate. To trust it
+(administrator), in PowerShell from this folder:
+
+  Import-Certificate -FilePath .\$cerName -CertStoreLocation Cert:\LocalMachine\Root
+  Import-Certificate -FilePath .\$cerName -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
+
+or double-click $cerName > Install Certificate > Local Machine, once into "Trusted Root
+Certification Authorities" and once into "Trusted Publishers".
+
+Check first that the thumbprint above matches the one you were given. A trusted root is
+trusted for anything signed with it: only install a certificate whose origin you know.
+Managed antivirus (Bitdefender GravityZone, ...) may still need its own allow rule.
+"@ | Set-Content -Encoding utf8 (Join-Path $stage 'TRUST-THE-CERTIFICATE.txt')
+        Write-Host "public certificate and TRUST-THE-CERTIFICATE.txt added beside the exe"
     }
 }
 
