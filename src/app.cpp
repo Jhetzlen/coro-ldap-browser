@@ -413,7 +413,8 @@ void app::load_children(const std::shared_ptr<tab> &t, const std::string &dn)
 		  if (!t->reveal_target.empty()) {
 			  continue_reveal(t);
 		  }
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::load_more(const std::shared_ptr<tab> &t, const std::string &dn)
@@ -441,7 +442,8 @@ void app::load_more(const std::shared_ptr<tab> &t, const std::string &dn)
 			  set_status(*t, children_status(dn, n, next ? &*next : nullptr));
 		  }
 		  push_tree(*t);
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
@@ -521,7 +523,8 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  load_account(t);
 		  load_rights(t);
 		  set_status(*t, std::format("{} attributes", std::ranges::count_if(t->rows, &attribute_row::first)));
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::push_groups(const tab &t)
@@ -584,7 +587,8 @@ void app::load_groups(const std::shared_ptr<tab> &t)
 								: std::format("{} {}", listing->direct, noun);
 		  t->groups_note = listing->note;
 		  push_groups(*t);
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::continue_reveal(const std::shared_ptr<tab> &t)
@@ -732,9 +736,12 @@ void app::search(bool typed)
 		push_table(*t);// its title and columns gone
 	}
 	const auto columns = t->table.requested();
-	run(t, results_page(*t, false, columns), [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
-		show_query_results(t, query, std::move(hits), columns);
-	});
+	run(t,
+	  results_page(*t, false, columns),
+	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
+		  show_query_results(t, query, std::move(hits), columns);
+	  },
+	  { .read = true });
 }
 
 void app::more_results(const std::shared_ptr<tab> &t)
@@ -746,8 +753,7 @@ void app::more_results(const std::shared_ptr<tab> &t)
 	push_status(*t);
 	const int query = t->query;
 	const auto columns = t->table.requested();
-	run(
-	  t,
+	run(t,
 	  results_page(*t, true, columns),
 	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
 		  if (query != t->query) {
@@ -768,7 +774,8 @@ void app::more_results(const std::shared_ptr<tab> &t)
 		  push_results(*t, hits->entries, true);
 		  filter_results(t, hits->entries, true);
 		  set_status(*t, std::format("{} entries found", t->result_model->row_count()));
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::push_results(tab &t, const std::vector<search_hit> &hits, bool append)

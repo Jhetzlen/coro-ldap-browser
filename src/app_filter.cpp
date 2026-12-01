@@ -106,7 +106,8 @@ void app::read_ancestors(const std::shared_ptr<tab> &t, std::vector<std::string>
 			  t->filter.set_kind(dn, kind);
 		  }
 		  push_tree(*t);
-	  });
+	  },
+	  { .read = true });
 }
 
 auto app::reveal_filtered(const std::shared_ptr<tab> &t) -> bool

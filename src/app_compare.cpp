@@ -258,7 +258,8 @@ void app::fetch_compare(const std::shared_ptr<tab> &owner,
 			  c.has_selection = true;
 		  }
 		  push_compare(*owner);
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::compare_lost(const std::shared_ptr<tab> &closed)

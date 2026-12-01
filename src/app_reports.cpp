@@ -77,7 +77,8 @@ void app::read_server_kind(const std::shared_ptr<tab> &t)
 		  if (v.picker_open) {
 			  push_column_choices(*t);
 		  }
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::push_reports(const tab &t)
@@ -193,7 +194,8 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 		  push_table(*t);
 		  push_reports(*t);
 		  show_query_results(t, query, std::move(*answer.hits), answer.query->attributes);
-	  });
+	  },
+	  { .read = true });
 }
 
 }// namespace browser

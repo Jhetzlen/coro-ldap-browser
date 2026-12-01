@@ -71,7 +71,19 @@ class app
 	// Edits made and not applied (nor being applied).
 	[[nodiscard]] static auto unsaved(const tab &t) -> bool;
 
-	template<class Work, class Done> void run(const std::shared_ptr<tab> &t, Work work, Done done);
+	// How a tab's job runs (run()). A read runs alongside the other reads on
+	// the multiplexed connection; anything else (a write, a connect or
+	// reconnect, which replace the session) waits for the jobs before it to
+	// end and holds back the ones after it. `stop`, once requested, skips the
+	// job if it has not started, abandons its requests if it has, and drops
+	// its done(): for work nobody wants any more (another entry selected).
+	struct job_options
+	{
+		bool read = false;
+		std::stop_token stop{};
+	};
+	template<class Work, class Done>
+	void run(const std::shared_ptr<tab> &t, Work work, Done done, job_options options = {});
 	// Runs work(secret store) on the secrets worker, then done(its result)
 	// on the UI thread; idle() waits for it.
 	template<class Work, class Done> void run_secret(Work work, Done done);

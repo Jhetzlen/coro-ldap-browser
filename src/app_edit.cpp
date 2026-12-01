@@ -388,7 +388,8 @@ void app::reload_entry(const std::shared_ptr<tab> &t)
 		  t->conflict = false;
 		  t->edit_error = "Reloaded. Apply writes your changes over the current values.";
 		  push_edit(*t);
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::string dn)
@@ -489,7 +490,8 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 			  }
 			  delete_list_ = std::move(*all);
 			  ui_->global<Browser>().set_delete_count(static_cast<int>(delete_list_.size()));
-		  });
+		  },
+		  { .read = true });
 	} else if (kind == "password") {
 		b.set_new_password("");
 		b.set_confirm_password("");

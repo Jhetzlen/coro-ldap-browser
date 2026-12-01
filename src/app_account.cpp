@@ -110,7 +110,8 @@ void app::load_account(const std::shared_ptr<tab> &t)
 		  }
 		  push_account(*t);
 		  push_edit(*t);
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::push_account(const tab &t)

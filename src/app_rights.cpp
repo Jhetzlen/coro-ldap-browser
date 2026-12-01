@@ -47,7 +47,8 @@ void app::load_rights(const std::shared_ptr<tab> &t)
 			  push_attributes(*t);
 			  push_addable(*t);
 		  }
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::attach_rights(tab &t)

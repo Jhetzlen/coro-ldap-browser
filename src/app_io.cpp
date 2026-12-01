@@ -186,7 +186,8 @@ void app::run_export(const std::shared_ptr<tab> &t)
 		  const std::string what = *written == 1 ? std::string("1 entry") : std::format("{} entries", *written);
 		  b.set_toast(slint::SharedString(std::format("Exported {}", what)));
 		  set_status(*t, std::format("Exported {} to {}", what, path));
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::read_import(const std::shared_ptr<tab> &t)
@@ -239,7 +240,8 @@ void app::read_import(const std::shared_ptr<tab> &t)
 		  if (import_records_.empty()) {
 			  b.set_dialog_error("No record to import in this file");
 		  }
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::run_import(const std::shared_ptr<tab> &t, bool dry)
@@ -323,7 +325,8 @@ void app::run_import(const std::shared_ptr<tab> &t, bool dry)
 			  set_status(*t, result);
 			  refresh_after(t, out.touched);
 		  }
-	  });
+	  },
+	  { .read = dry });// a dry run only reads
 }
 
 void app::refresh_after(const std::shared_ptr<tab> &t, const std::vector<std::string> &dns)

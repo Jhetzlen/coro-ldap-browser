@@ -201,7 +201,8 @@ void app::search_membership(const std::shared_ptr<tab> &t, bool typed)
 		  membership_.results = std::move(hits->entries);
 		  m.set_search_note(slint::SharedString(hits->note));
 		  push_membership_choices();
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::push_membership_choices()
@@ -271,10 +272,10 @@ void app::review_membership(const std::shared_ptr<tab> &t)
 	b.set_dialog_error("");
 	run(
 	  t,
-	  [groups = std::move(groups), subjects = std::move(subjects)](std::unique_ptr<session> &s) mutable {
-		  return s->membership_state(std::move(groups), std::move(subjects));
-	  },
-	  [this, generation = membership_.generation](const std::shared_ptr<tab> &, ldap::result<membership_context> context) {
+	  [groups = std::move(groups), subjects = std::move(subjects)](
+		std::unique_ptr<session> &s) mutable { return s->membership_state(std::move(groups), std::move(subjects)); },
+	  [this, generation = membership_.generation](
+		const std::shared_ptr<tab> &, ldap::result<membership_context> context) {
 		  if (generation != membership_.generation || ui_->global<Browser>().get_dialog() != "membership") {
 			  return;
 		  }
@@ -292,7 +293,8 @@ void app::review_membership(const std::shared_ptr<tab> &t)
 		  m.set_warns(plan.warns());
 		  m.set_stage(1);
 		  membership_.plan = std::move(plan);
-	  });
+	  },
+	  { .read = true });
 }
 
 void app::run_membership(const std::shared_ptr<tab> &t)

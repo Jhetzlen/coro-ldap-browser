@@ -380,12 +380,12 @@ void app::requery(const std::shared_ptr<tab> &t)
 	}
 	const int query = new_query(*t);
 	const auto requested = t->table.requested();
-	run(
-	  t,
+	run(t,
 	  results_page(*t, false, requested),
 	  [this, query, requested](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
 		  show_query_results(t, query, std::move(hits), requested);
-	  });
+	  },
+	  { .read = true });
 }
 
 auto app::new_query(tab &t) -> int
