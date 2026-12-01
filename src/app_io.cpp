@@ -269,6 +269,9 @@ void app::run_import(const std::shared_ptr<tab> &t, bool dry)
 		std::unique_ptr<session> &s) -> task<import_outcome> {
 		  import_outcome out;
 		  dry_run state;
+		  if (dry) {
+			  co_await s->prefetch(records, state);// every DN asked about, in one batched pass
+		  }
 		  for (std::size_t i = 0; i < records.size(); ++i) {
 			  const auto &r = records[i];
 			  std::string problem;

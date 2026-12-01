@@ -8,8 +8,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <format>
+#include <span>
+#include <stop_token>
 #include <string>
 
 using namespace browser;
@@ -40,6 +43,20 @@ constexpr std::size_t big = 3200;
 auto user(std::size_t i) -> std::string
 {
 	return std::format("CN=User {:04},OU=Staff,DC=corp,DC=example,DC=com", i);
+}
+
+// An OU of this run's own under the base: the fake server keeps its changes.
+auto scratch_ou(blocking_session &s, std::string_view what) -> std::string
+{
+	const auto dn = std::format(
+	  "OU={} {},DC=corp,DC=example,DC=com", what, std::chrono::steady_clock::now().time_since_epoch().count());
+	REQUIRE(s.add(dn, { { .name = "objectClass", .values = { "top", "organizationalUnit" } } }));
+	return dn;
+}
+
+void add_entry(blocking_session &s, const std::string &dn, std::vector<std::string> classes = { "top", "container" })
+{
+	REQUIRE(s.add(dn, { { .name = "objectClass", .values = std::move(classes) } }));
 }
 
 }// namespace
@@ -145,4 +162,137 @@ TEST_CASE("AD memberships come from memberOf, a level at a time, with the primar
 	CHECK(l->direct == 3);
 	CHECK(l->nested == 1);
 	CHECK(l->note.empty());
+}
+
+TEST_CASE("entries of several DNs come batched, in order, ranges completed", "[ranged-server]")
+{
+	auto s = fake_ad();
+	const std::vector<std::string> dns{ few, everyone, user(5), few };
+	auto e = s.entries(std::span<const std::string>(dns));
+	REQUIRE(e);
+	REQUIRE(e->size() == 4);
+	CHECK(std::string_view((*e)[0].dn) == few);
+	CHECK(std::string_view((*e)[1].dn) == everyone);
+	CHECK(std::string_view((*e)[2].dn) == user(5));
+	CHECK(std::string_view((*e)[3].dn) == few);
+	CHECK((*e)[1].find("member")->size() == big);
+	CHECK((*e)[3].find("member")->size() == 3);
+	CHECK((*e)[2].find("sAMAccountName") != nullptr);
+
+	const std::vector<std::string> missing{ few, "CN=Nobody,OU=Staff,DC=corp,DC=example,DC=com" };
+	auto none = s.entries(std::span<const std::string>(missing));
+	REQUIRE_FALSE(none);
+	CHECK(none.error().code == ldap::errc::no_such_object);
+}
+
+TEST_CASE("membership modifies go together, outcomes per group in order", "[ranged-server]")
+{
+	auto s = fake_ad();
+	const auto ou = scratch_ou(s, "Membership");
+	const std::vector<std::string> groups{ "CN=G1," + ou, "CN=Locked G2," + ou, "CN=G3," + ou, "CN=G4," + ou };
+	for (const auto &g : groups) {
+		add_entry(s, g, { "top", "group" });
+	}
+	membership_plan plan{ .op = membership_op::add };
+	for (const auto &g : groups) {
+		plan.changes.push_back({ .group = g, .attributes = { { .attribute = "member", .values = { user(7) } } } });
+	}
+	const auto outcomes = s.apply_membership(plan);
+	REQUIRE(outcomes.size() == groups.size());
+	for (std::size_t i = 0; i < groups.size(); ++i) {
+		CHECK(outcomes[i].group == groups[i]);
+		CHECK(outcomes[i].error.has_value() == (i == 1));
+	}
+	CHECK(outcomes[1].error->code == ldap::errc::insufficient_access_rights);
+	auto g3 = s.read(groups[2]);
+	REQUIRE(g3);
+	REQUIRE(g3->user.find("member") != nullptr);
+	CHECK(std::string_view(g3->user.find("member")->front()) == user(7));
+}
+
+TEST_CASE("a subtree is deleted a level at a time, deepest first", "[ranged-server]")
+{
+	auto s = fake_ad();
+	const auto ou = scratch_ou(s, "Tree");
+	for (const auto *rdn : { "CN=A", "CN=B", "CN=C" }) {
+		add_entry(s, std::format("{},{}", rdn, ou));
+	}
+	for (const auto *rdn : { "CN=A1,CN=A", "CN=A2,CN=A", "CN=B1,CN=B" }) {
+		add_entry(s, std::format("{},{}", rdn, ou));
+	}
+	auto all = s.subtree(ou);
+	REQUIRE(all);
+	REQUIRE(all->size() == 7);
+	std::size_t seen = 0;
+	const auto report = s.remove(*all, [&seen](std::size_t n) { seen = n; });
+	CHECK_FALSE(report.failure);
+	CHECK(report.deleted == 7);
+	CHECK(seen == 7);
+	auto gone = s.subtree(ou);
+	REQUIRE_FALSE(gone);
+	CHECK(gone.error().code == ldap::errc::no_such_object);
+
+	// A refused delete: its level is tried to the end, the levels above are not.
+	const auto stuck = scratch_ou(s, "Stuck");
+	add_entry(s, "CN=A," + stuck);
+	add_entry(s, "CN=B," + stuck);
+	for (const auto *rdn : { "CN=A1,CN=A", "CN=Locked A2,CN=A", "CN=B1,CN=B" }) {
+		add_entry(s, std::format("{},{}", rdn, stuck));
+	}
+	auto list = s.subtree(stuck);
+	REQUIRE(list);
+	const auto partial = s.remove(*list);
+	REQUIRE(partial.failure);
+	CHECK(partial.failure->code == ldap::errc::insufficient_access_rights);
+	CHECK(partial.failed_dn == "CN=Locked A2,CN=A," + stuck);
+	CHECK(partial.deleted == 2);// A1 and B1
+	CHECK(partial.total == 6);
+	auto left = s.subtree(stuck);
+	REQUIRE(left);
+	CHECK(left->size() == 4);// the locked leaf, A, B and the OU
+}
+
+TEST_CASE("an LDIF dry run reads every DN up front, the earlier records counted", "[ranged-server]")
+{
+	auto s = fake_ad();
+	const std::string staff = "OU=Staff,DC=corp,DC=example,DC=com";
+	const std::string fresh = "CN=Fresh," + staff;
+	const std::vector<ldif_record> records{
+		{ .dn = user(1), .change = ldif_change::add },
+		{ .dn = fresh, .change = ldif_change::add },
+		{ .dn = "CN=Child,CN=Fresh," + staff, .change = ldif_change::add },
+		{ .dn = "CN=Orphan,CN=Nowhere," + staff, .change = ldif_change::add },
+		{ .dn = user(2), .change = ldif_change::remove },
+		{ .dn = user(2), .change = ldif_change::modify },
+		{ .dn = user(3), .change = ldif_change::modrdn, .new_rdn = "CN=User 0004" },
+		{ .dn = "CN=Ghost," + staff, .change = ldif_change::modify },
+	};
+	dry_run state;
+	s.prefetch(records, state);
+	CHECK(state.known.at(dn_key(user(1))));
+	CHECK_FALSE(state.known.at(dn_key(fresh)));
+	CHECK(state.known.at(dn_key(staff)));
+	std::vector<std::string> problems;
+	for (const auto &r : records) {
+		problems.push_back(s.check(r, state));
+	}
+	CHECK(problems[0] == "An entry with this name already exists");
+	CHECK(problems[1].empty());
+	CHECK(problems[2].empty());// its parent added by the record before
+	CHECK(problems[3].starts_with("Its parent"));
+	CHECK(problems[4].empty());
+	CHECK(problems[5] == "No such entry");// removed by the record before
+	CHECK(problems[6] == "An entry with the new name already exists");
+	CHECK(problems[7] == "No such entry");
+}
+
+TEST_CASE("a stopped group listing sends no further requests", "[ranged-server]")
+{
+	auto s = fake_ad();
+	std::stop_source stop;
+	stop.request_stop();
+	auto listing = s.with_stop(stop.get_token(), [](session &x) { return x.group_members(everyone); });
+	REQUIRE_FALSE(listing);
+	CHECK(listing.error().code == ldap::cond::canceled);
+	CHECK(s.read(few));// the session stays usable
 }

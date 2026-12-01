@@ -924,6 +924,11 @@ auto session::remove(const std::vector<std::string> &dns, const std::function<vo
   -> task<delete_report>
 {
 	delete_report report{ .total = dns.size() };
+	// A level (a run of DNs as deep) at a time, its deletes in flight
+	// together: none is the parent of another. The deepest come first, so a
+	// level's parents go once their children have.
+	std::vector<ldap::dn> parsed;
+	parsed.reserve(dns.size());
 	for (const auto &dn : dns) {
 		auto entry = parse_dn(dn);
 		if (!entry) {
@@ -931,18 +936,44 @@ auto session::remove(const std::vector<std::string> &dns, const std::function<vo
 			report.failed_dn = dn;
 			co_return report;
 		}
-		auto done = co_await on_lease(false, [&entry](ldap::connection &conn) {
-			return conn.del(ldap::del_params{ .entry = *entry });
-		});
-		if (!done) {
-			report.failure = std::move(done.error());
-			report.failed_dn = dn;
+		parsed.push_back(std::move(*entry));
+	}
+	for (std::size_t start = 0; start < parsed.size();) {
+		std::size_t end = start + 1;
+		while (end < parsed.size() && parsed[end].rdns().size() == parsed[start].rdns().size()) {
+			++end;
+		}
+		std::vector<std::size_t> level;
+		for (std::size_t i = start; i < end; ++i) {
+			level.push_back(i);
+		}
+		auto outcomes = co_await fan_out<std::optional<ldap::error>>(
+		  std::move(level), [&](std::size_t i) -> task<ldap::result<std::optional<ldap::error>>> {
+			  auto done = co_await on_lease(false,
+				[&parsed, i](ldap::connection &conn) { return conn.del(ldap::del_params{ .entry = parsed[i] }); });
+			  if (!done) {
+				  co_return std::optional<ldap::error>(std::move(done.error()));
+			  }
+			  ++report.deleted;
+			  if (progress) {
+				  progress(report.deleted);
+			  }
+			  co_return std::optional<ldap::error>{};
+		  });
+		if (!outcomes) {
+			report.failure = std::move(outcomes.error());
+			report.failed_dn = dns[start];
 			co_return report;
 		}
-		++report.deleted;
-		if (progress) {
-			progress(report.deleted);
+		// The first failure in order; the level's others went through or not, as counted.
+		for (std::size_t i = 0; i < outcomes->size(); ++i) {
+			if ((*outcomes)[i]) {
+				report.failure = std::move(*(*outcomes)[i]);
+				report.failed_dn = dns[start + i];
+				co_return report;
+			}
 		}
+		start = end;
 	}
 	co_return report;
 }
@@ -1010,16 +1041,52 @@ auto session::entries_page(std::string_view base,
 
 auto session::entries(std::span<const std::string> dns) -> task<ldap::result<std::vector<ldap::entry>>>
 {
-	std::vector<ldap::entry> out;
-	out.reserve(dns.size());
+	auto read = co_await read_entries(std::vector<std::string>(dns.begin(), dns.end()), { "*" });
+	if (!read) {
+		co_return std::unexpected(std::move(read.error()));
+	}
+	// Each entry once, in the order first asked for.
+	std::vector<ldap::entry> unique;
+	std::vector<std::size_t> pick;// per DN, its entry in `unique`
+	std::unordered_map<std::string, std::size_t> placed;
 	for (const auto &dn : dns) {
-		auto one = co_await entries(dn, ldap::search_scope::base_object);
-		if (!one) {
-			co_return std::unexpected(std::move(one.error()));
+		auto key = dn_key(dn);
+		if (const auto at = placed.find(key); at != placed.end()) {
+			pick.push_back(at->second);
+			continue;
 		}
-		for (auto &e : *one) {
-			out.push_back(std::move(e));
+		const auto it = read->find(key);
+		if (it == read->end()) {
+			co_return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", dn));
 		}
+		placed.emplace(std::move(key), unique.size());
+		pick.push_back(unique.size());
+		unique.push_back(std::move(it->second));
+	}
+	std::vector<std::size_t> order(unique.size());
+	for (std::size_t i = 0; i < order.size(); ++i) {
+		order[i] = i;
+	}
+	if (!order.empty()) {
+		auto done =
+		  co_await fan_out<bool>(std::move(order), [this, &unique](std::size_t i) -> task<ldap::result<bool>> {
+			  if (auto r = co_await complete_ranges(unique[i]); !r) {
+				  co_return std::unexpected(std::move(r.error()));
+			  }
+			  co_return true;
+		  });
+		if (!done) {
+			co_return std::unexpected(std::move(done.error()));
+		}
+	}
+	std::vector<std::size_t> uses(unique.size());
+	for (const auto i : pick) {
+		++uses[i];
+	}
+	std::vector<ldap::entry> out;
+	out.reserve(pick.size());
+	for (const auto i : pick) {
+		out.push_back(--uses[i] == 0 ? std::move(unique[i]) : unique[i]);
 	}
 	co_return out;
 }

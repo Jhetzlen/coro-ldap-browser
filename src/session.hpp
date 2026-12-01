@@ -109,6 +109,8 @@ struct dry_run
 {
 	std::set<std::string> added{};
 	std::set<std::string> removed{};
+	// Whether each entry was there before the import (session::prefetch()).
+	std::map<std::string, bool, std::less<>> known{};
 };
 
 // An Active Directory account as session::read_account() reads it.
@@ -219,7 +221,9 @@ class session
 	  -> task<ldap::result<std::optional<std::string>>>;
 	// `dn` and everything below it, deepest first.
 	[[nodiscard]] auto subtree(std::string_view dn) -> task<ldap::result<std::vector<std::string>>>;
-	// Deletes in order, stopping at the first error; `progress` gets the count.
+	// Deletes a run of equally deep DNs (a level: subtree() lists the deepest
+	// first) at a time, its deletes in flight together; stops after a level
+	// with an error, reporting its first in order. `progress` gets the count.
 	[[nodiscard]] auto remove(const std::vector<std::string> &dns,
 	  const std::function<void(std::size_t)> &progress = {}) -> task<delete_report>;
 
@@ -235,8 +239,19 @@ class session
 	  const page_token *from,
 	  std::int32_t page_size,
 	  std::stop_token stop = {}) -> task<ldap::result<entry_page>>;
-	// User attributes of each DN, in order.
+	// User attributes of each DN, in order, ranged values completed; read
+	// together as read_entries() does. no_such_object when one is missing.
 	[[nodiscard]] auto entries(std::span<const std::string> dns) -> task<ldap::result<std::vector<ldap::entry>>>;
+	// The entries `dns` name, by dn_key(), with `attributes`, read at once: on
+	// Active Directory one search per 50 under their naming context, else one
+	// base read each, in flight together. One left out: no such entry, or not
+	// readable.
+	[[nodiscard]] auto read_entries(std::vector<std::string> dns, std::vector<std::string> attributes)
+	  -> task<ldap::result<std::unordered_map<std::string, ldap::entry>>>;
+	// Whether each entry a dry run of `records` asks about exists (their DNs,
+	// parents, new superiors and new names), read in one batched pass into
+	// state.known; a failed read leaves it to check() (session_ldif.cpp).
+	[[nodiscard]] auto prefetch(const std::vector<ldif_record> &records, dry_run &state) -> task<void>;
 	// Why the record would fail (read only, after the earlier records of
 	// `state`); empty if it would go through (session_ldif.cpp).
 	[[nodiscard]] auto check(const ldif_record &r, dry_run &state) -> task<std::string>;
@@ -299,12 +314,6 @@ class session
 	// Groups matching `filter` under the roots, every page.
 	[[nodiscard]] auto find_groups(std::string filter) -> task<ldap::result<std::vector<group_ref>>>;
 	[[nodiscard]] auto find_groups(ldap::filter filter) -> task<ldap::result<std::vector<group_ref>>>;
-	// The entries `dns` name, by dn_key(), with `attributes`, read at once: on
-	// Active Directory one search per 50 under their naming context, else one
-	// base read each, in flight together. One left out: no such entry, or not
-	// readable.
-	[[nodiscard]] auto read_entries(std::vector<std::string> dns, std::vector<std::string> attributes)
-	  -> task<ldap::result<std::unordered_map<std::string, ldap::entry>>>;
 	// The entries each memberUid value names, added to `info`.
 	[[nodiscard]] auto resolve_uids(const std::vector<std::string> &uids, member_info &info) -> task<ldap::result<void>>;
 	auto load_schema(ldap::connection &c, const ldap::entry *root_dse) -> task<void>;

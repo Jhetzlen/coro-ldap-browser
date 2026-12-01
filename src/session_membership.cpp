@@ -2,6 +2,8 @@
 // groups and members read before a change, the modify requests.
 #include "session.hpp"
 
+#include "fan_out.hpp"
+
 #include <format>
 #include <utility>
 
@@ -105,16 +107,22 @@ auto session::membership_state(std::vector<std::string> groups, std::vector<memb
 
 auto session::apply_membership(const membership_plan &plan) -> task<std::vector<membership_outcome>>
 {
-	std::vector<membership_outcome> out;
-	for (const auto &c : plan.changes) {
-		auto done = co_await modify(c.group, to_modify(c, plan.op), std::nullopt);
-		membership_outcome o{ .group = c.group };
-		if (!done) {
-			o.error = std::move(done.error());
-		}
-		out.push_back(std::move(o));
+	// Each group is an entry of its own: the modifies in flight together.
+	std::vector<std::size_t> order(plan.changes.size());
+	for (std::size_t i = 0; i < order.size(); ++i) {
+		order[i] = i;
 	}
-	co_return out;
+	auto out = co_await fan_out<membership_outcome>(
+	  std::move(order), [this, &plan](std::size_t i) -> task<ldap::result<membership_outcome>> {
+		  const auto &c = plan.changes[i];
+		  auto done = co_await modify(c.group, to_modify(c, plan.op), std::nullopt);
+		  membership_outcome o{ .group = c.group };
+		  if (!done) {
+			  o.error = std::move(done.error());
+		  }
+		  co_return o;
+	  });
+	co_return out ? std::move(*out) : std::vector<membership_outcome>{};
 }
 
 }// namespace browser
