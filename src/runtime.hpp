@@ -122,12 +122,13 @@ class io_runtime
 	void shutdown() noexcept;
 
   private:
-	// The I/O thread, with a large stack reserved (io_stack_reserve): on
-	// MSVC before 19.50, capy resumes an awaited task that completes at once
-	// nested rather than by symmetric transfer
-	// (BOOST_CAPY_SYMMETRIC_TRANSFER_WORKAROUND), so a loop over results
-	// already received (thousands of search entries in one read) deepens
-	// the stack until it next waits.
+	// The I/O thread, with a large stack reserved (io_stack_reserve) where
+	// capy's BOOST_CAPY_SYMMETRIC_TRANSFER_WORKAROUND is on (MSVC before
+	// 19.50; MSVC on ARM64 / ARM64EC): there capy resumes an awaited task
+	// that completes at once nested rather than by symmetric transfer, so a
+	// loop over results already received (thousands of search entries in
+	// one read) deepens the stack until it next waits. Elsewhere, the
+	// platform's default stack.
 	class native_thread
 	{
 	  public:

@@ -3,6 +3,8 @@
 #include <chrono>
 #include <cstdio>
 #include <exception>
+#include <boost/capy/detail/config.hpp>
+
 #include <latch>
 #include <system_error>
 
@@ -33,9 +35,14 @@ namespace detail {
 
 namespace {
 
+#if BOOST_CAPY_SYMMETRIC_TRANSFER_WORKAROUND
 	// Reserved address space, committed only as the stack grows: room for a
 	// few hundred thousand nested resumptions (see native_thread).
 	constexpr std::size_t io_stack_reserve = std::size_t{ 256 } << 20;
+#else
+	// Real symmetric transfer: the platform's default stack.
+	constexpr std::size_t io_stack_reserve = 0;
+#endif
 
 #ifdef _WIN32
 	auto __stdcall thread_main(void *body) -> unsigned
@@ -66,7 +73,9 @@ void io_runtime::native_thread::start(std::function<void()> body, std::size_t st
 #else
 	pthread_attr_t attr;
 	pthread_attr_init(&attr);
-	pthread_attr_setstacksize(&attr, stack_reserve);
+	if (stack_reserve != 0) {
+		pthread_attr_setstacksize(&attr, stack_reserve);
+	}
 	pthread_t t{};
 	const int err = pthread_create(&t, &attr, &thread_main, &body_);
 	pthread_attr_destroy(&attr);
