@@ -329,8 +329,7 @@ TEST_CASE("a stopped group listing sends no further requests", "[ranged-server]"
 TEST_CASE("paged searches at once on the connection all complete", "[ranged-server]")
 {
 	auto s = fake_ad();
-	// Small ones: thousands of entries in one search inside when_all overflow
-	// the stack (coro-ldap / capy, before this change too).
+	// Small ones (the large-search case is its own test below).
 	const auto sizes = s.run([](session &x) -> task<std::vector<std::size_t>> {
 		static const std::string groups = "OU=Groups,DC=corp,DC=example,DC=com";
 		static const std::string base = "DC=corp,DC=example,DC=com";
@@ -405,4 +404,15 @@ TEST_CASE("membership outcomes say which modifies a stop kept from going", "[ran
 	auto g1 = s.read(groups[0]);
 	REQUIRE(g1);
 	CHECK(g1->user.find("member") == nullptr);// not sent
+}
+
+TEST_CASE("a large search inside when_all completes", "[ranged-server]")
+{
+	auto s = fake_ad();
+	const auto size = s.run([](session &x) -> task<std::size_t> {
+		static const std::string staff = "OU=Staff,DC=corp,DC=example,DC=com";
+		auto [ec, all] = co_await boost::capy::when_all(settle(x.subtree(staff)));
+		co_return ec || !all ? 0 : all->size();
+	});
+	CHECK(size == big + 1);// the OU and every user
 }

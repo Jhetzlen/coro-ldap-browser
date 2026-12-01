@@ -9,6 +9,9 @@
 #include <boost/corosio/io_context.hpp>
 
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <exception>
 #include <future>
 #include <optional>
@@ -119,10 +122,29 @@ class io_runtime
 	void shutdown() noexcept;
 
   private:
+	// The I/O thread, with a large stack reserved (io_stack_reserve): on
+	// MSVC before 19.50, capy resumes an awaited task that completes at once
+	// nested rather than by symmetric transfer
+	// (BOOST_CAPY_SYMMETRIC_TRANSFER_WORKAROUND), so a loop over results
+	// already received (thousands of search entries in one read) deepens
+	// the stack until it next waits.
+	class native_thread
+	{
+	  public:
+		void start(std::function<void()> body, std::size_t stack_reserve);
+		void join() noexcept;
+		[[nodiscard]] auto joinable() const noexcept -> bool { return started_; }
+
+	  private:
+		std::function<void()> body_{};
+		std::uintptr_t handle_ = 0;
+		bool started_ = false;
+	};
+
 	boost::corosio::io_context ioc_{};
 	std::optional<boost::capy::work_guard<boost::corosio::io_context::executor_type>> guard_;
 	std::atomic<bool> finished_{ false };
-	std::thread thread_;
+	native_thread thread_;
 	std::thread::id id_;
 };
 

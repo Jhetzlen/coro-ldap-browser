@@ -3,6 +3,15 @@
 #include <chrono>
 #include <cstdio>
 #include <exception>
+#include <latch>
+#include <system_error>
+
+#ifdef _WIN32
+#include <process.h>
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
 
 namespace browser {
 
@@ -22,14 +31,81 @@ namespace detail {
 
 }// namespace detail
 
+namespace {
+
+	// Reserved address space, committed only as the stack grows: room for a
+	// few hundred thousand nested resumptions (see native_thread).
+	constexpr std::size_t io_stack_reserve = std::size_t{ 256 } << 20;
+
+#ifdef _WIN32
+	auto __stdcall thread_main(void *body) -> unsigned
+	{
+		(*static_cast<std::function<void()> *>(body))();
+		return 0;
+	}
+#else
+	auto thread_main(void *body) -> void *
+	{
+		(*static_cast<std::function<void()> *>(body))();
+		return nullptr;
+	}
+#endif
+
+}// namespace
+
+void io_runtime::native_thread::start(std::function<void()> body, std::size_t stack_reserve)
+{
+	body_ = std::move(body);
+#ifdef _WIN32
+	const auto h = _beginthreadex(
+	  nullptr, static_cast<unsigned>(stack_reserve), &thread_main, &body_, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+	if (h == 0) {
+		throw std::system_error(errno, std::generic_category(), "starting the I/O thread");
+	}
+	handle_ = h;
+#else
+	pthread_attr_t attr;
+	pthread_attr_init(&attr);
+	pthread_attr_setstacksize(&attr, stack_reserve);
+	pthread_t t{};
+	const int err = pthread_create(&t, &attr, &thread_main, &body_);
+	pthread_attr_destroy(&attr);
+	if (err != 0) {
+		throw std::system_error(err, std::generic_category(), "starting the I/O thread");
+	}
+	handle_ = (std::uintptr_t)t;// NOLINT: pthread_t (an integer or a pointer) kept opaque
+#endif
+	started_ = true;
+}
+
+void io_runtime::native_thread::join() noexcept
+{
+	if (!started_) {
+		return;
+	}
+#ifdef _WIN32
+	const auto h = reinterpret_cast<HANDLE>(handle_);// NOLINT: the _beginthreadex handle
+	WaitForSingleObject(h, INFINITE);
+	CloseHandle(h);
+#else
+	pthread_join((pthread_t)handle_, nullptr);// NOLINT: see start()
+#endif
+	started_ = false;
+}
+
 io_runtime::io_runtime()
 {
 	guard_.emplace(ioc_.get_executor());
-	thread_ = std::thread([this] {
-		ioc_.run();
-		finished_ = true;
-	});
-	id_ = thread_.get_id();
+	std::latch named(1);
+	thread_.start(
+	  [this, &named] {
+		  id_ = std::this_thread::get_id();
+		  named.count_down();
+		  ioc_.run();
+		  finished_ = true;
+	  },
+	  io_stack_reserve);
+	named.wait();
 }
 
 io_runtime::~io_runtime() { shutdown(); }
