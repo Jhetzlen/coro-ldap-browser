@@ -337,6 +337,11 @@ class session
 	// f() holding one of paged_slots_, for a sequence of paged, sorted or VLV
 	// requests that must not overlap another's on the connection.
 	template<class F> auto in_paged_slot(F f) -> task<detail::made_value_t<F>>;
+	// The orderingRule a sort on `attribute` names: empty when the schema
+	// gives the attribute an ORDERING (or on Active Directory), else the
+	// standard one that goes with its EQUALITY (OpenLDAP refuses to sort cn,
+	// which has none, unless told caseIgnoreOrderingMatch).
+	[[nodiscard]] auto ordering_rule_for(const std::string &attribute) const -> std::string;
 	// One search, every page of one: reads through on_lease.
 	[[nodiscard]] auto find(const ldap::search_params &request) -> task<ldap::result<ldap::search_result>>;
 	[[nodiscard]] auto find_paged(const ldap::search_params &request, std::int32_t page_size)

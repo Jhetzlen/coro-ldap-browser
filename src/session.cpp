@@ -136,9 +136,10 @@ namespace {
 		};
 	}
 
-	auto sort_on(const std::string &key, bool critical) -> ldap::server_side_sort
+	// `rule`: the orderingRule to name, empty for the attribute's own ORDERING.
+	auto sort_on(const std::string &key, const std::string &rule, bool critical) -> ldap::server_side_sort
 	{
-		return { .keys = { { .attribute = key } }, .critical = critical };
+		return { .keys = { { .attribute = key, .ordering_rule = rule } }, .critical = critical };
 	}
 
 	// A sorted window of `size` entries from position `offset` (from 1).
@@ -148,11 +149,12 @@ namespace {
 	  std::int32_t count,
 	  std::string context,
 	  std::string key,
+	  std::string rule,
 	  std::size_t loaded,
 	  std::int32_t size) -> task<ldap::result<children_page>>
 	{
 		auto params = one_level(base);
-		params.controls.emplace_back(sort_on(key, true));
+		params.controls.emplace_back(sort_on(key, rule, true));
 		params.controls.emplace_back(ldap::virtual_list_view{
 		  .before_count = 0,
 		  .after_count = size - 1,
@@ -193,12 +195,13 @@ namespace {
 	auto paged_children(ldap::connection &c,
 	  const ldap::dn &base,
 	  std::string key,
+	  std::string rule,
 	  const page_token *at,
 	  std::int32_t page_size) -> task<ldap::result<children_page>>
 	{
 		auto params = one_level(base);
 		if (!key.empty()) {
-			params.controls.emplace_back(sort_on(key, false));
+			params.controls.emplace_back(sort_on(key, rule, false));
 		}
 		auto page = co_await page_from(c, params, page_size, at, {});
 		if (!page) {
@@ -605,6 +608,29 @@ auto session::children(std::string_view dn) -> task<ldap::result<std::vector<tre
 	co_return out;
 }
 
+auto session::ordering_rule_for(const std::string &attribute) const -> std::string
+{
+	if (attribute.empty() || !schema_ || active_directory() || !schema_->ordering(attribute).empty()) {
+		return {};
+	}
+	// Equality rule (name or OID) -> its ordering rule (RFC 4517 section 4.2).
+	static constexpr std::array<std::array<std::string_view, 3>, 6> pairs{ {
+	  { "caseIgnoreMatch", "2.5.13.2", "caseIgnoreOrderingMatch" },
+	  { "caseExactMatch", "2.5.13.5", "caseExactOrderingMatch" },
+	  { "numericStringMatch", "2.5.13.8", "numericStringOrderingMatch" },
+	  { "integerMatch", "2.5.13.14", "integerOrderingMatch" },
+	  { "octetStringMatch", "2.5.13.17", "octetStringOrderingMatch" },
+	  { "generalizedTimeMatch", "2.5.13.27", "generalizedTimeOrderingMatch" },
+	} };
+	const std::string equality = schema_->equality(attribute);
+	for (const auto &[name, oid, ordering] : pairs) {
+		if (text::iequals(equality, name) || equality == oid) {
+			return std::string(ordering);
+		}
+	}
+	return {};
+}
+
 auto session::children_page(std::string_view dn, const page_token *from, std::int32_t page_size)
   -> task<ldap::result<browser::children_page>>
 {
@@ -616,19 +642,28 @@ auto session::children_page(std::string_view dn, const page_token *from, std::in
 	co_return co_await in_paged_slot([&] {
 		return on_lease(true, [&](ldap::connection &conn) -> task<ldap::result<browser::children_page>> {
 			if (from != nullptr && from->offset > 0) {
-				auto window = co_await vlv_page(
-				  conn, *base, from->offset, from->total, from->context, from->sort_key, from->loaded, page_size);
+				auto window = co_await vlv_page(conn,
+				  *base,
+				  from->offset,
+				  from->total,
+				  from->context,
+				  from->sort_key,
+				  ordering_rule_for(from->sort_key),
+				  from->loaded,
+				  page_size);
 				if (window || window.error().code.category() != ldap::result_category()) {
 					co_return window;
 				}
 				// The window failed: paged, from where it got to.
 				const page_token restart{ .sort_key = from->sort_key, .loaded = from->loaded };
-				co_return co_await paged_children(conn, *base, restart.sort_key, &restart, page_size);
+				co_return co_await paged_children(
+				  conn, *base, restart.sort_key, ordering_rule_for(restart.sort_key), &restart, page_size);
 			}
 			if (from != nullptr) {
-				co_return co_await paged_children(conn, *base, from->sort_key, from, page_size);
+				co_return co_await paged_children(
+				  conn, *base, from->sort_key, ordering_rule_for(from->sort_key), from, page_size);
 			}
-			auto first = co_await paged_children(conn, *base, {}, nullptr, page_size);
+			auto first = co_await paged_children(conn, *base, {}, {}, nullptr, page_size);
 			if (!first || !first->next || first->children.empty() || !support_.sort) {
 				co_return first;
 			}
@@ -643,12 +678,12 @@ auto session::children_page(std::string_view dn, const page_token *from, std::in
 			// Ends the unsorted paged search (a page size of 0, RFC 2696 section 3).
 			(void)co_await fetch_page(conn, one_level(*base), 0, first->next->cookie, {});
 			if (support_.vlv) {
-				auto window = co_await vlv_page(conn, *base, 1, 0, {}, key, 0, page_size);
+				auto window = co_await vlv_page(conn, *base, 1, 0, {}, key, ordering_rule_for(key), 0, page_size);
 				if (window) {
 					co_return window;
 				}
 			}
-			auto sorted = co_await paged_children(conn, *base, key, nullptr, page_size);
+			auto sorted = co_await paged_children(conn, *base, key, ordering_rule_for(key), nullptr, page_size);
 			if (sorted) {
 				co_return sorted;
 			}
