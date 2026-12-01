@@ -28,6 +28,13 @@ namespace browser::detail {
 
 inline auto to_string(const slint::SharedString &s) -> std::string { return std::string(std::string_view(s)); }
 
+// Stops what `source` was handed to and starts a new one.
+inline void restart(std::stop_source &source)
+{
+	source.request_stop();
+	source = std::stop_source();
+}
+
 // The search scope of a UI index: 0 base, 1 one level, 2 subtree.
 constexpr auto scope_of(int index) -> ldap::search_scope
 {
@@ -235,6 +242,11 @@ struct app::tab
 	std::string reveal_target{};
 	bool entry_loading = false;
 	bool operational_open = false;
+	// Stopped when another entry is selected: that entry's reads, queued or in
+	// flight, are skipped or abandoned (job_options::stop).
+	std::stop_source entry_stop{};
+	// The groups view's listing: stopped as well when the view is left.
+	std::stop_source groups_stop{};
 
 	std::string entry_title{};
 	std::string entry_initials{};

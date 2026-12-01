@@ -1,6 +1,7 @@
 #include "session.hpp"
 
 #include "cert_store.hpp"
+#include "fan_out.hpp"
 #include "text.hpp"
 
 #include "jhetz/ldap/ad/diagnostic.hpp"
@@ -648,29 +649,31 @@ auto session::read(std::string_view dn) -> task<ldap::result<entry_data>>
 	if (!base) {
 		co_return std::unexpected(std::move(base.error()));
 	}
-	auto read = co_await on_lease(true, [&](ldap::connection &conn) -> task<ldap::result<entry_data>> {
-		entry_data out;
-		for (auto *into : { &out.user, &out.operational }) {
-			auto found = co_await read_one(conn, *base, { into == &out.user ? "*" : "+" });
-			if (!found) {
-				co_return std::unexpected(std::move(found.error()));
-			}
-			if (!*found) {
-				co_return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", dn));
-			}
-			*into = std::move(**found);
+	// The user and the operational attributes at once, each with its
+	// ranged values completed.
+	const auto half = [this, &base, dn](std::string which) -> task<ldap::result<ldap::entry>> {
+		auto found = co_await read_one(*base, { std::move(which) });
+		if (!found) {
+			co_return std::unexpected(std::move(found.error()));
 		}
-		co_return out;
-	});
-	if (!read) {
-		co_return std::move(read);
-	}
-	for (auto *e : { &read->user, &read->operational }) {
-		if (auto done = co_await complete_ranges(*e); !done) {
+		if (!*found) {
+			co_return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", dn));
+		}
+		if (auto done = co_await complete_ranges(**found); !done) {
 			co_return std::unexpected(std::move(done.error()));
 		}
+		co_return std::move(**found);
+	};
+	auto [ec, user, operational] = co_await boost::capy::when_all(settle(half("*")), settle(half("+")));
+	if (ec) {
+		co_return ldap::fail(ec, "reading the entry");
 	}
-	co_return std::move(read);
+	for (auto *r : { &user, &operational }) {
+		if (!*r) {
+			co_return std::unexpected(std::move(r->error()));
+		}
+	}
+	co_return entry_data{ .user = std::move(*user), .operational = std::move(*operational) };
 }
 
 auto session::complete_ranges(ldap::entry &e) -> task<ldap::result<void>>
@@ -684,12 +687,18 @@ auto session::complete_ranges(ldap::entry &e) -> task<ldap::result<void>>
 	if (!object) {
 		co_return std::unexpected(std::move(object.error()));
 	}
+	// The attributes at once; the windows of one, one after the other.
+	std::vector<std::string> types;
 	for (const auto &r : ranged) {
-		auto all = co_await ldap::ad::read_all_values(*client_, *object, r.type);
-		if (!all) {
-			co_return std::unexpected(std::move(all.error()));
-		}
-		merge_values(e, r.type, std::move(*all));
+		types.emplace_back(r.type);
+	}
+	auto all = co_await fan_out<ldap::string_list>(
+	  types, [this, &object](const std::string &type) { return ldap::ad::read_all_values(*client_, *object, type); });
+	if (!all) {
+		co_return std::unexpected(std::move(all.error()));
+	}
+	for (std::size_t i = 0; i < types.size(); ++i) {
+		merge_values(e, types[i], std::move((*all)[i]));
 	}
 	co_return ldap::result<void>{};
 }

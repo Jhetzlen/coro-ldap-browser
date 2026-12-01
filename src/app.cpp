@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "app_detail.hpp"
+#include "fan_out.hpp"
 #include "values.hpp"
 
 #include <algorithm>
@@ -19,6 +20,48 @@ namespace {
 	using detail::page_welcome;
 	using detail::patch;
 	using detail::to_string;
+
+	// What selecting an entry reads, sent together: the entry (user and
+	// operational attributes), its Active Directory account and, on AD or
+	// without Get Effective Rights, its rights; GER asks about the entry's
+	// attributes, so it follows the entry.
+	struct entry_load
+	{
+		ldap::result<entry_data> entry{};
+		ldap::result<std::optional<account_read>> account{};
+		ldap::result<entry_rights> rights{};
+	};
+
+	auto read_account_of(session &s, std::string dn) -> task<ldap::result<std::optional<account_read>>>
+	{
+		if (!ad_family(s.kind())) {
+			co_return std::optional<account_read>{};
+		}
+		auto read = co_await s.read_account(dn);
+		if (!read) {
+			co_return std::unexpected(std::move(read.error()));
+		}
+		co_return std::optional<account_read>(std::move(*read));
+	}
+
+	auto rights_alone(const session &s) -> bool { return s.active_directory() || !s.support().effective_rights; }
+
+	auto load_entry(session &s, std::string dn) -> task<entry_load>
+	{
+		const bool rights_now = rights_alone(s);
+		auto [ec, entry, account, rights] = co_await boost::capy::when_all(settle(s.read(dn)),
+		  settle(read_account_of(s, dn)),
+		  settle(rights_now ? s.read_rights(dn, {})
+							: []() -> task<ldap::result<entry_rights>> { co_return entry_rights{}; }()));
+		entry_load out{ .entry = std::move(entry), .account = std::move(account), .rights = std::move(rights) };
+		if (ec && out.entry) {
+			out.entry = ldap::fail(ec, "reading the entry");
+		}
+		if (!rights_now && out.entry) {
+			out.rights = co_await s.read_rights(dn, rights_request_attributes(out.entry->user, s.schema().get()));
+		}
+		co_return out;
+	}
 
 	// Typed searches start at this many code points.
 	constexpr std::size_t min_search_letters = 2;
@@ -102,6 +145,12 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	}));
 	b.on_entry_view_changed(with_active([this](const auto &t) {
 		stash(*t);
+		if (t->entry_view != 1 && t->groups_loading) {
+			// Back to the attributes: the listing stops, and starts over when shown again.
+			detail::restart(t->groups_stop);
+			t->groups_loading = false;
+			t->groups_for.clear();
+		}
 		load_groups(t);
 	}));
 	connect_edit_callbacks();
@@ -449,6 +498,9 @@ void app::load_more(const std::shared_ptr<tab> &t, const std::string &dn)
 void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 {
 	stash(*t);
+	// The previous entry's reads, queued or in flight, are of no use now.
+	detail::restart(t->entry_stop);
+	detail::restart(t->groups_stop);
 	t->selected = dn;
 	visited(*t, dn);
 	t->entry_loading = true;
@@ -462,11 +514,12 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 	push_status(*t);
 	run(
 	  t,
-	  [dn](std::unique_ptr<session> &s) { return s->read(dn); },
-	  [this, dn](const std::shared_ptr<tab> &t, ldap::result<entry_data> e) {
+	  [dn](std::unique_ptr<session> &s) { return load_entry(*s, dn); },
+	  [this, dn](const std::shared_ptr<tab> &t, entry_load loaded) {
 		  if (dn != t->selected) {
 			  return;
 		  }
+		  auto &e = loaded.entry;
 		  t->entry_loading = false;
 		  if (!e) {
 			  t->has_current = false;
@@ -520,11 +573,11 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  push_entry(*t);
 		  push_edit(*t);
 		  load_groups(t);
-		  load_account(t);
-		  load_rights(t);
+		  show_account(t, dn, std::move(loaded.account));
+		  show_rights(t, dn, std::move(loaded.rights));
 		  set_status(*t, std::format("{} attributes", std::ranges::count_if(t->rows, &attribute_row::first)));
 	  },
-	  { .read = true });
+	  { .read = true, .stop = t->entry_stop.get_token() });
 }
 
 void app::push_groups(const tab &t)
@@ -547,6 +600,7 @@ void app::load_groups(const std::shared_ptr<tab> &t)
 	}
 	const std::string dn = t->selected;
 	const bool group = is_group(t->current.user);
+	detail::restart(t->groups_stop);// a listing still running for this entry: read again
 	t->groups_for = dn;
 	t->groups_loading = true;
 	t->groups_summary.clear();
@@ -588,7 +642,7 @@ void app::load_groups(const std::shared_ptr<tab> &t)
 		  t->groups_note = listing->note;
 		  push_groups(*t);
 	  },
-	  { .read = true });
+	  { .read = true, .stop = t->groups_stop.get_token() });
 }
 
 void app::continue_reveal(const std::shared_ptr<tab> &t)

@@ -91,27 +91,34 @@ void app::load_account(const std::shared_ptr<tab> &t)
 		  co_return std::optional<account_read>(std::move(*read));
 	  },
 	  [this, dn = t->selected](const std::shared_ptr<tab> &t, ldap::result<std::optional<account_read>> read) {
-		  if (dn != t->selected) {
-			  return;
-		  }
-		  t->account.reset();
-		  if (read && *read) {
-			  auto state = account_state_of((*read)->attributes, t->current.operational, (*read)->policy,
-				std::chrono::system_clock::now());
-			  // AD LDS's users have no account state: the password dialog alone.
-			  if (state.applies || is_account_class(classes_of(t->current.user))) {
-				  t->account = tab::account_view{
-					  .dn = dn,
-					  .state = std::move(state),
-					  .encrypted = (*read)->encrypted,
-					  .self = bound_to(t->params, dn, (*read)->attributes),
-				  };
-			  }
-		  }
-		  push_account(*t);
-		  push_edit(*t);
+		  show_account(t, dn, std::move(read));
 	  },
-	  { .read = true });
+	  { .read = true, .stop = t->entry_stop.get_token() });
+}
+
+void app::show_account(const std::shared_ptr<tab> &t,
+  const std::string &dn,
+  ldap::result<std::optional<account_read>> read)
+{
+	if (dn != t->selected) {
+		return;
+	}
+	t->account.reset();
+	if (read && *read && t->has_current && may_be_account(t->current.user)) {
+		auto state = account_state_of(
+		  (*read)->attributes, t->current.operational, (*read)->policy, std::chrono::system_clock::now());
+		// AD LDS's users have no account state: the password dialog alone.
+		if (state.applies || is_account_class(classes_of(t->current.user))) {
+			t->account = tab::account_view{
+				.dn = dn,
+				.state = std::move(state),
+				.encrypted = (*read)->encrypted,
+				.self = bound_to(t->params, dn, (*read)->attributes),
+			};
+		}
+	}
+	push_account(*t);
+	push_edit(*t);
 }
 
 void app::push_account(const tab &t)

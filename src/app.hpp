@@ -152,6 +152,10 @@ class app
 	void connect_account_callbacks();
 	// The selected entry's account state, read when it is an AD account.
 	void load_account(const std::shared_ptr<tab> &t);
+	// The account read of entry `dn` (none: not an AD account), shown if still selected.
+	void show_account(const std::shared_ptr<tab> &t,
+	  const std::string &dn,
+	  ldap::result<std::optional<account_read>> read);
 	void push_account(const tab &t);
 	void run_account_change(const std::shared_ptr<tab> &t, account_action action, account_change change);
 	// The entry read again after an account change (only its state while edits are pending).
@@ -184,6 +188,8 @@ class app
 	// app_rights.cpp: what the bound identity may do on the entry shown.
 	// Read after the entry; unknown (and today's behaviour) without AD or the control.
 	void load_rights(const std::shared_ptr<tab> &t);
+	// The rights read of entry `dn`, shown if still selected.
+	void show_rights(const std::shared_ptr<tab> &t, const std::string &dn, ldap::result<entry_rights> read);
 	void push_rights(const tab &t);
 	// The tab's edit locks what its rights refuse.
 	static void attach_rights(tab &t);

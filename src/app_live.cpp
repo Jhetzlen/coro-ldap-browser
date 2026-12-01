@@ -380,6 +380,8 @@ void app::show_deleted(const std::shared_ptr<tab> &t, const live_event &deletion
 {
 	stash(*t);
 	++t->query;
+	detail::restart(t->entry_stop);
+	detail::restart(t->groups_stop);
 	t->selected = deletion.dn;
 	t->entry_loading = false;
 	t->has_current = false;

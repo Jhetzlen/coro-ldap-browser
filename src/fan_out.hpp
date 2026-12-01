@@ -30,6 +30,14 @@ namespace detail {
 	}
 }// namespace detail
 
+// `t` for capy's variadic when_all: its value, failure included, as the
+// payload of an error-free capy::results, so that siblings run to the end.
+//   auto [ec, a, b] = co_await boost::capy::when_all(settle(x()), settle(y()));
+template<class T> auto settle(task<T> t) -> task<boost::capy::results<T>>
+{
+	co_return boost::capy::results<T>{ std::error_code(), co_await std::move(t) };
+}
+
 // f(item) -> task<ldap::result<T>> for every item, `window` of them in flight
 // at a time. The values in item order, or the first failure in item order.
 template<class T, class In, class F>
