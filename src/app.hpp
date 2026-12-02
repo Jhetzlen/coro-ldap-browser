@@ -250,6 +250,17 @@ class app
 	void read_server_kind(const std::shared_ptr<tab> &t);
 	void run_report(const std::shared_ptr<tab> &t, int index, const std::string &days);
 
+	// app_recycle.cpp: the Deleted page, Active Directory's deleted objects.
+	void connect_recycle_callbacks();
+	void push_recycle(const tab &t);
+	// Lists them again (a listing running is dropped).
+	void load_deleted(const std::shared_ptr<tab> &t);
+	// The restore dialog for the deleted object `dn`.
+	void open_recycle_restore(const std::shared_ptr<tab> &t, const std::string &dn);
+	void push_recycle_restore(const tab &t);
+	// Undeletes the dialog's object, then re-adds the memberships chosen.
+	void restore_deleted(const std::shared_ptr<tab> &t);
+
 	// app_io.cpp: LDIF and CSV export, LDIF import.
 	void connect_io_callbacks();
 	void prepare_export(const tab &t, const std::string &dn, bool subtree);

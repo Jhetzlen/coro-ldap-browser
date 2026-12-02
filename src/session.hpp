@@ -14,6 +14,7 @@
 #include "membership.hpp"
 #include "model.hpp"
 #include "ranged.hpp"
+#include "recycle_bin.hpp"
 #include "reports.hpp"
 #include "request_slots.hpp"
 #include "rights.hpp"
@@ -121,6 +122,22 @@ struct account_read
 	ldap::entry attributes{};// userAccountControl, the constructed flags and expiry, lockoutTime...
 	ad_policy policy{};// its domain's
 	bool encrypted = false;// TLS or a SASL confidentiality layer: unicodePwd can be written
+};
+
+// Active Directory's deleted objects, as session::deleted_objects() lists them.
+struct deleted_listing
+{
+	std::vector<deleted_object> items{};
+	std::optional<bool> recycle_bin{};// the optional feature on; nullopt: not known
+	std::vector<std::string> containers{};// the Deleted Objects containers read
+	std::string note{};// what is left out
+};
+
+// Memberships added back after a restore (session::readd_memberships()).
+struct regroup_report
+{
+	std::size_t added = 0;
+	std::vector<std::string> failures{};// "group: why"
 };
 
 // Connected and bound as `p` says; `connect_timeout` caps the connect.
@@ -331,6 +348,20 @@ class session
 	// control on `attributes` when the root DSE lists it; unknown otherwise.
 	[[nodiscard]] auto read_rights(std::string_view dn, std::vector<std::string> attributes)
 	  -> task<ldap::result<entry_rights>>;
+
+	// Active Directory's Recycle Bin (session_recycle.cpp): the deleted
+	// objects below each Deleted Objects container (Show Deleted control),
+	// with whether the Recycle Bin optional feature is on; none elsewhere.
+	[[nodiscard]] auto deleted_objects() -> task<ldap::result<deleted_listing>>;
+	// msDS-EnabledFeature on CN=Partitions names the Recycle Bin Feature;
+	// nullopt when it cannot be read.
+	[[nodiscard]] auto recycle_bin_state() -> task<std::optional<bool>>;
+	// The undelete of `deleted_dn` to `new_dn` (recycle_bin.hpp's
+	// undelete_request(): needs the Reanimate-Tombstones right).
+	[[nodiscard]] auto undelete(std::string_view deleted_dn, std::string_view new_dn) -> task<ldap::result<void>>;
+	// Each lost membership added back, one modify per group; a value already
+	// there counts as added.
+	[[nodiscard]] auto readd_memberships(std::vector<lost_membership> groups) -> task<regroup_report>;
 
 	void close();
 

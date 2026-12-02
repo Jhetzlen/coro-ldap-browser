@@ -411,6 +411,8 @@ struct app::tab
 	std::vector<std::string> bookmarks{};
 	// The Results table, saved searches, reports (app_table.cpp, app_reports.cpp)
 	table_view table{};
+	// Active Directory's deleted objects, the Deleted page (app_recycle.cpp)
+	recycle_view recycle{};
 };
 
 inline auto app::unsaved(const tab &t) -> bool { return t.editing && t.edit && !t.applying && t.edit->dirty(); }

@@ -1,0 +1,268 @@
+// The Deleted page: Active Directory's deleted objects (CN=Deleted Objects,
+// read with the Show Deleted control) and whether the Recycle Bin keeps their
+// attributes; Restore brings one back to where it was or below another
+// parent (the dialog is in dialogs.slint). C++ side: src/app_recycle.cpp.
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons, Kinds } from "theme.slint";
+import { Button, Card, Chip, EmptyState, Icon, LoadingDot, TextField } from "widgets.slint";
+
+export struct DeletedRow {
+    dn: string,// as it is now, under CN=Deleted Objects
+    name: string,// before the delete
+    object-class: string,
+    kind: int,// entry_kind, for the icon
+    parent: string,// lastKnownParent
+    parent-gone: bool,// that parent is deleted too
+    deleted: string,// when, in the user's format
+    age: string,// "3 days ago"
+}
+
+export global RecycleBin {
+    in property <bool> available;// Active Directory
+    in property <bool> loading;
+    in property <bool> loaded;
+    in property <string> error;
+    in property <string> note;
+    // "on", "off", "" (not known)
+    in property <string> feature;
+    in property <string> containers;// where they were read
+    in property <[DeletedRow]> rows;
+    in property <int> total;// before the filter
+    in-out property <string> filter;
+    in property <string> selected;// the DN of the row chosen
+    callback opened();
+    callback refresh();
+    callback filter-changed();
+    callback select(string);
+    callback restore-requested(string);// a DN: the restore dialog
+    // The restore dialog
+    in property <string> restore-name;
+    in property <string> restore-original;// lastKnownParent
+    in property <bool> restore-original-gone;// it is deleted too: another parent is needed
+    in property <string> restore-parent;
+    in property <string> restore-dn;// what it becomes; empty while the parent is not a DN
+    callback restore-parent-edited(string);
+    callback restore();
+}
+
+component DeletedLine inherits Rectangle {
+    in property <DeletedRow> item;
+    in property <bool> selected;
+    callback clicked();
+    callback activated();
+    height: 44px;
+    border-radius: Theme.radius-sm;
+    background: root.selected ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        double-clicked => { root.activated(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 26px;
+            height: 26px;
+            border-radius: 7px;
+            background: Kinds.color(root.item.kind).with-alpha(0.14);
+            Icon {
+                width: 14px;
+                height: 14px;
+                source: root.item.kind == 1 ? Icons.person : root.item.kind == 2 ? Icons.group : root.item.kind == 3 || root.item.kind == 4 ? Icons.folder : Icons.entry;
+                tint: Kinds.color(root.item.kind);
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 2;
+            min-width: 120px;
+            Text {
+                text: root.item.name;
+                font-size: Theme.text-md;
+                font-weight: 500;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.object-class;
+                font-size: Theme.text-xs;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+        Text {
+            horizontal-stretch: 3;
+            min-width: 120px;
+            text: root.item.parent-gone ? "(deleted) " + root.item.parent : root.item.parent;
+            font-size: Theme.text-sm;
+            font-family: Theme.mono;
+            color: root.item.parent-gone ? Theme.warning : Theme.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            width: 170px;
+            Text {
+                text: root.item.deleted;
+                font-size: Theme.text-sm;
+                color: Theme.text-secondary;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.age;
+                font-size: Theme.text-xs;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component DeletedPage inherits VerticalLayout {
+    padding: 20px;
+    padding-top: 14px;
+    init => { RecycleBin.opened(); }
+    Card {
+        vertical-stretch: 1;
+        drop-shadow-blur: 0px;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: "Deleted objects";
+                    font-size: Theme.text-lg;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                if RecycleBin.feature != "": Chip {
+                    y: (parent.height - self.height) / 2;
+                    text: RecycleBin.feature == "on" ? "Recycle Bin on" : "Recycle Bin off";
+                    has-icon: true;
+                    icon: RecycleBin.feature == "on" ? Icons.check : Icons.warning;
+                    tint: RecycleBin.feature == "on" ? Theme.success : Theme.warning;
+                    fill: RecycleBin.feature == "on" ? Theme.success-soft : Theme.warning-soft;
+                }
+                if RecycleBin.loading: LoadingDot {
+                    y: (parent.height - self.height) / 2;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                if RecycleBin.available: TextField {
+                    width: 240px;
+                    height: 32px;
+                    has-icon: true;
+                    icon: Icons.search;
+                    placeholder: "Filter by name, class or parent";
+                    controlled: true;
+                    value: RecycleBin.filter;
+                    edited => {
+                        RecycleBin.filter = self.text;
+                        RecycleBin.filter-changed();
+                    }
+                }
+                if RecycleBin.available: Button {
+                    height: 32px;
+                    text: "Refresh";
+                    has-icon: true;
+                    icon: Icons.refresh;
+                    enabled: !RecycleBin.loading;
+                    clicked => { RecycleBin.refresh(); }
+                }
+                if RecycleBin.available: Button {
+                    height: 32px;
+                    text: "Restore…";
+                    kind: "primary";
+                    has-icon: true;
+                    icon: Icons.undo;
+                    enabled: RecycleBin.selected != "" && !RecycleBin.loading;
+                    clicked => { RecycleBin.restore-requested(RecycleBin.selected); }
+                }
+            }
+            if RecycleBin.available: Text {
+                text: RecycleBin.feature == "on"
+                    ? "The Recycle Bin is on: a restored object comes back with all its attributes, its group memberships and its password."
+                    : RecycleBin.feature == "off"
+                    ? "The Recycle Bin is off: these are tombstones. A restored object keeps only what a tombstone keeps (SID, GUID, sAMAccountName and a few more); its other attributes, its password and its group memberships are gone."
+                    : "Whether the Recycle Bin is on could not be read: a restored object may come back without most of its attributes.";
+                font-size: Theme.text-sm;
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+            if RecycleBin.containers != "": Text {
+                text: "Listed from " + RecycleBin.containers + (RecycleBin.filter != "" ? "  ·  \{RecycleBin.rows.length} of \{RecycleBin.total} shown" : "  ·  \{RecycleBin.total} objects");
+                font-size: Theme.text-xs;
+                font-family: Theme.mono;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+            if RecycleBin.note != "": Text {
+                text: RecycleBin.note;
+                font-size: Theme.text-sm;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+            if RecycleBin.error != "": Text {
+                text: RecycleBin.error;
+                font-size: Theme.text-sm;
+                color: Theme.danger;
+                wrap: word-wrap;
+            }
+            if RecycleBin.rows.length == 0: EmptyState {
+                vertical-stretch: 1;
+                icon: Icons.trash;
+                title: !RecycleBin.available ? "Only Active Directory keeps deleted objects"
+                    : RecycleBin.loading ? "Reading the deleted objects…"
+                    : RecycleBin.filter != "" ? "No deleted object matches the filter"
+                    : RecycleBin.loaded ? "No deleted objects" : RecycleBin.error != "" ? "Not listed" : "Press Refresh to list them";
+                hint: !RecycleBin.available ? "This server is not an Active Directory domain controller; the Live tab can still restore what it saw deleted." : "";
+            }
+            if RecycleBin.rows.length > 0: HorizontalLayout {
+                padding-left: 48px;
+                padding-right: 10px;
+                spacing: 12px;
+                Text {
+                    horizontal-stretch: 2;
+                    min-width: 120px;
+                    text: "NAME";
+                    font-size: Theme.text-xs;
+                    font-weight: 600;
+                    color: Theme.text-muted;
+                }
+                Text {
+                    horizontal-stretch: 3;
+                    min-width: 120px;
+                    text: "LAST KNOWN PARENT";
+                    font-size: Theme.text-xs;
+                    font-weight: 600;
+                    color: Theme.text-muted;
+                }
+                Text {
+                    width: 170px;
+                    text: "DELETED";
+                    font-size: Theme.text-xs;
+                    font-weight: 600;
+                    color: Theme.text-muted;
+                }
+            }
+            if RecycleBin.rows.length > 0: ListView {
+                vertical-stretch: 1;
+                for r in RecycleBin.rows: DeletedLine {
+                    item: r;
+                    selected: r.dn == RecycleBin.selected;
+                    clicked => { RecycleBin.select(r.dn); }
+                    activated => { RecycleBin.restore-requested(r.dn); }
+                }
+            }
+        }
+    }
+}

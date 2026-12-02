@@ -207,6 +207,15 @@ connection has its own tree, search and entry view. C++23 with the
   typed path. The tree follows adds, deletes and renames with a brief highlight. Stopping
   keeps the cookie: Start again catches up on what changed meanwhile. A lost connection
   is retried after 1, 2, 4… up to 60 s; a refresh-required restarts the sync.
+- **Deleted** (header, Active Directory): the deleted objects under each domain's
+  Deleted Objects container (wellKnownObjects), read with the Show Deleted control: name
+  (the RDN before AD's ` ADEL:<guid>` mangling, or msDS-LastKnownRDN), class, last known
+  parent and deletion date (whenChanged), filtered by text; whether the Recycle Bin
+  optional feature is on (msDS-EnabledFeature on CN=Partitions) says if attributes,
+  memberships and password come back. Restore… undeletes one (MS-ADTS 3.1.1.5.3.7.2: a
+  modify removing isDeleted and replacing distinguishedName; needs the
+  Reanimate-Tombstones right) to its last known parent or another one, and re-adds the
+  group memberships the live feed saw it lose, when it saw the delete.
 - **Schema** (header, "Schema"): object classes, attribute types, matching rules and
   syntaxes from the subschema subentry, filtered by name, OID or description. A class
   shows its superclasses, its MUST and MAY attributes through the SUP chain (with the
@@ -246,6 +255,7 @@ connection has its own tree, search and entry view. C++23 with the
 - `src/tree_filter.*`: the tree filtered to the search results and their ancestors; `src/app_filter.cpp`: its glue
 - `src/nav.*`: back and forward (the history of a tab, capped), bookmarks, the palette's matching and ranking; `src/app_nav.cpp` and `ui/nav.slint`: their glue and UI
 - `src/saved_search.*`: saved searches and the table's columns in profiles.conf; `src/results_table.*`: the results table's cells, locale-aware sort, column choices and export; `src/reports.*`: the reports' filters (bit filters, FILETIME and GeneralizedTime math) and the checks on what they return; `src/session_reports.cpp`: the ppolicy reads; `src/app_table.cpp`, `src/app_reports.cpp`: their glue
+- `src/recycle_bin.*`: AD's deleted objects (unmangled names, Deleted Objects container, Recycle Bin check, the undelete request); `src/session_recycle.cpp`: their reads and the undelete; `src/app_recycle.cpp` and `ui/recycle_bin.slint`: the Deleted page
 - `src/compare.*`: entries keyed by relative DN, values by equality rule, attribute and subtree diffs
 - `src/schema_catalog.*`: the schema browser's model; `src/server_info.*`: root DSE and cn=Monitor, OID names, the server's kind (`detect_server`); `src/session_info.cpp`: their reads
 - `src/connect_params.*`: transport, authentication and TLS choices, validation

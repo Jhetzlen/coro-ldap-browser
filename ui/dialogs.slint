@@ -7,6 +7,7 @@ import { Banner, Button, Card, Checkbox, DialogError, DialogFooter, DialogHeader
 import { MembershipDialog } from "membership.slint";
 import { AccountPasswordDialog } from "account.slint";
 import { DiffLine } from "editing.slint";
+import { RecycleBin } from "recycle_bin.slint";
 
 component ChoiceList inherits Rectangle {
     in property <[Choice]> items;
@@ -595,6 +596,65 @@ component RestoreDialog inherits VerticalLayout {
     }
 }
 
+// Restores an Active Directory deleted object (the Deleted page): undeleted
+// to its last known parent or another one, and the memberships the live feed
+// saw it lose added back.
+component RecycleRestoreDialog inherits VerticalLayout {
+    spacing: 14px;
+    DialogHeader {
+        title: "Restore " + RecycleBin.restore-name;
+        subtitle: Browser.target-dn;
+        icon: Icons.undo;
+    }
+    Text {
+        text: RecycleBin.feature == "on"
+            ? "The Recycle Bin is on: the object comes back with its attributes, group memberships and password."
+            : "The Recycle Bin is not known to be on: the object comes back with the attributes its tombstone kept only.";
+        color: Theme.text-secondary;
+        wrap: word-wrap;
+    }
+    Field {
+        label: "Restore below";
+        error: RecycleBin.restore-original-gone && RecycleBin.restore-parent == RecycleBin.restore-original
+            ? "Its last known parent is deleted too: restore that first, or choose another parent." : "";
+        hint: RecycleBin.restore-dn != "" ? "As " + RecycleBin.restore-dn : "Type the DN of the parent.";
+        HorizontalLayout {
+            spacing: 8px;
+            TextField {
+                horizontal-stretch: 1;
+                mono: true;
+                controlled: true;
+                value: RecycleBin.restore-parent;
+                edited => { RecycleBin.restore-parent-edited(self.text); }
+                accepted => { RecycleBin.restore(); }
+            }
+            Button {
+                text: "Original location";
+                enabled: RecycleBin.restore-parent != RecycleBin.restore-original;
+                clicked => { RecycleBin.restore-parent-edited(RecycleBin.restore-original); }
+            }
+        }
+    }
+    if Browser.restore-groups.length > 0: Text {
+        text: "Also re-add to \{Browser.restore-groups.length} " + (Browser.restore-groups.length == 1 ? "group" : "groups") + " the live feed saw drop it when it was deleted:";
+        font-weight: 600;
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    if Browser.restore-groups.length > 0: ChoiceList {
+        height: min(Browser.restore-groups.length * 42px + 8px, 220px);
+        items: Browser.restore-groups;
+        checks: true;
+        picked(name) => { Browser.restore-group-toggled(name); }
+    }
+    if Browser.dialog-error != "": DialogError { }
+    DialogFooter {
+        action: "Restore";
+        enabled: RecycleBin.restore-dn != "";
+        act => { RecycleBin.restore(); }
+    }
+}
+
 // Pending edits before leaving the entry: apply them, drop them, or stay.
 component UnsavedDialog inherits VerticalLayout {
     spacing: 14px;
@@ -896,7 +956,7 @@ export component Dialogs inherits Rectangle {
     Card {
         x: (parent.width - self.width) / 2;
         y: max(24px, (parent.height - self.height) / 2);
-        width: Browser.dialog == "new-entry" ? 640px : Browser.dialog == "import" ? 720px : Browser.dialog == "export" || Browser.dialog == "membership" ? 600px : 520px;
+        width: Browser.dialog == "new-entry" ? 640px : Browser.dialog == "import" ? 720px : Browser.dialog == "export" || Browser.dialog == "membership" || Browser.dialog == "recycle-restore" ? 600px : 520px;
         height: content.preferred-height;
         drop-shadow-blur: 40px;
         drop-shadow-offset-y: 12px;
@@ -913,6 +973,7 @@ export component Dialogs inherits Rectangle {
             if Browser.dialog == "add-attribute": AddAttributeDialog { }
             if Browser.dialog == "unsaved": UnsavedDialog { }
             if Browser.dialog == "restore": RestoreDialog { }
+            if Browser.dialog == "recycle-restore": RecycleRestoreDialog { }
             if Browser.dialog == "export": ExportDialog { }
             if Browser.dialog == "import": ImportDialog { }
             if Browser.dialog == "membership": MembershipDialog { }

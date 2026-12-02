@@ -472,15 +472,9 @@ void app::restore_entry(const std::shared_ptr<tab> &t)
 		  if (!out.added) {
 			  co_return out;
 		  }
-		  for (const auto &g : groups) {
-			  std::vector<ldap::modify_change> change{ ldap::mod::add(g.attribute, std::vector<std::string>{ g.value }) };
-			  auto done = co_await s->modify(g.group, std::move(change), std::nullopt);
-			  if (done || done.error().code == ldap::errc::attribute_or_value_exists) {
-				  ++out.regrouped;
-			  } else {
-				  out.failures.push_back(std::format("{}: {}", rdn_label(g.group), explain(done.error()).summary));
-			  }
-		  }
+		  auto regroup = co_await s->readd_memberships(groups);
+		  out.regrouped = regroup.added;
+		  out.failures = std::move(regroup.failures);
 		  co_return out;
 	  },
 	  [this, dn](const std::shared_ptr<tab> &t, restored r) {
