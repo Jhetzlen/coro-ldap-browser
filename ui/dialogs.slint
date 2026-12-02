@@ -5,6 +5,7 @@ import { Theme, Icons, Changes } from "theme.slint";
 import { Browser, Clipboard, Choice, ImportRow } from "state.slint";
 import { Banner, Button, Card, Checkbox, DialogError, DialogFooter, DialogHeader, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, Segmented, TextField } from "widgets.slint";
 import { MembershipDialog } from "membership.slint";
+import { BulkEditDialog } from "bulk_edit.slint";
 import { AccountPasswordDialog } from "account.slint";
 import { DiffLine } from "editing.slint";
 
@@ -896,7 +897,7 @@ export component Dialogs inherits Rectangle {
     Card {
         x: (parent.width - self.width) / 2;
         y: max(24px, (parent.height - self.height) / 2);
-        width: Browser.dialog == "new-entry" ? 640px : Browser.dialog == "import" ? 720px : Browser.dialog == "export" || Browser.dialog == "membership" ? 600px : 520px;
+        width: Browser.dialog == "new-entry" || Browser.dialog == "bulk" ? 640px : Browser.dialog == "import" ? 720px : Browser.dialog == "export" || Browser.dialog == "membership" ? 600px : 520px;
         height: content.preferred-height;
         drop-shadow-blur: 40px;
         drop-shadow-offset-y: 12px;
@@ -916,6 +917,7 @@ export component Dialogs inherits Rectangle {
             if Browser.dialog == "export": ExportDialog { }
             if Browser.dialog == "import": ImportDialog { }
             if Browser.dialog == "membership": MembershipDialog { }
+            if Browser.dialog == "bulk": BulkEditDialog { }
         }
     }
 }
