@@ -148,6 +148,16 @@ class app
 	// Reads the groups and members, then shows the plan to confirm.
 	void review_membership(const std::shared_ptr<tab> &t);
 	void run_membership(const std::shared_ptr<tab> &t);
+	// app_bulk.cpp: bulk edit of the search results (bulk_edit.hpp).
+	struct bulk_dialog;
+	void connect_bulk_callbacks();
+	void open_bulk(const std::shared_ptr<tab> &t);
+	void push_bulk_choices();
+	// Reads the entries chosen (and the rest of the search if asked), then previews the plan.
+	void review_bulk(const std::shared_ptr<tab> &t);
+	void export_bulk();
+	// Sends the plan; the dialog's Cancel stops it between requests.
+	void run_bulk(const std::shared_ptr<tab> &t);
 	// app_account.cpp: Active Directory account state, actions and passwords.
 	void connect_account_callbacks();
 	// The selected entry's account state, read when it is an AD account.
@@ -463,6 +473,8 @@ class app
 		int query = 0;
 		std::stop_source stop{};
 	} membership_;
+	// The bulk edit dialog (app_bulk.cpp).
+	std::shared_ptr<bulk_dialog> bulk_{};
 	// The "unsaved" dialog: whose edits, and what to do once they are settled.
 	std::weak_ptr<tab> guarded_{};
 	std::function<void(const std::shared_ptr<tab> &)> after_guard_{};

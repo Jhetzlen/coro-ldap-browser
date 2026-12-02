@@ -6,6 +6,7 @@
 #pragma once
 
 #include "ad_account.hpp"
+#include "bulk_edit.hpp"
 #include "connect_params.hpp"
 #include "directory_schema.hpp"
 #include "edit.hpp"
@@ -319,6 +320,17 @@ class session
 	  -> task<ldap::result<membership_context>>;
 	// The plan's modify requests, one per group, in order, each tried.
 	[[nodiscard]] auto apply_membership(const membership_plan &plan) -> task<std::vector<membership_outcome>>;
+
+	// Bulk edits of search results (session_bulk.cpp): what plan_bulk() needs
+	// for `request` on `dns`, read together (read_entries(); the group through
+	// membership_state()). The plan's modifies, in order, bulk_window() at a
+	// time; once `stop` is requested no further one is sent (not_sent), those
+	// sent are let finish. `progress` gets the count answered.
+	[[nodiscard]] auto bulk_state(bulk_request request, std::vector<std::string> dns)
+	  -> task<ldap::result<bulk_context>>;
+	[[nodiscard]] auto apply_bulk(const bulk_plan &plan,
+	  std::stop_token stop = {},
+	  std::function<void(std::size_t)> progress = {}) -> task<std::vector<bulk_outcome>>;
 
 	// The root DSE, and cn=Monitor's counters when they can be read; with
 	// `opened_root_dse`, the root DSE open() read (no request for it).

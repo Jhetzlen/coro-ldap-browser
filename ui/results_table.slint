@@ -5,6 +5,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
 import { Button, Chip, Icon, IconButton, Segmented, TextField } from "widgets.slint";
 import { Browser, Choice } from "state.slint";
+import { BulkEdit } from "bulk_edit.slint";
 
 // A column after Name: sort 0 none, 1 ascending, 2 descending.
 export struct TableColumn {
@@ -126,6 +127,16 @@ export component ResultsToolbar inherits HorizontalLayout {
                 ResultsTable.picker-opened();
             }
         }
+    }
+    // Bulk edit of the results (bulk_edit.slint).
+    if Browser.results.length > 0 || ResultsTable.rows.length > 0: Button {
+        height: 26px;
+        font-size: Theme.text-sm;
+        kind: "ghost";
+        has-icon: true;
+        icon: Icons.pencil;
+        text: root.narrow ? "" : "Bulk edit…";
+        clicked => { BulkEdit.opened(); }
     }
     Rectangle {
         horizontal-stretch: 1;

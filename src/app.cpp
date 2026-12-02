@@ -181,6 +181,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	connect_info_callbacks();
 	connect_compare_callbacks();
 	connect_membership_callbacks();
+	connect_bulk_callbacks();
 	connect_nav_callbacks();
 	connect_table_callbacks();
 	connect_report_callbacks();
