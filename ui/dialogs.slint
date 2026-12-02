@@ -476,22 +476,27 @@ component PasswordDialog inherits VerticalLayout {
 }
 
 component FileDialog inherits VerticalLayout {
+    // The photo dialog's: what it says, what it does.
+    in property <string> title: "Replace " + Browser.file-attribute;
+    in property <string> hint: "The whole file becomes the value.";
+    in property <string> action: "Use this file";
+    callback chosen();
     spacing: 14px;
     DialogHeader {
-        title: "Replace " + Browser.file-attribute;
+        title: root.title;
         subtitle: Browser.target-dn;
         icon: Icons.upload;
     }
     Field {
         label: "File";
-        hint: "The whole file becomes the value.";
+        hint: root.hint;
         TextField {
             mono: true;
             placeholder: "/home/me/photo.jpg";
             controlled: true;
             value: Browser.file-path;
             edited => { Browser.file-path = self.text; Browser.file-path-changed(); }
-            accepted => { Browser.file-chosen(); }
+            accepted => { root.chosen(); }
         }
     }
     HorizontalLayout {
@@ -520,9 +525,9 @@ component FileDialog inherits VerticalLayout {
     }
     if Browser.dialog-error != "": DialogError { }
     DialogFooter {
-        action: "Use this file";
+        action: root.action;
         enabled: Browser.file-path != "";
-        act => { Browser.file-chosen(); }
+        act => { root.chosen(); }
     }
 }
 
@@ -970,7 +975,15 @@ export component Dialogs inherits Rectangle {
             if Browser.dialog == "delete": DeleteDialog { }
             if Browser.dialog == "password": PasswordDialog { }
             if Browser.dialog == "ad-password": AccountPasswordDialog { }
-            if Browser.dialog == "file": FileDialog { }
+            if Browser.dialog == "file": FileDialog {
+                chosen => { Browser.file-chosen(); }
+            }
+            if Browser.dialog == "photo": FileDialog {
+                title: Browser.photo-present ? "Replace the photo" : "Add a photo";
+                hint: Browser.photo-hint;
+                action: "Use this photo";
+                chosen => { Browser.photo-chosen(); }
+            }
             if Browser.dialog == "add-attribute": AddAttributeDialog { }
             if Browser.dialog == "unsaved": UnsavedDialog { }
             if Browser.dialog == "restore": RestoreDialog { }

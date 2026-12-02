@@ -15,6 +15,7 @@ import { ResultsTable, ResultsTableView, ResultsToolbar } from "results_table.sl
 import { ReportsPage } from "reports.slint";
 import { DeletedPage } from "recycle_bin.slint";
 import { Header } from "header.slint";
+import { PhotoOverlay } from "photo.slint";
 
 // The "Show more" row under a long list of children.
 component MoreItem inherits Rectangle {
@@ -669,6 +670,7 @@ component EntryCard inherits Card {
                     photo: Browser.entry-photo;
                     has-photo: Browser.entry-has-photo;
                 }
+                if Browser.editing && Browser.can-edit && Browser.photo-attribute != "": PhotoOverlay { }
                 Rectangle {
                     x: parent.width - 18px;
                     y: parent.height - 18px;

@@ -51,6 +51,8 @@ add_library(browser_core STATIC
     src/live_feed.cpp
     src/model.cpp
     src/nav.cpp
+    src/photo.cpp
+    src/photo_codec.cpp
     src/profiles.cpp
     src/ranged.cpp
     src/recycle_bin.cpp
@@ -93,6 +95,8 @@ endif()
 if(WIN32)
     target_sources(browser_core PRIVATE src/secret_store_wincred.cpp)
     target_link_libraries(browser_core PRIVATE advapi32 crypt32 ncrypt)
+    # Photos: JPEG encoding through Windows Imaging Component (photo_codec.cpp).
+    target_link_libraries(browser_core PRIVATE windowscodecs ole32)
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1)
@@ -123,7 +127,7 @@ if(BROWSER_BUILD_GUI)
     if(WIN32 AND TARGET slint_cpp AND NOT BUILD_SHARED_LIBS)
         target_link_libraries(slint_cpp INTERFACE imm32)
     endif()
-    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_connect.cpp src/app_reconnect.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/app_filter.cpp src/app_membership.cpp src/app_account.cpp src/app_demo.cpp src/app_nav.cpp src/app_rights.cpp src/app_table.cpp src/app_reports.cpp src/app_recycle.cpp src/app_bulk.cpp src/screenshot.cpp src/win_shell.cpp)
+    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_connect.cpp src/app_reconnect.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/app_filter.cpp src/app_membership.cpp src/app_account.cpp src/app_demo.cpp src/app_nav.cpp src/app_rights.cpp src/app_table.cpp src/app_reports.cpp src/app_recycle.cpp src/app_bulk.cpp src/app_photo.cpp src/screenshot.cpp src/win_shell.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
     target_compile_options(coro-ldap-browser PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
     # Icons and fonts inside the executable: Slint's default loads them at run time from
@@ -176,7 +180,7 @@ if(BROWSER_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(Catch2)
     enable_testing()
-    add_executable(browser_tests tests/runtime_tests.cpp tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp tests/compare_tests.cpp tests/cert_tests.cpp tests/membership_tests.cpp tests/dirsync_server_tests.cpp tests/tree_filter_tests.cpp tests/account_tests.cpp tests/nav_tests.cpp tests/rights_tests.cpp tests/ad_schema_tests.cpp tests/reports_tests.cpp tests/results_table_tests.cpp tests/ranged_tests.cpp tests/ranged_server_tests.cpp tests/recycle_bin_tests.cpp tests/bulk_edit_tests.cpp)
+    add_executable(browser_tests tests/runtime_tests.cpp tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp tests/compare_tests.cpp tests/cert_tests.cpp tests/membership_tests.cpp tests/dirsync_server_tests.cpp tests/tree_filter_tests.cpp tests/account_tests.cpp tests/nav_tests.cpp tests/rights_tests.cpp tests/ad_schema_tests.cpp tests/reports_tests.cpp tests/results_table_tests.cpp tests/ranged_tests.cpp tests/ranged_server_tests.cpp tests/recycle_bin_tests.cpp tests/bulk_edit_tests.cpp tests/photo_tests.cpp)
     target_sources(browser_tests PRIVATE tests/token_groups_tests.cpp tests/token_groups_server_tests.cpp)
     target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain OpenSSL::Crypto)
     target_compile_options(browser_tests PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")

@@ -137,6 +137,13 @@ class app
 	void refresh_and_reveal(const std::shared_ptr<tab> &t, const std::string &parent, const std::string &dn);
 	void narrow_search(tab &t, const std::string &dn);
 
+	// app_photo.cpp: the entry's photo (thumbnailPhoto / jpegPhoto), set or removed in edit mode.
+	void connect_photo_callbacks();
+	// The card's avatar from the pending edits, and the photo actions offered.
+	void push_photo(const tab &t);
+	void pick_photo(const std::shared_ptr<tab> &t);
+	void use_photo(const std::shared_ptr<tab> &t);
+
 	// app_membership.cpp: group membership changes, in edit mode.
 	void connect_membership_callbacks();
 	// "Add to group…" (an entry) or "Add members…" (a group): the picker.
@@ -445,6 +452,10 @@ class app
 	std::vector<std::string> new_rdn_choices_{};
 	std::string file_attribute_{};
 	int file_index_ = -1;
+	// The photo dialog's attribute; the last pending photo shown, decoded once.
+	std::string photo_attribute_{};
+	std::string photo_shown_bytes_{};
+	slint::Image photo_shown_{};
 	std::vector<std::string> delete_list_{};
 	// The dialog's long operation (delete, export, import): its Cancel stops
 	// it between requests; a write already sent is let finish.

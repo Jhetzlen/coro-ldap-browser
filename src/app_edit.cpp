@@ -130,6 +130,7 @@ void app::push_edit(const tab &t)
 		}
 	}
 	b.set_pending(std::make_shared<slint::VectorModel<DiffRow>>(std::move(lines)));
+	push_photo(t);
 	const auto *classes = t.has_current ? t.current.user.find("objectClass") : nullptr;
 	const std::vector<std::string> names =
 	  classes ? std::vector<std::string>(classes->begin(), classes->end()) : std::vector<std::string>{};
