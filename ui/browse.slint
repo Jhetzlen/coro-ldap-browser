@@ -1,7 +1,7 @@
 // The browse page: the navigator (tree and results) and the entry card.
 import { ListView } from "std-widgets.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
-import { Avatar, Banner, Button, Card, Chip, EmptyState, Icon, IconButton, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
+import { Avatar, Banner, Button, Card, Checkbox, Chip, EmptyState, Icon, IconButton, LoadingDot, ProgressBar, SectionTitle, Segmented, TextField } from "widgets.slint";
 import { Browser, Clipboard, TreeRow, AttrRow, ResultRow, GroupRow } from "state.slint";
 import { EditActions, PasswordRefusal, PendingPanel, AttributeEditor } from "editing.slint";
 import { LivePane } from "live.slint";
@@ -818,6 +818,16 @@ component EntryCard inherits Card {
             }
             if Browser.entry-loading || (Browser.groups-loading && root.show-groups): LoadingDot {
                 y: (parent.height - self.height) / 2;
+            }
+            if root.show-groups && !Browser.entry-is-group && Browser.groups-pathable: Checkbox {
+                y: (parent.height - self.height) / 2;
+                text: "Show paths";
+                controlled: true;
+                checked: Browser.groups-paths;
+                toggled => {
+                    Browser.groups-paths = !Browser.groups-paths;
+                    Browser.groups-paths-changed();
+                }
             }
             if root.show-groups: Text {
                 text: Browser.groups-summary;

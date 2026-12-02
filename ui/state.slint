@@ -398,6 +398,11 @@ export global Browser {
     in property <bool> groups-loading;
     in property <string> groups-summary;
     in property <string> groups-note;
+    // Member of on Active Directory: the server's flat listing (tokenGroups),
+    // or the memberOf walk's levels and via when groups-paths is on.
+    in property <bool> groups-pathable;
+    in-out property <bool> groups-paths;
+    callback groups-paths-changed();
     callback entry-view-changed();
     // A deleted entry shown from the live feed's last copy: read only
     in property <bool> entry-deleted;

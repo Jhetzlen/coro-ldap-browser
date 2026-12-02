@@ -276,6 +276,17 @@ class session
 	// uniqueMember / memberUid searches. A level of nesting at a time.
 	[[nodiscard]] auto group_memberships(std::string_view dn, group_limits limits = {})
 	  -> task<ldap::result<group_listing>>;
+	// The same on Active Directory with the nesting resolved by the server
+	// (session_token_groups.cpp): one base read of tokenGroups (security
+	// groups only) and memberOf, then one objectSid search per 100 SIDs under
+	// each root, in flight together; the direct groups no SID named
+	// (distribution groups) read by DN. Flat: no via. group_memberships()
+	// elsewhere, or when tokenGroups is not returned.
+	[[nodiscard]] auto token_memberships(std::string_view dn, group_limits limits = {})
+	  -> task<ldap::result<group_listing>>;
+	// Whether `member` is in `group`, directly or nested, on Active Directory:
+	// one base search of the group, (member:1.2.840.113556.1.4.1941:=member).
+	[[nodiscard]] auto nested_member(std::string_view member, std::string_view group) -> task<ldap::result<bool>>;
 
 	// Group membership changes (session_membership.cpp). The pickers' search:
 	// `text` as the quick search takes it, below every root, only groups
