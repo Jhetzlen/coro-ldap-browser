@@ -73,7 +73,7 @@ auto session::token_memberships(std::string_view dn, group_limits limits) -> tas
 		  if (!hits) {
 			  // No such root, or not readable: its SIDs are left unnamed.
 			  if (hits.error().code == ldap::errc::no_such_object
-				  || hits.error().code.category() == ldap::result_category()) {
+				  || hits.error().code == ldap::errc::insufficient_access_rights) {
 				  co_return ldap::search_result{};
 			  }
 			  co_return std::unexpected(std::move(hits.error()));

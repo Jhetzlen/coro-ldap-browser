@@ -13,6 +13,7 @@
 #include "jhetz/ldap/sasl_ntlm.hpp"
 #include "jhetz/ldap/sasl_scram.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <format>
@@ -530,6 +531,7 @@ auto session::open(connect_params p, std::function<void(std::string)> notice) ->
 			.sort = lists(ldap::sort_request_oid),
 			.vlv = lists(ldap::vlv_request_oid),
 			.effective_rights = lists(effective_rights_oid),
+			.assertion = lists(ldap::assertion_oid),
 		};
 	}
 	if (root != nullptr) {
@@ -874,13 +876,39 @@ auto session::modify(std::string_view dn,
 	}
 	ldap::modify_params request{ .object = std::move(*entry) };
 	request.changes.assign(std::make_move_iterator(changes.begin()), std::make_move_iterator(changes.end()));
-	if (guard) {
+	// Without the Assertion control (Active Directory, Samba), a guard on the
+	// attribute the request replaces with one value becomes a delete of the
+	// value read and an add of the new one: refused (noSuchAttribute) when the
+	// value changed meanwhile, reported as the assertion's failure. Any other
+	// guard is dropped there.
+	bool swapped = false;
+	if (guard && support_.assertion) {
 		request.controls.push_back(ldap::assertion{
 		  .filter = ldap::filters::attr(ldap::attribute_description::unchecked(guard->first)) == guard->second });
+	} else if (guard) {
+		const auto it = std::ranges::find_if(request.changes, [&guard](const ldap::modify_change &c) {
+			return c.operation == ldap::modify_operation::replace && c.modification.values.size() == 1
+				   && text::iequals(c.modification.type, guard->first);
+		});
+		if (it != request.changes.end()) {
+			const std::string value(it->modification.values.front());
+			const auto index = it - request.changes.begin();
+			request.changes[static_cast<std::size_t>(index)] =
+			  ldap::mod::remove(guard->first, std::vector<std::string>{ guard->second });
+			request.changes.insert(request.changes.begin() + index + 1,
+			  ldap::mod::add(guard->first, std::vector<std::string>{ value }));
+			swapped = true;
+		}
 	}
 	auto done = co_await on_lease(
 	  false, [&request](ldap::connection &conn) { return conn.modify(ldap::modify_params(request)); });
 	if (!done) {
+		if (swapped && done.error().code == ldap::errc::no_such_attribute) {
+			auto changed = ldap::make_error(ldap::make_error_code(ldap::errc::assertion_failed),
+			  std::format("modify {}: {} changed since it was read", dn, guard->first));
+			changed.diagnostic_message = done.error().diagnostic_message;
+			co_return std::unexpected(std::move(changed));
+		}
 		co_return std::unexpected(std::move(done.error()));
 	}
 	co_return ldap::result<void>{};

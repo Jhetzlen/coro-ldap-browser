@@ -93,6 +93,7 @@ struct server_support
 	bool sort = false;// RFC 2891
 	bool vlv = false;// draft-ietf-ldapext-ldapv3-vlv-09
 	bool effective_rights = false;// Get Effective Rights (rights.hpp)
+	bool assertion = false;// RFC 4528: not on Active Directory or Samba
 };
 
 // active_directory_capability, ad_lds_capability: server_info.hpp.
@@ -226,7 +227,10 @@ class session
 	// Null when the schema could not be read.
 	[[nodiscard]] auto schema() const noexcept -> const std::shared_ptr<const directory_schema> & { return schema_; }
 
-	// One ModifyRequest, with an assertion control on `guard` when given.
+	// One ModifyRequest, guarded by `guard` (attribute, value as read) when
+	// given: an assertion control, or where the server has none (Active
+	// Directory, Samba) a delete of that value and an add of the new one when
+	// the request replaces that attribute.
 	[[nodiscard]] auto modify(std::string_view dn,
 	  std::vector<ldap::modify_change> changes,
 	  const std::optional<std::pair<std::string, std::string>> &guard) -> task<ldap::result<void>>;

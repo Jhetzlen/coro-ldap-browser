@@ -3,6 +3,7 @@
 // parent or another one, then the memberships the live feed saw lost).
 #include "app.hpp"
 #include "app_detail.hpp"
+#include "text.hpp"
 #include "time_format.hpp"
 #include "values.hpp"
 
@@ -208,10 +209,16 @@ void app::restore_deleted(const std::shared_ptr<tab> &t)
 		  target ? std::string("Choose a parent that is not deleted") : explain(target.error(), true).summary));
 		return;
 	}
+	// Restored elsewhere: the memberships name it by its new DN.
+	const auto original = restore_dn(o, o.last_known_parent);
 	std::vector<lost_membership> groups;
 	for (const auto &[m, chosen] : restore_groups_) {
 		if (chosen) {
 			groups.push_back(m);
+			if (original && !same_dn(*original, *target) && !text::iequals(m.attribute, "memberUid")
+				&& same_dn(m.value, *original)) {
+				groups.back().value = *target;
+			}
 		}
 	}
 	b.set_dialog_busy(true);
