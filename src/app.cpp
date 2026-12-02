@@ -166,6 +166,14 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		}
 		load_groups(t);
 	}));
+	b.on_groups_paths_changed(with_active([this](const auto &t) {
+		// Member of on Active Directory: tokenGroups, or the memberOf walk with its paths.
+		t->groups_paths = ui_->global<Browser>().get_groups_paths();
+		detail::restart(t->groups_stop);
+		t->groups_loading = false;
+		t->groups_for.clear();
+		load_groups(t);
+	}));
 	connect_edit_callbacks();
 	connect_account_callbacks();
 	connect_live_callbacks();
@@ -609,6 +617,8 @@ void app::push_groups(const tab &t)
 	b.set_groups_loading(t.groups_loading);
 	b.set_groups_summary(slint::SharedString(t.groups_summary));
 	b.set_groups_note(slint::SharedString(t.groups_note));
+	b.set_groups_pathable(t.groups_pathable);
+	b.set_groups_paths(t.groups_paths);
 }
 
 void app::load_groups(const std::shared_ptr<tab> &t)
@@ -619,6 +629,7 @@ void app::load_groups(const std::shared_ptr<tab> &t)
 	}
 	const std::string dn = t->selected;
 	const bool group = is_group(t->current.user);
+	const bool paths = t->groups_paths;
 	detail::restart(t->groups_stop);// a listing still running for this entry: read again
 	t->groups_for = dn;
 	t->groups_loading = true;
@@ -628,7 +639,9 @@ void app::load_groups(const std::shared_ptr<tab> &t)
 	push_groups(*t);
 	run(
 	  t,
-	  [dn, group](std::unique_ptr<session> &s) { return group ? s->group_members(dn) : s->group_memberships(dn); },
+	  [dn, group, paths](std::unique_ptr<session> &s) {
+		  return group ? s->group_members(dn) : paths ? s->group_memberships(dn) : s->token_memberships(dn);
+	  },
 	  [this, dn, group](const std::shared_ptr<tab> &t, ldap::result<group_listing> listing) {
 		  if (t->groups_for != dn) {
 			  return;
@@ -659,6 +672,7 @@ void app::load_groups(const std::shared_ptr<tab> &t)
 								? std::format("{} direct · {} nested", listing->direct, listing->nested)
 								: std::format("{} {}", listing->direct, noun);
 		  t->groups_note = listing->note;
+		  t->groups_pathable = t->groups_paths || listing->server_resolved;
 		  push_groups(*t);
 	  },
 	  { .read = true, .stop = t->groups_stop.get_token() });

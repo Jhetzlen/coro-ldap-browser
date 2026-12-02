@@ -54,6 +54,7 @@ struct group_listing
 	std::size_t direct = 0;
 	std::size_t nested = 0;
 	std::string note{};// why the listing is incomplete; empty if complete
+	bool server_resolved = false;// nesting resolved by the server (tokenGroups): no via, no paths
 };
 
 struct group_limits

@@ -2,10 +2,16 @@
 bind, base and subtree searches (equality, presence, AND, OR and NOT filters;
 distinguishedName as an attribute), memberOf kept from member, adds, modifies
 and deletes (a leaf only; refused for an entry whose RDN value starts with
-"Locked"), a busy answer to a search whose base or filter says "Busy", and AD's ranged
+"Locked"), a busy answer to a search whose base or filter says "Busy", tokenGroups
+on a base read that asks for it (the security groups an account is in,
+nesting resolved, its primary group's SID included), LDAP_MATCHING_RULE_IN_CHAIN
+on member and memberOf, a count of searches in the root DSE's fakeSearches
+(the root DSE reads left out), and AD's ranged
 retrieval (MS-ADTS 3.1.1.3.1.3.3) with MaxValRange 1500: a group of 3200
 members comes back as member;range=0-1499 (next to a value-less member for
-"*"), member;range=1500-2999 and member;range=3000-*.
+"*"), member;range=1500-2999 and member;range=3000-*. Deep User is in 13
+groups of OU=Deep that are in 37 more, over 4 levels; User 0002 is in a
+distribution group (itself in another one).
 
     python tests/fake_ranged_ad.py PORT
     BROWSER_TEST_RANGED_HOST=127.0.0.1 BROWSER_TEST_RANGED_PORT=PORT browser_tests "[ranged-server]"
@@ -17,6 +23,11 @@ import sys
 BASE = "DC=corp,DC=example,DC=com"
 MAX_VAL_RANGE = 1500
 BIG = 3200
+IN_CHAIN = "1.2.840.113556.1.4.1941"
+SECURITY_GLOBAL = "-2147483646"
+DISTRIBUTION_GLOBAL = "2"
+DEEP = [13, 13, 12, 12]  # groups per nesting level: 50
+searches = 0
 
 # ---- BER -----------------------------------------------------------------
 
@@ -89,11 +100,15 @@ def build():
         add(user(i), objectClass=["top", "person", "organizationalPerson", "user"], cn=f"User {i:04}",
             sAMAccountName=f"user{i:04}")
     add(f"CN=Everyone,OU=Groups,{BASE}", objectClass=["top", "group"], cn="Everyone", sAMAccountName="Everyone",
-        member=[user(i) for i in range(BIG)])
-    add(f"CN=Few,OU=Groups,{BASE}", objectClass=["top", "group"], cn="Few", member=[user(i) for i in range(3)])
+        member=[user(i) for i in range(BIG)], objectSid=sid(1001), groupType=SECURITY_GLOBAL)
+    add(f"CN=Few,OU=Groups,{BASE}", objectClass=["top", "group"], cn="Few", member=[user(i) for i in range(3)],
+        objectSid=sid(1002), groupType=SECURITY_GLOBAL)
     # Few is in Nested; every user's primary group is Domain Users (RID 513), listed in no member.
-    add(f"CN=Nested,OU=Groups,{BASE}", objectClass=["top", "group"], cn="Nested", member=[f"CN=Few,OU=Groups,{BASE}"])
-    add(f"CN=Domain Users,OU=Groups,{BASE}", objectClass=["top", "group"], cn="Domain Users", objectSid=sid(513))
+    add(f"CN=Nested,OU=Groups,{BASE}", objectClass=["top", "group"], cn="Nested", member=[f"CN=Few,OU=Groups,{BASE}"],
+        objectSid=sid(1003), groupType=SECURITY_GLOBAL)
+    add(f"CN=Domain Users,OU=Groups,{BASE}", objectClass=["top", "group"], cn="Domain Users", objectSid=sid(513),
+        groupType=SECURITY_GLOBAL)
+    build_deep()
     for i in range(3):
         _, attrs = entries[user(i).lower()]
         attrs["objectSid"] = [sid(1100 + i)]
@@ -101,6 +116,74 @@ def build():
     for _, (dn, attrs) in list(entries.items()):
         for m in attrs.get("member", []):
             entries[m.lower()][1].setdefault("memberOf", []).append(dn)
+
+
+def deep_group(level, i):
+    return f"CN=Tier {level}-{i:02},OU=Deep,{BASE}"
+
+
+def build_deep():
+    """Deep User: directly in the 13 groups of level 0, each level's groups in
+    the next level's (two parents each, so some are reached twice), 50 in all.
+    User 0002 is in a distribution group, which is in another one."""
+    add(f"OU=Deep,{BASE}", objectClass=["top", "organizationalUnit"], ou="Deep")
+    user_dn = f"CN=Deep User,OU=Deep,{BASE}"
+    add(user_dn, objectClass=["top", "person", "organizationalPerson", "user"], cn="Deep User",
+        objectSid=sid(1500), primaryGroupID="513")
+    rid = 2000
+    for level, count in enumerate(DEEP):
+        for i in range(count):
+            if level == 0:
+                members = [user_dn]
+            else:
+                below = DEEP[level - 1]
+                members = sorted({deep_group(level - 1, i % below), deep_group(level - 1, (i + 1) % below)})
+            add(deep_group(level, i), objectClass=["top", "group"], cn=f"Tier {level}-{i:02}", member=members,
+                objectSid=sid(rid), groupType=SECURITY_GLOBAL)
+            rid += 1
+    add(f"CN=Deep Mail,OU=Deep,{BASE}", objectClass=["top", "group"], cn="Deep Mail", member=[user(2)],
+        objectSid=sid(rid), groupType=DISTRIBUTION_GLOBAL)
+    add(f"CN=Deep Mail All,OU=Deep,{BASE}", objectClass=["top", "group"], cn="Deep Mail All",
+        member=[f"CN=Deep Mail,OU=Deep,{BASE}"], objectSid=sid(rid + 1), groupType=DISTRIBUTION_GLOBAL)
+
+
+def security(attrs):
+    return any(int(t) < 0 for t in attrs.get("groupType", []))
+
+
+def token_groups(attrs):
+    """The SIDs of the security groups an account is in, nested ones included, and its primary group's."""
+    out, seen = [], set()
+    frontier = list(attrs.get("memberOf", []))
+    while frontier:
+        dn = frontier.pop(0)
+        if dn.lower() in seen or dn.lower() not in entries:
+            continue
+        seen.add(dn.lower())
+        group = entries[dn.lower()][1]
+        if not security(group):
+            continue  # nor what a distribution group is in
+        out.extend(group.get("objectSid", []))
+        frontier.extend(group.get("memberOf", []))
+    if attrs.get("primaryGroupID") and attrs.get("objectSid"):
+        primary = attrs["objectSid"][0][:-4] + int(attrs["primaryGroupID"][0]).to_bytes(4, "little")
+        if primary not in out:
+            out.append(primary)
+    return out
+
+
+def in_chain(attrs, name, target):
+    """`target` (lower case) among the DNs `name` leads to, followed transitively."""
+    seen, frontier = set(), list(attrs.get(name, []))
+    while frontier:
+        dn = frontier.pop(0).lower()
+        if dn == target:
+            return True
+        if dn in seen or dn not in entries:
+            continue
+        seen.add(dn)
+        frontier.extend(entries[dn][1].get(name, []))
+    return False
 
 
 def sid(rid):
@@ -112,7 +195,7 @@ def sid(rid):
 def root_dse():
     return {"namingContexts": [BASE], "defaultNamingContext": [BASE], "supportedLDAPVersion": ["3"],
             "supportedCapabilities": ["1.2.840.113556.1.4.800"], "vendorName": ["fake_ranged_ad.py"],
-            "objectClass": ["top"]}
+            "objectClass": ["top"], "fakeSearches": [str(searches)]}
 
 
 RANGE = re.compile(r"^(.*);range=(\d+)-(\d+|\*)$", re.IGNORECASE)
@@ -180,6 +263,14 @@ def matches(tag, content, dn, attrs):
         values = [dn] if name == "distinguishedname" else \
             [v for k, vs in attrs.items() if k.lower() == name for v in vs]
         return any(as_bytes(v) == value.lower() if isinstance(v, str) else v == value for v in values)
+    if tag == 0xA9:
+        parts = {t: c for t, c in children(content)}
+        rule = parts.get(0x81, b"").decode()
+        name = parts.get(0x82, b"").decode()
+        value = parts.get(0x83, b"").decode().lower()
+        if rule == IN_CHAIN and name.lower() in ("member", "memberof"):
+            key = "member" if name.lower() == "member" else "memberOf"
+            return in_chain(attrs, key, value)
     return True
 
 
@@ -193,6 +284,8 @@ def search(mid, op):
         return [done(mid, 0x65, 51, "00002024: SvcErr: DSID-02080490, problem 5001 (BUSY)")]
     if base == "" and scope == 0:
         return [entry_msg(mid, "", root_dse(), wanted), done(mid, 0x65)]
+    global searches
+    searches += 1
     low = base.lower()
     if low not in entries:
         return [done(mid, 0x65, 32, "0000208D: NameErr: DSID-03100241, problem 2001 (NO_OBJECT)")]
@@ -201,6 +294,8 @@ def search(mid, op):
     for k, (dn, attrs) in entries.items():
         if ((scope == 0 and k == low) or (scope == 1 and k.split(",", 1)[-1] == low) or
                 (scope == 2 and (k == low or k.endswith("," + low)))) and matches(tag, content, dn, attrs):
+            if scope == 0 and "tokengroups" in (w.lower() for w in wanted) and "objectSid" in attrs:
+                attrs = dict(attrs, tokenGroups=token_groups(attrs))
             out.append(entry_msg(mid, dn, attrs, wanted))
     return out + [done(mid, 0x65)]
 

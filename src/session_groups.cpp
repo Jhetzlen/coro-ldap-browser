@@ -5,12 +5,10 @@
 #include "session.hpp"
 
 #include "fan_out.hpp"
+#include "token_groups.hpp"
 
-#include "jhetz/ldap/ad/sid.hpp"
 #include "jhetz/ldap/filter.hpp"
 
-#include <charconv>
-#include <cstdint>
 #include <format>
 #include <unordered_map>
 #include <unordered_set>
@@ -48,26 +46,6 @@ namespace {
 			++slashes;
 		}
 		return slashes % 2 == 0;
-	}
-
-	// The primary group's SID: the domain's (the user's, its RID dropped) and
-	// primaryGroupID. Empty unless both are there.
-	auto primary_group_sid(const ldap::entry &e) -> std::string
-	{
-		const auto sid = first_of(e, "objectSid");
-		const auto rid = first_of(e, "primaryGroupID");
-		std::uint32_t id = 0;
-		if (!sid || !rid || std::from_chars(rid->data(), rid->data() + rid->size(), id).ec != std::errc{}) {
-			return {};
-		}
-		auto user = ldap::ad::sid::from_binary(*sid);
-		if (!user || user->sub_authorities().empty()) {
-			return {};
-		}
-		std::vector<std::uint32_t> subs(user->sub_authorities().begin(), user->sub_authorities().end());
-		subs.back() = id;
-		auto group = ldap::ad::sid::make(user->identifier_authority(), subs);
-		return group ? group->to_binary() : std::string();
 	}
 
 	struct dn_chunk
@@ -358,8 +336,8 @@ auto session::group_memberships(std::string_view dn, group_limits limits)
 		std::unordered_map<std::string, group_ref> refs;
 		if (ad) {
 			// The primary group (Domain Users, usually) is not in memberOf.
-			if (const auto sid = primary_group_sid(self); !sid.empty()) {
-				auto primary = co_await find_groups(ldap::filters::attr("objectSid") == sid);
+			if (const auto sid = primary_group_sid(self)) {
+				auto primary = co_await find_groups(ldap::filters::attr("objectSid") == sid->to_binary());
 				if (!primary) {
 					co_return std::unexpected(std::move(primary.error()));
 				}

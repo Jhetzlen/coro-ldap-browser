@@ -331,6 +331,11 @@ struct app::tab
 	bool groups_loading = false;
 	std::string groups_summary{};
 	std::string groups_note{};
+	// Member of on Active Directory: tokenGroups (flat) unless the paths are
+	// asked for (the memberOf walk, levels and via); pathable once the server
+	// has resolved a listing.
+	bool groups_paths = false;
+	bool groups_pathable = false;
 	std::shared_ptr<slint::VectorModel<GroupRow>> group_model = std::make_shared<slint::VectorModel<GroupRow>>();
 
 	// The schema and server pages
