@@ -13,6 +13,7 @@ import { Nav, StarButton } from "nav.slint";
 import { Rights, RightsBadge, RightsRefusal } from "rights.slint";
 import { ResultsTable, ResultsTableView, ResultsToolbar } from "results_table.slint";
 import { ReportsPage } from "reports.slint";
+import { DeletedPage } from "recycle_bin.slint";
 import { Header } from "header.slint";
 
 // The "Show more" row under a long list of children.
@@ -1022,6 +1023,9 @@ export component BrowsePage inherits Rectangle {
             vertical-stretch: 1;
         }
         if Browser.view == 4: ReportsPage {
+            vertical-stretch: 1;
+        }
+        if Browser.view == 5: DeletedPage {
             vertical-stretch: 1;
         }
         if Browser.view == 0: HorizontalLayout {

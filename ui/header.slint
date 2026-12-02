@@ -187,7 +187,7 @@ export component Header inherits Rectangle {
     // spacing (narrow), so the header never overflows.
     in property <bool> compact;
     in property <bool> narrow;
-    property <[string]> views: ["Browse", "Schema", "Server", "Compare", "Reports"];
+    property <[string]> views: ["Browse", "Schema", "Server", "Compare", "Reports", "Deleted"];
     background: Theme.surface;
     if Browser.editing: Rectangle {
         y: 0px;
