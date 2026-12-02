@@ -1,0 +1,62 @@
+// The entry's photo in edit mode: over the card's avatar, a click picks a new
+// one (thumbnailPhoto or jpegPhoto, app_photo.cpp), the top corner button removes it.
+import { Theme, Icons } from "theme.slint";
+import { Icon } from "widgets.slint";
+import { Browser } from "state.slint";
+
+export component PhotoOverlay inherits Rectangle {
+    in property <length> radius: 18px;
+    border-radius: root.radius;
+    background: area.has-hover ? #00000066 : #00000000;
+    animate background { duration: 100ms; }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Browser.photo-pick(); }
+    }
+    if area.has-hover: Icon {
+        width: 20px;
+        height: 20px;
+        source: Icons.upload;
+        tint: #ffffff;
+    }
+    Tooltip {
+        text: @markdown("\{Browser.photo-present ? "Replace the photo" : "Add a photo"} (\{Browser.photo-attribute})");
+    }
+    // Says the avatar takes a photo, without hovering it.
+    Rectangle {
+        x: -4px;
+        y: parent.height - 18px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        Icon {
+            width: 12px;
+            height: 12px;
+            source: Icons.picture;
+            tint: area.has-hover ? Theme.accent : Theme.text-secondary;
+        }
+    }
+    if Browser.photo-present: Rectangle {
+        x: -4px;
+        y: -4px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: remove-area.has-hover ? Theme.danger-soft : Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        remove-area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { Browser.photo-removed(); }
+        }
+        Icon {
+            width: 12px;
+            height: 12px;
+            source: Icons.close;
+            tint: remove-area.has-hover ? Theme.danger : Theme.text-secondary;
+        }
+    }
+}

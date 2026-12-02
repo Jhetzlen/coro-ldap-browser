@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "app_detail.hpp"
 #include "fan_out.hpp"
+#include "photo.hpp"
 #include "text.hpp"
 #include "values.hpp"
 
@@ -167,6 +168,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		load_groups(t);
 	}));
 	connect_edit_callbacks();
+	connect_photo_callbacks();
 	connect_account_callbacks();
 	connect_live_callbacks();
 	connect_io_callbacks();
@@ -573,8 +575,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  t->entry_slot = avatar_slot(t->entry_title);
 		  t->entry_kind_ = kind_of(e->user.find("objectClass"));
 		  t->entry_has_photo = false;
-		  if (const auto *photo = e->user.find("jpegPhoto"); photo != nullptr && !photo->empty()) {
-			  const auto &bytes = photo->front();
+		  if (const auto bytes = photo_value(e->user); !bytes.empty()) {
 			  t->entry_photo = slint::Image::load_from_data(
 				std::span(reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size()));
 			  t->entry_has_photo = t->entry_photo.size().width > 0;

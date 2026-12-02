@@ -425,7 +425,7 @@ export global Browser {
     callback discard();
     callback reload-entry();
 
-    // Dialogs: "", "new-entry", "rename", "move", "delete", "password", "file", "add-attribute",
+    // Dialogs: "", "new-entry", "rename", "move", "delete", "password", "file", "photo", "add-attribute",
     // "unsaved" (pending edits before leaving the entry: Apply / Discard / Cancel), "export", "import",
     // "restore" (a deleted entry re-added from its copy)
     in property <string> dialog;
@@ -452,6 +452,15 @@ export global Browser {
     in property <string> file-info;
     callback file-path-changed();
     callback file-chosen();
+    // The entry's photo in edit mode (app_photo.cpp): the attribute a new one
+    // goes to ("" none: no photo can be set), whether one is set, the "photo"
+    // dialog's hint (the file dialog's fields otherwise).
+    in property <string> photo-attribute;
+    in property <bool> photo-present;
+    in property <string> photo-hint;
+    callback photo-pick();
+    callback photo-chosen();
+    callback photo-removed();
 
     // new-entry
     in-out property <int> new-template;// person, group, unit, custom
