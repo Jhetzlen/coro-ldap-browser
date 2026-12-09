@@ -13,7 +13,7 @@ option(BROWSER_BUILD_GUI "Build the Slint GUI" ON)
 include(FetchContent)
 
 # coro-ldap 0.4, an external library: an installed copy (find_package), else the
-# v0.4.0 release fetched from GitHub. To build against a local checkout instead,
+# v0.4.1 release fetched from GitHub. To build against a local checkout instead,
 # set FetchContent's own override: -DFETCHCONTENT_SOURCE_DIR_CORO_LDAP=<path>.
 if(NOT FETCHCONTENT_SOURCE_DIR_CORO_LDAP)
     find_package(jhetz_ldap 0.4 CONFIG QUIET COMPONENTS net ad OPTIONAL_COMPONENTS gssapi)
@@ -27,7 +27,7 @@ else()
     set(JHETZ_LDAP_INSTALL OFF)
     FetchContent_Declare(coro_ldap
         GIT_REPOSITORY https://github.com/Jhetzlen/coro-ldap.git
-        GIT_TAG v0.4.0
+        GIT_TAG v0.4.1
         EXCLUDE_FROM_ALL
         SYSTEM
     )
