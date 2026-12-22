@@ -3,12 +3,16 @@
 // From the subschema subentry's texts; no I/O.
 #pragma once
 
-#include "search.hpp"
+#include "model.hpp"
 
+#include "jhetz/ldap/schema.hpp"
+
+#include <cstdint>
+#include <memory_resource>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 namespace browser {
@@ -45,12 +49,15 @@ struct schema_details
 class schema_catalog
 {
   public:
-	[[nodiscard]] static auto parse(std::span<const std::string> attribute_types,
-	  std::span<const std::string> object_classes,
-	  std::span<const std::string> matching_rules = {},
-	  std::span<const std::string> syntaxes = {}) -> schema_catalog;
+	[[nodiscard]] static auto parse(std::span<const std::pmr::string> attribute_types,
+	  std::span<const std::pmr::string> object_classes,
+	  std::span<const std::pmr::string> matching_rules = {},
+	  std::span<const std::pmr::string> syntaxes = {}) -> schema_catalog;
 
-	[[nodiscard]] auto empty() const noexcept -> bool { return classes_.empty() && attributes_.empty(); }
+	[[nodiscard]] auto empty() const noexcept -> bool
+	{
+		return schema_.object_class_count() == 0 && schema_.attribute_count() == 0;
+	}
 	[[nodiscard]] auto count(schema_kind kind) const noexcept -> std::size_t;
 
 	// The definitions of `kind` whose name, OID or description contains
@@ -60,30 +67,21 @@ class schema_catalog
 	[[nodiscard]] auto details(schema_kind kind, std::string_view name) const -> std::optional<schema_details>;
 
 	// The SUP chain from `name` up (itself first); cycle-safe.
-	[[nodiscard]] auto class_chain(std::string_view name) const -> std::vector<const schema_class *>;
-	[[nodiscard]] auto attribute_chain(std::string_view name) const -> std::vector<const schema_attribute *>;
-
-	[[nodiscard]] auto find_class(std::string_view name) const -> const schema_class *;
-	[[nodiscard]] auto find_attribute(std::string_view name) const -> const schema_attribute *;
+	[[nodiscard]] auto class_chain(std::string_view name) const -> std::vector<const ldap::object_class_description *>;
+	[[nodiscard]] auto attribute_chain(std::string_view name) const -> std::vector<const ldap::attribute_type *>;
 
   private:
-	[[nodiscard]] auto class_details(const schema_class &c) const -> schema_details;
-	[[nodiscard]] auto attribute_details(const schema_attribute &a) const -> schema_details;
+	[[nodiscard]] auto class_details(const ldap::object_class_description &c) const -> schema_details;
+	[[nodiscard]] auto attribute_details(const ldap::attribute_type &a) const -> schema_details;
 	[[nodiscard]] auto rule_name(std::string_view oid_or_name) const -> std::string;
 	[[nodiscard]] auto syntax_name(std::string_view oid) const -> std::string;
 
-	std::vector<schema_class> classes_{};
-	std::vector<schema_attribute> attributes_{};
-	std::vector<schema_rule> rules_{};
-	std::vector<schema_rule> syntaxes_{};
+	ldap::server_schema schema_{};
+	// The server's texts, for schema_details::definition.
 	std::vector<std::string> class_texts_{};
 	std::vector<std::string> attribute_texts_{};
 	std::vector<std::string> rule_texts_{};
 	std::vector<std::string> syntax_texts_{};
-	std::unordered_map<std::string, std::size_t> class_index_{};// lower-case name or OID
-	std::unordered_map<std::string, std::size_t> attribute_index_{};
-	std::unordered_map<std::string, std::size_t> rule_index_{};
-	std::unordered_map<std::string, std::size_t> syntax_index_{};
 };
 
 }// namespace browser

@@ -29,15 +29,15 @@ auto entry(std::string dn,
 	return e;
 }
 
-const auto schema = directory_schema::parse(
-  std::vector<std::string>{
+const auto schema = directory_schema(ldap::server_schema::parse(
+  std::vector<std::pmr::string>{
 	"( 2.5.4.3 NAME ( 'cn' 'commonName' ) EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )",
 	"( 2.5.4.31 NAME 'member' EQUALITY distinguishedNameMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.12 )",
 	"( 0.9.2342.19200300.100.1.1 NAME 'uid' EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )",
 	"( 2.5.4.20 NAME 'telephoneNumber' EQUALITY telephoneNumberMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.50 )",
 	"( 2.5.4.13 NAME 'description' EQUALITY caseExactMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )",
   },
-  std::vector<std::string>{});
+  {}));
 
 auto compared(const ldap::entry &e, std::string_view base, const std::set<std::string> &ignored = {}) -> compared_entry
 {

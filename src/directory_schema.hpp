@@ -3,14 +3,14 @@
 // rules), whether one is single-valued, binary, and a hint of its syntax.
 #pragma once
 
-#include "search.hpp"
+#include "model.hpp"
 
 #include "jhetz/ldap/schema.hpp"
 
 #include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace browser {
@@ -24,15 +24,17 @@ struct allowed_attributes
 class directory_schema
 {
   public:
-	// The subschema's attributeTypes, objectClasses and dITContentRules
-	// (Active Directory names each class's auxiliary classes in the latter).
-	[[nodiscard]] static auto parse(std::span<const std::string> attribute_types,
-	  std::span<const std::string> object_classes,
-	  std::span<const std::string> dit_content_rules = {}) -> directory_schema;
+	explicit directory_schema(ldap::server_schema schema) : schema_(std::move(schema)) {}
 
-	[[nodiscard]] auto empty() const noexcept -> bool { return attributes_.empty(); }
-	[[nodiscard]] auto attribute(std::string_view name) const -> const schema_attribute *;
-	[[nodiscard]] auto object_class(std::string_view name) const -> const ldap::object_class_description *;
+	[[nodiscard]] auto empty() const noexcept -> bool { return schema_.attribute_count() == 0; }
+	[[nodiscard]] auto attribute(std::string_view name) const -> const ldap::attribute_type *
+	{
+		return schema_.find_attribute(name);
+	}
+	[[nodiscard]] auto object_class(std::string_view name) const -> const ldap::object_class_description *
+	{
+		return schema_.find_object_class(name);
+	}
 	// The attribute's first NAME, or `name` itself when unknown.
 	[[nodiscard]] auto canonical(std::string_view name) const -> std::string;
 	// Every attribute type's first NAME, as defined (obsolete ones left out).
@@ -60,14 +62,7 @@ class directory_schema
 	[[nodiscard]] auto classes_of(ldap::object_class_kind kind) const -> std::vector<std::string>;
 
   private:
-	[[nodiscard]] auto inherited(std::string_view attribute, std::string schema_attribute::*field) const -> std::string;
-
-	std::vector<schema_attribute> attributes_{};
-	std::vector<ldap::object_class_description> classes_{};
-	std::unordered_map<std::string, std::size_t> attribute_index_{};// lower-case name or OID
-	std::unordered_map<std::string, std::size_t> class_index_{};
-	std::vector<ldap::dit_content_rule> rules_{};
-	std::unordered_map<std::string, std::size_t> rule_index_{};// lower-case structural class OID
+	ldap::server_schema schema_{};
 };
 
 }// namespace browser

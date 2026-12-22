@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <array>
 #include <format>
-#include <unordered_map>
 #include <unordered_set>
 
 namespace browser {
@@ -18,36 +17,6 @@ namespace browser {
 namespace {
 
 	auto is_space(char c) noexcept -> bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
-
-	// RFC 4512 descriptions as tokens: "(", ")", quoted strings (quotes
-	// dropped) and bare words.
-	auto tokenize(std::string_view text) -> std::vector<std::string>
-	{
-		std::vector<std::string> out;
-		std::size_t i = 0;
-		while (i < text.size()) {
-			const char c = text[i];
-			if (is_space(c)) {
-				++i;
-			} else if (c == '(' || c == ')') {
-				out.emplace_back(1, c);
-				++i;
-			} else if (c == '\'') {
-				const auto end = text.find('\'', i + 1);
-				const auto stop = end == std::string_view::npos ? text.size() : end;
-				out.emplace_back(text.substr(i + 1, stop - i - 1));
-				i = stop + 1;
-			} else {
-				std::size_t j = i;
-				while (j < text.size() && !is_space(text[j]) && text[j] != '(' && text[j] != ')') {
-					++j;
-				}
-				out.emplace_back(text.substr(i, j - i));
-				i = j;
-			}
-		}
-		return out;
-	}
 
 	// Code points of `s` after simple case folding, with the byte offset of
 	// each and one past the last.
@@ -163,177 +132,18 @@ auto build_quick_filter(std::string_view text,
 	return all + ')';
 }
 
-namespace {
-
-	// The fields of one RFC 4512 description, after its OID: each keyword
-	// with its value or parenthesized list ("$" dropped).
-	struct description
-	{
-		std::string oid{};
-		std::vector<std::pair<std::string, std::vector<std::string>>> fields{};
-
-		[[nodiscard]] auto has(std::string_view key) const -> bool
-		{
-			return std::ranges::any_of(fields, [key](const auto &f) { return f.first == key; });
-		}
-		[[nodiscard]] auto list(std::string_view key) const -> std::vector<std::string>
-		{
-			const auto it = std::ranges::find_if(fields, [key](const auto &f) { return f.first == key; });
-			return it == fields.end() ? std::vector<std::string>{} : it->second;
-		}
-		[[nodiscard]] auto one(std::string_view key) const -> std::string
-		{
-			auto v = list(key);
-			return v.empty() ? std::string() : v.front();
-		}
-	};
-
-	// Keywords that take no value.
-	constexpr std::array<std::string_view, 7> flags{
-		"OBSOLETE",
-		"SINGLE-VALUE",
-		"COLLECTIVE",
-		"NO-USER-MODIFICATION",
-		"STRUCTURAL",
-		"AUXILIARY",
-		"ABSTRACT",
-	};
-
-	auto describe(std::string_view text) -> std::optional<description>
-	{
-		const auto tokens = tokenize(text);
-		if (tokens.size() < 3 || tokens.front() != "(") {
-			return std::nullopt;
-		}
-		description d{ .oid = tokens[1] };
-		std::size_t i = 2;
-		while (i < tokens.size() && tokens[i] != ")") {
-			std::string key = tokens[i++];
-			std::vector<std::string> values;
-			if (std::ranges::find(flags, key) == flags.end() && i < tokens.size() && tokens[i] != ")") {
-				if (tokens[i] != "(") {
-					values.push_back(tokens[i++]);
-				} else {
-					++i;
-					while (i < tokens.size() && tokens[i] != ")") {
-						if (tokens[i] != "$") {
-							values.push_back(tokens[i]);
-						}
-						++i;
-					}
-					++i;
-				}
-			}
-			d.fields.emplace_back(std::move(key), std::move(values));
-		}
-		return d;
-	}
-
-}// namespace
-
-auto parse_schema_attribute(std::string_view text) -> std::optional<schema_attribute>
+auto searchable_attributes(const ldap::server_schema &schema, std::size_t limit) -> std::vector<std::string>
 {
-	const auto d = describe(text);
-	if (!d) {
-		return std::nullopt;
-	}
-	schema_attribute a{
-		.oid = d->oid,
-		.names = d->list("NAME"),
-		.sup = d->one("SUP"),
-		.syntax = d->one("SYNTAX"),
-		.substr = d->one("SUBSTR"),
-		.equality = d->one("EQUALITY"),
-		.single_value = d->has("SINGLE-VALUE"),
-		.obsolete = d->has("OBSOLETE"),
-		.no_user_modification = d->has("NO-USER-MODIFICATION"),
-		.desc = d->one("DESC"),
-		.ordering = d->one("ORDERING"),
-		.usage = d->one("USAGE"),
-		.collective = d->has("COLLECTIVE"),
-	};
-	a.syntax = a.syntax.substr(0, a.syntax.find('{'));
-	a.user_application = a.usage.empty() || a.usage == "userApplications";
-	return a;
-}
-
-auto parse_schema_class(std::string_view text) -> std::optional<schema_class>
-{
-	const auto d = describe(text);
-	if (!d) {
-		return std::nullopt;
-	}
-	std::string kind = "STRUCTURAL";
-	for (const auto *k : { "AUXILIARY", "ABSTRACT" }) {
-		if (d->has(k)) {
-			kind = k;
-		}
-	}
-	return schema_class{
-		.oid = d->oid,
-		.names = d->list("NAME"),
-		.desc = d->one("DESC"),
-		.obsolete = d->has("OBSOLETE"),
-		.sup = d->list("SUP"),
-		.kind = std::move(kind),
-		.must = d->list("MUST"),
-		.may = d->list("MAY"),
-	};
-}
-
-auto parse_schema_rule(std::string_view text) -> std::optional<schema_rule>
-{
-	const auto d = describe(text);
-	if (!d) {
-		return std::nullopt;
-	}
-	auto syntax = d->one("SYNTAX");
-	return schema_rule{
-		.oid = d->oid,
-		.names = d->list("NAME"),
-		.desc = d->one("DESC"),
-		.syntax = syntax.substr(0, syntax.find('{')),
-		.obsolete = d->has("OBSOLETE"),
-	};
-}
-
-auto searchable_attributes(std::span<const std::string> attribute_types, std::size_t limit) -> std::vector<std::string>
-{
-	std::vector<schema_attribute> all;
-	std::unordered_map<std::string, std::size_t> index;
-	for (const auto &text : attribute_types) {
-		auto a = parse_schema_attribute(text);
-		if (!a) {
-			continue;
-		}
-		const std::size_t n = all.size();
-		index.emplace(text::ascii_lower(a->oid), n);
-		for (const auto &name : a->names) {
-			index.emplace(text::ascii_lower(name), n);
-		}
-		all.push_back(std::move(*a));
-	}
-	// A field, from the type or the nearest supertype that sets it.
-	const auto inherited = [&](const schema_attribute &a, std::string schema_attribute::*field) -> std::string {
-		const schema_attribute *at = &a;
-		for (int depth = 0; at != nullptr && depth < 16; ++depth) {
-			if (!(at->*field).empty()) {
-				return at->*field;
-			}
-			const auto sup = index.find(text::ascii_lower(at->sup));
-			at = at->sup.empty() || sup == index.end() ? nullptr : &all[sup->second];
-		}
-		return {};
-	};
 	std::vector<std::string> picked;
 	std::unordered_set<std::string> seen;
-	for (const auto &a : all) {
-		if (a.names.empty() || a.obsolete || a.no_user_modification || !a.user_application) {
+	for (const auto &a : schema.attributes()) {
+		if (a.names.empty() || a.obsolete || a.no_user_modification
+			|| a.usage != ldap::attribute_usage::user_applications) {
 			continue;
 		}
-		const std::string syntax = inherited(a, &schema_attribute::syntax);
-		if (inherited(a, &schema_attribute::substr).empty()
-			|| std::ranges::find(text_syntaxes, syntax) == text_syntaxes.end()) {
+		const auto *syntax = schema.syntax_of(a);
+		if (schema.substr_of(a) == nullptr || syntax == nullptr
+			|| std::ranges::find(text_syntaxes, *syntax) == text_syntaxes.end()) {
 			continue;
 		}
 		if (seen.insert(text::ascii_lower(a.oid)).second) {

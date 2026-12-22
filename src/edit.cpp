@@ -103,7 +103,7 @@ auto entry_edit::editable(std::string_view attribute) const -> bool
 		return false;
 	}
 	const auto *a = schema_ ? schema_->attribute(attribute) : nullptr;
-	return a == nullptr || (!a->no_user_modification && a->user_application);
+	return a == nullptr || (!a->no_user_modification && a->usage == ldap::attribute_usage::user_applications);
 }
 
 auto entry_edit::locked(std::string_view attribute) const -> bool
@@ -172,7 +172,8 @@ auto entry_edit::addable() const -> std::vector<std::string>
 		}
 		const bool refused = !writable.contains(key) && (refuse_unlisted || read_only.contains(key));
 		const auto *a = schema_ ? schema_->attribute(name) : nullptr;
-		const bool user_writable = a == nullptr || (!a->no_user_modification && a->user_application);
+		const bool user_writable =
+		  a == nullptr || (!a->no_user_modification && a->usage == ldap::attribute_usage::user_applications);
 		if (!refused && user_writable && key != "userpassword" && key != "authpassword") {
 			out.push_back(schema_ ? schema_->canonical(name) : name);
 		}
@@ -438,7 +439,8 @@ auto restore_attributes(const ldap::entry &copy, const directory_schema *schema)
 			continue;
 		}
 		const auto *type = schema != nullptr ? schema->attribute(a.type.text()) : nullptr;
-		if (type != nullptr && (type->no_user_modification || !type->user_application)) {
+		if (type != nullptr
+			&& (type->no_user_modification || type->usage != ldap::attribute_usage::user_applications)) {
 			continue;
 		}
 		fields.push_back({ .name = std::string(a.type.text()), .values = { a.values.begin(), a.values.end() } });

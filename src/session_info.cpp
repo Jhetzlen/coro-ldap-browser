@@ -93,11 +93,12 @@ auto session::read_schema() -> task<ldap::result<schema_catalog>>
 	if (schema->entries.empty()) {
 		co_return ldap::fail(ldap::errc::no_such_object, std::format("\"{}\" was not returned", subentry.front()));
 	}
-	const auto &e = schema->entries.front();
-	co_return schema_catalog::parse(values_of(e, "attributeTypes"),
-	  values_of(e, "objectClasses"),
-	  values_of(e, "matchingRules"),
-	  values_of(e, "ldapSyntaxes"));
+	const auto texts = [&e = schema->entries.front()](std::string_view type) -> std::span<const std::pmr::string> {
+		const auto *v = e.find(type);
+		return v == nullptr ? std::span<const std::pmr::string>{} : *v;
+	};
+	co_return schema_catalog::parse(
+	  texts("attributeTypes"), texts("objectClasses"), texts("matchingRules"), texts("ldapSyntaxes"));
 }
 
 }// namespace browser

@@ -57,58 +57,18 @@ namespace {
 		return it == std::end(syntaxes) ? nullptr : &*it;
 	}
 
-	auto base_name(std::string_view description) -> std::string_view
+	using inherited_field = auto (ldap::server_schema::*)(const ldap::attribute_type &) const noexcept
+	  -> const std::string *;
+
+	// The attribute's field, through SUP; empty when unknown or not set.
+	auto inherited(const ldap::server_schema &schema, std::string_view name, inherited_field field) -> std::string
 	{
-		return description.substr(0, description.find(';'));
+		const auto *a = schema.find_attribute(name);
+		const auto *value = a == nullptr ? nullptr : (schema.*field)(*a);
+		return value == nullptr ? std::string() : *value;
 	}
 
 }// namespace
-
-auto directory_schema::parse(std::span<const std::string> attribute_types,
-  std::span<const std::string> object_classes,
-  std::span<const std::string> dit_content_rules) -> directory_schema
-{
-	directory_schema s;
-	for (const auto &text : attribute_types) {
-		if (auto a = parse_schema_attribute(text)) {
-			const std::size_t n = s.attributes_.size();
-			s.attribute_index_.emplace(text::ascii_lower(a->oid), n);
-			for (const auto &name : a->names) {
-				s.attribute_index_.emplace(text::ascii_lower(name), n);
-			}
-			s.attributes_.push_back(std::move(*a));
-		}
-	}
-	for (const auto &text : object_classes) {
-		if (auto c = ldap::parse_object_class(text)) {
-			const std::size_t n = s.classes_.size();
-			s.class_index_.emplace(text::ascii_lower(c->oid), n);
-			for (const auto &name : c->names) {
-				s.class_index_.emplace(text::ascii_lower(name), n);
-			}
-			s.classes_.push_back(std::move(*c));
-		}
-	}
-	for (const auto &text : dit_content_rules) {
-		if (auto r = ldap::parse_dit_content_rule(text); r && !r->obsolete) {
-			s.rule_index_.emplace(text::ascii_lower(r->oid), s.rules_.size());
-			s.rules_.push_back(std::move(*r));
-		}
-	}
-	return s;
-}
-
-auto directory_schema::attribute(std::string_view name) const -> const schema_attribute *
-{
-	const auto it = attribute_index_.find(text::ascii_lower(base_name(name)));
-	return it == attribute_index_.end() ? nullptr : &attributes_[it->second];
-}
-
-auto directory_schema::object_class(std::string_view name) const -> const ldap::object_class_description *
-{
-	const auto it = class_index_.find(text::ascii_lower(name));
-	return it == class_index_.end() ? nullptr : &classes_[it->second];
-}
 
 auto directory_schema::canonical(std::string_view name) const -> std::string
 {
@@ -119,7 +79,7 @@ auto directory_schema::canonical(std::string_view name) const -> std::string
 auto directory_schema::attribute_names() const -> std::vector<std::string>
 {
 	std::vector<std::string> out;
-	for (const auto &a : attributes_) {
+	for (const auto &a : schema_.attributes()) {
 		if (!a.obsolete && !a.names.empty()) {
 			out.push_back(a.names.front());
 		}
@@ -158,14 +118,13 @@ auto directory_schema::allowed(std::span<const std::string> object_classes) cons
 		// The class's DIT content rule: its auxiliary classes (on Active
 		// Directory auxiliaryClass and systemAuxiliaryClass, which entries do
 		// not list in objectClass), what it adds and what it precludes.
-		if (const auto rule = rule_index_.find(text::ascii_lower(c->oid)); rule != rule_index_.end()) {
-			const auto &r = rules_[rule->second];
-			take(r.must, must_seen, out.must);
-			take(r.may, may_seen, may);
-			for (const auto &p : r.precluded) {
+		if (const auto *r = schema_.find_dit_content_rule(c->oid); r != nullptr && !r->obsolete) {
+			take(r->must, must_seen, out.must);
+			take(r->may, may_seen, may);
+			for (const auto &p : r->precluded) {
 				precluded.insert(text::ascii_lower(canonical(p)));
 			}
-			pending.insert(pending.end(), r.aux.begin(), r.aux.end());
+			pending.insert(pending.end(), r->aux.begin(), r->aux.end());
 		}
 	}
 	for (auto &m : may) {
@@ -180,19 +139,6 @@ auto directory_schema::allowed(std::span<const std::string> object_classes) cons
 	return out;
 }
 
-auto directory_schema::inherited(std::string_view attribute_name, std::string schema_attribute::*field) const
-  -> std::string
-{
-	const schema_attribute *a = attribute(attribute_name);
-	for (int depth = 0; a != nullptr && depth < 16; ++depth) {
-		if (!(a->*field).empty()) {
-			return a->*field;
-		}
-		a = a->sup.empty() ? nullptr : attribute(a->sup);
-	}
-	return {};
-}
-
 auto directory_schema::single_value(std::string_view name) const -> bool
 {
 	const auto *a = attribute(name);
@@ -204,35 +150,35 @@ auto directory_schema::binary(std::string_view name) const -> bool
 	if (text::ascii_lower(name).find(";binary") != std::string::npos) {
 		return true;
 	}
-	const auto *s = syntax_of(inherited(name, &schema_attribute::syntax));
+	const auto *s = syntax_of(inherited(schema_, name, &ldap::server_schema::syntax_of));
 	return s != nullptr && s->binary;
 }
 
 auto directory_schema::syntax_hint(std::string_view name) const -> std::string
 {
-	const auto *s = syntax_of(inherited(name, &schema_attribute::syntax));
+	const auto *s = syntax_of(inherited(schema_, name, &ldap::server_schema::syntax_of));
 	return s == nullptr ? std::string() : std::string(s->hint);
 }
 
 auto directory_schema::syntax(std::string_view name) const -> std::string
 {
-	return inherited(name, &schema_attribute::syntax);
+	return inherited(schema_, name, &ldap::server_schema::syntax_of);
 }
 
 auto directory_schema::equality(std::string_view name) const -> std::string
 {
-	return inherited(name, &schema_attribute::equality);
+	return inherited(schema_, name, &ldap::server_schema::equality_of);
 }
 
 auto directory_schema::ordering(std::string_view name) const -> std::string
 {
-	return inherited(name, &schema_attribute::ordering);
+	return inherited(schema_, name, &ldap::server_schema::ordering_of);
 }
 
 auto directory_schema::classes_of(ldap::object_class_kind kind) const -> std::vector<std::string>
 {
 	std::vector<std::string> out;
-	for (const auto &c : classes_) {
+	for (const auto &c : schema_.object_classes()) {
 		if (c.kind == kind && !c.names.empty()) {
 			out.push_back(c.names.front());
 		}

@@ -68,15 +68,17 @@ TEST_CASE("only the reports that apply to the server are offered")
 	CHECK(other == std::vector{ report_kind::ppolicy_locked, report_kind::ppolicy_password_expiring, report_kind::empty_groups });
 
 	// A schema without the ppolicy overlay: empty groups only.
-	const std::vector<std::string> types{ "( 2.5.4.3 NAME 'cn' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )" };
-	const auto plain = directory_schema::parse(types, {});
+	const std::vector<std::pmr::string> types{ "( 2.5.4.3 NAME 'cn' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )" };
+	const auto plain = directory_schema(ldap::server_schema::parse(types, {}));
 	CHECK(kinds(available_reports(false, &plain)) == std::vector{ report_kind::empty_groups });
-	const std::vector<std::string> with_ppolicy{
+	const std::vector<std::pmr::string> with_ppolicy{
 		"( 2.5.4.3 NAME 'cn' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )",
-		"( 1.3.6.1.4.1.42.2.27.8.1.16 NAME 'pwdChangedTime' SYNTAX 1.3.6.1.4.1.1466.115.121.1.24 USAGE directoryOperation )",
-		"( 1.3.6.1.4.1.42.2.27.8.1.17 NAME 'pwdAccountLockedTime' SYNTAX 1.3.6.1.4.1.1466.115.121.1.24 USAGE directoryOperation )",
+		"( 1.3.6.1.4.1.42.2.27.8.1.16 NAME 'pwdChangedTime' SYNTAX 1.3.6.1.4.1.1466.115.121.1.24 USAGE "
+		"directoryOperation )",
+		"( 1.3.6.1.4.1.42.2.27.8.1.17 NAME 'pwdAccountLockedTime' SYNTAX 1.3.6.1.4.1.1466.115.121.1.24 USAGE "
+		"directoryOperation )",
 	};
-	const auto ppolicy = directory_schema::parse(with_ppolicy, {});
+	const auto ppolicy = directory_schema(ldap::server_schema::parse(with_ppolicy, {}));
 	CHECK(kinds(available_reports(false, &ppolicy)).size() == 3);
 	CHECK(report_info(report_kind::ad_inactive).takes_days);
 	CHECK(report_info(report_kind::ad_inactive).default_days == 90);

@@ -16,7 +16,7 @@ using namespace browser;
 
 namespace {
 
-const std::vector<std::string> ad_attribute_types{
+const std::vector<std::pmr::string> ad_attribute_types{
 	"( 2.5.4.0 NAME 'objectClass' SYNTAX '1.3.6.1.4.1.1466.115.121.1.38' NO-USER-MODIFICATION )",
 	"( 2.5.4.3 NAME 'cn' SYNTAX '1.3.6.1.4.1.1466.115.121.1.15' SINGLE-VALUE )",
 	"( 2.5.4.4 NAME 'sn' SYNTAX '1.3.6.1.4.1.1466.115.121.1.15' SINGLE-VALUE )",
@@ -34,7 +34,7 @@ const std::vector<std::string> ad_attribute_types{
 	"NO-USER-MODIFICATION )",
 };
 
-const std::vector<std::string> ad_object_classes{
+const std::vector<std::pmr::string> ad_object_classes{
 	"( 2.5.6.0 NAME 'top' ABSTRACT MUST (objectClass ) MAY (description $ whenChanged ) )",
 	"( 2.5.6.6 NAME 'person' SUP top STRUCTURAL MUST (cn ) MAY (sn $ telephoneNumber ) )",
 	"( 2.5.6.7 NAME 'organizationalPerson' SUP person STRUCTURAL MAY (company $ displayName $ homePostalAddress ) )",
@@ -44,14 +44,14 @@ const std::vector<std::string> ad_object_classes{
 };
 
 // The entry lists neither auxiliary class: only the content rule names them.
-const std::vector<std::string> ad_content_rules{
+const std::vector<std::pmr::string> ad_content_rules{
 	"( 1.2.840.113556.1.5.9 NAME 'user' AUX (mailRecipient $ securityPrincipal ) NOT (homePostalAddress ) )",
 };
 
 auto ad_schema(bool with_rules = true) -> std::shared_ptr<const directory_schema>
 {
-	return std::make_shared<const directory_schema>(directory_schema::parse(
-	  ad_attribute_types, ad_object_classes, with_rules ? ad_content_rules : std::vector<std::string>{}));
+	return std::make_shared<const directory_schema>(ldap::server_schema::parse(
+	  ad_attribute_types, ad_object_classes, with_rules ? ad_content_rules : std::vector<std::pmr::string>{}));
 }
 
 auto entry(std::string_view dn, std::initializer_list<std::pair<std::string_view, std::vector<std::string_view>>> attrs)
@@ -172,20 +172,20 @@ TEST_CASE("Add attribute with an Active Directory sized schema", "[rights][edit]
 {
 	// 1500 attribute types, a class allowing all of them, 700 writable.
 	constexpr int count = 1500;
-	std::vector<std::string> types{ "( 2.5.4.0 NAME 'objectClass' SYNTAX '1.3.6.1.4.1.1466.115.121.1.38' )" };
+	std::vector<std::pmr::string> types{ "( 2.5.4.0 NAME 'objectClass' SYNTAX '1.3.6.1.4.1.1466.115.121.1.38' )" };
 	std::string may;
 	std::vector<std::string> writable;
 	for (int i = 0; i < count; ++i) {
-		types.push_back(
+		types.emplace_back(
 		  std::format("( 1.2.3.4.{} NAME 'attribute{:04}' SYNTAX '1.3.6.1.4.1.1466.115.121.1.15' )", i, i));
 		may += std::format("{}attribute{:04}", i == 0 ? "" : " $ ", i);
 		if (i % 2 == 0 && writable.size() < 700) {
 			writable.push_back(std::format("attribute{:04}", i));
 		}
 	}
-	const std::vector<std::string> classes{ "( 2.5.6.0 NAME 'top' ABSTRACT MUST objectClass )",
-		std::format("( 1.2.3.5 NAME 'big' SUP top STRUCTURAL MAY ( {} ) )", may) };
-	const auto s = std::make_shared<const directory_schema>(directory_schema::parse(types, classes));
+	const std::vector<std::pmr::string> classes{ "( 2.5.6.0 NAME 'top' ABSTRACT MUST objectClass )",
+		std::pmr::string(std::format("( 1.2.3.5 NAME 'big' SUP top STRUCTURAL MAY ( {} ) )", may)) };
+	const auto s = std::make_shared<const directory_schema>(ldap::server_schema::parse(types, classes));
 	entry_edit e(entry("CN=x,DC=corp", { { "objectClass", { "top", "big" } }, { "attribute0000", { "a" } } }), s);
 	CHECK(e.addable().size() == count - 1);
 	entry_rights r;

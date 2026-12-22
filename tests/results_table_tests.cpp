@@ -112,12 +112,12 @@ TEST_CASE("the table's export: the columns shown, in order")
 
 TEST_CASE("the column picker: shown, then seen, then the schema; a typed name")
 {
-	const std::vector<std::string> types{
+	const std::vector<std::pmr::string> types{
 		"( 2.5.4.3 NAME 'cn' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )",
 		"( 0.9.2342.19200300.100.1.3 NAME 'mail' SYNTAX 1.3.6.1.4.1.1466.115.121.1.26 )",
 		"( 2.5.4.20 NAME 'telephoneNumber' SYNTAX 1.3.6.1.4.1.1466.115.121.1.50 )",
 	};
-	const auto schema = directory_schema::parse(types, {});
+	const auto schema = directory_schema(ldap::server_schema::parse(types, {}));
 	const std::vector<std::string> shown{ "mail" };
 	const std::vector<std::string> seen{ "uid", "cn" };
 	const auto all = column_choices(shown, seen, &schema, "");

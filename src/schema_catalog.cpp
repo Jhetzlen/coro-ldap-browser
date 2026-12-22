@@ -1,5 +1,6 @@
 #include "schema_catalog.hpp"
 
+#include "search.hpp"
 #include "text.hpp"
 
 #include <algorithm>
@@ -16,31 +17,45 @@ namespace {
 
 	template<class T> auto name_of(const T &d) -> std::string { return d.names.empty() ? d.oid : d.names.front(); }
 
-	template<class T> void index(std::vector<T> &items, std::unordered_map<std::string, std::size_t> &by_name, T item)
+	auto name_of(const ldap::ldap_syntax &s) -> std::string { return s.desc.value_or(s.oid); }
+
+	auto texts_of(std::span<const std::pmr::string> values) -> std::vector<std::string>
 	{
-		const std::size_t n = items.size();
-		by_name.emplace(text::ascii_lower(item.oid), n);
-		for (const auto &name : item.names) {
-			by_name.emplace(text::ascii_lower(name), n);
-		}
-		items.push_back(std::move(item));
+		return { values.begin(), values.end() };
 	}
 
-	template<class T>
-	auto lookup(const std::vector<T> &items,
-	  const std::unordered_map<std::string, std::size_t> &by_name,
-	  std::string_view name) -> const T *
+	// The text that `parse` reads as `d`: only parsed when details are shown.
+	template<class T, class Parse>
+	auto definition_of(const std::vector<std::string> &texts, const T &d, Parse parse) -> std::string
 	{
-		const auto it = by_name.find(text::ascii_lower(name));
-		return it == by_name.end() ? nullptr : &items[it->second];
+		const auto it = std::ranges::find_if(texts, [&](const std::string &t) {
+			const auto parsed = parse(t);
+			return parsed && parsed->oid == d.oid && name_of(*parsed) == name_of(d);
+		});
+		return it == texts.end() ? std::string() : *it;
+	}
+
+	auto usage_name(ldap::attribute_usage usage) -> std::string_view
+	{
+		switch (usage) {
+		case ldap::attribute_usage::directory_operation:
+			return "directoryOperation";
+		case ldap::attribute_usage::distributed_operation:
+			return "distributedOperation";
+		case ldap::attribute_usage::dsa_operation:
+			return "dSAOperation";
+		case ldap::attribute_usage::user_applications:
+			break;
+		}
+		return "userApplications";
 	}
 
 	auto matches_text(std::string_view text,
 	  std::string_view oid,
-	  const std::vector<std::string> &names,
-	  std::string_view desc) -> bool
+	  std::span<const std::string> names,
+	  const std::optional<std::string> &desc) -> bool
 	{
-		if (text.empty() || oid.starts_with(text) || find_folded(desc, text)) {
+		if (text.empty() || oid.starts_with(text) || (desc && find_folded(*desc, text))) {
 			return true;
 		}
 		return std::ranges::any_of(names, [text](const std::string &n) { return find_folded(n, text).has_value(); });
@@ -62,12 +77,12 @@ namespace {
 		}
 	}
 
-	auto kind_label(const std::string &kind) -> std::string
+	auto kind_label(ldap::object_class_kind kind) -> std::string
 	{
-		if (kind == "AUXILIARY") {
+		if (kind == ldap::object_class_kind::auxiliary) {
 			return "Auxiliary object class";
 		}
-		if (kind == "ABSTRACT") {
+		if (kind == ldap::object_class_kind::abstract) {
 			return "Abstract object class";
 		}
 		return "Structural object class";
@@ -75,36 +90,17 @@ namespace {
 
 }// namespace
 
-auto schema_catalog::parse(std::span<const std::string> attribute_types,
-  std::span<const std::string> object_classes,
-  std::span<const std::string> matching_rules,
-  std::span<const std::string> syntaxes) -> schema_catalog
+auto schema_catalog::parse(std::span<const std::pmr::string> attribute_types,
+  std::span<const std::pmr::string> object_classes,
+  std::span<const std::pmr::string> matching_rules,
+  std::span<const std::pmr::string> syntaxes) -> schema_catalog
 {
 	schema_catalog c;
-	for (const auto &t : attribute_types) {
-		if (auto a = parse_schema_attribute(t)) {
-			index(c.attributes_, c.attribute_index_, std::move(*a));
-			c.attribute_texts_.push_back(t);
-		}
-	}
-	for (const auto &t : object_classes) {
-		if (auto o = parse_schema_class(t)) {
-			index(c.classes_, c.class_index_, std::move(*o));
-			c.class_texts_.push_back(t);
-		}
-	}
-	for (const auto &t : matching_rules) {
-		if (auto r = parse_schema_rule(t)) {
-			index(c.rules_, c.rule_index_, std::move(*r));
-			c.rule_texts_.push_back(t);
-		}
-	}
-	for (const auto &t : syntaxes) {
-		if (auto r = parse_schema_rule(t)) {
-			index(c.syntaxes_, c.syntax_index_, std::move(*r));
-			c.syntax_texts_.push_back(t);
-		}
-	}
+	c.schema_ = ldap::server_schema::parse(attribute_types, object_classes, {}, matching_rules, syntaxes);
+	c.class_texts_ = texts_of(object_classes);
+	c.attribute_texts_ = texts_of(attribute_types);
+	c.rule_texts_ = texts_of(matching_rules);
+	c.syntax_texts_ = texts_of(syntaxes);
 	return c;
 }
 
@@ -112,25 +108,15 @@ auto schema_catalog::count(schema_kind kind) const noexcept -> std::size_t
 {
 	switch (kind) {
 	case schema_kind::object_class:
-		return classes_.size();
+		return schema_.object_class_count();
 	case schema_kind::attribute:
-		return attributes_.size();
+		return schema_.attribute_count();
 	case schema_kind::matching_rule:
-		return rules_.size();
+		return schema_.matching_rules().size();
 	case schema_kind::syntax:
-		return syntaxes_.size();
+		return schema_.syntaxes().size();
 	}
 	return 0;
-}
-
-auto schema_catalog::find_class(std::string_view name) const -> const schema_class *
-{
-	return lookup(classes_, class_index_, name);
-}
-
-auto schema_catalog::find_attribute(std::string_view name) const -> const schema_attribute *
-{
-	return lookup(attributes_, attribute_index_, name.substr(0, name.find(';')));
 }
 
 auto schema_catalog::list(schema_kind kind, std::string_view text) const -> std::vector<schema_ref>
@@ -138,30 +124,30 @@ auto schema_catalog::list(schema_kind kind, std::string_view text) const -> std:
 	std::vector<schema_ref> out;
 	switch (kind) {
 	case schema_kind::object_class:
-		for (const auto &c : classes_) {
+		for (const auto &c : schema_.object_classes()) {
 			if (matches_text(text, c.oid, c.names, c.desc)) {
 				out.push_back({ .name = name_of(c), .kind = kind, .note = kind_label(c.kind) });
 			}
 		}
 		break;
 	case schema_kind::attribute:
-		for (const auto &a : attributes_) {
+		for (const auto &a : schema_.attributes()) {
 			if (matches_text(text, a.oid, a.names, a.desc)) {
-				out.push_back({ .name = name_of(a), .kind = kind, .note = syntax_name(a.syntax) });
+				out.push_back({ .name = name_of(a), .kind = kind, .note = syntax_name(a.syntax.value_or("")) });
 			}
 		}
 		break;
 	case schema_kind::matching_rule:
-		for (const auto &r : rules_) {
+		for (const auto &r : schema_.matching_rules()) {
 			if (matches_text(text, r.oid, r.names, r.desc)) {
 				out.push_back({ .name = name_of(r), .kind = kind, .note = r.oid });
 			}
 		}
 		break;
 	case schema_kind::syntax:
-		for (const auto &r : syntaxes_) {
-			if (matches_text(text, r.oid, r.names, r.desc)) {
-				out.push_back({ .name = r.desc.empty() ? r.oid : r.desc, .kind = kind, .note = r.oid });
+		for (const auto &s : schema_.syntaxes()) {
+			if (matches_text(text, s.oid, {}, s.desc)) {
+				out.push_back({ .name = name_of(s), .kind = kind, .note = s.oid });
 			}
 		}
 		break;
@@ -169,13 +155,13 @@ auto schema_catalog::list(schema_kind kind, std::string_view text) const -> std:
 	return sorted(std::move(out));
 }
 
-auto schema_catalog::class_chain(std::string_view name) const -> std::vector<const schema_class *>
+auto schema_catalog::class_chain(std::string_view name) const -> std::vector<const ldap::object_class_description *>
 {
-	std::vector<const schema_class *> out;
-	std::unordered_set<const schema_class *> seen;
+	std::vector<const ldap::object_class_description *> out;
+	std::unordered_set<const ldap::object_class_description *> seen;
 	std::vector<std::string> pending{ std::string(name) };
 	while (!pending.empty()) {
-		const auto *c = find_class(pending.front());
+		const auto *c = schema_.find_object_class(pending.front());
 		pending.erase(pending.begin());
 		if (c == nullptr || !seen.insert(c).second) {
 			continue;
@@ -186,10 +172,11 @@ auto schema_catalog::class_chain(std::string_view name) const -> std::vector<con
 	return out;
 }
 
-auto schema_catalog::attribute_chain(std::string_view name) const -> std::vector<const schema_attribute *>
+auto schema_catalog::attribute_chain(std::string_view name) const -> std::vector<const ldap::attribute_type *>
 {
-	std::vector<const schema_attribute *> out;
-	for (const auto *a = find_attribute(name); a != nullptr; a = a->sup.empty() ? nullptr : find_attribute(a->sup)) {
+	std::vector<const ldap::attribute_type *> out;
+	for (const auto *a = schema_.find_attribute(name); a != nullptr;
+	  a = a->sup ? schema_.find_attribute(*a->sup) : nullptr) {
 		if (std::ranges::find(out, a) != out.end()) {
 			break;
 		}
@@ -200,7 +187,7 @@ auto schema_catalog::attribute_chain(std::string_view name) const -> std::vector
 
 auto schema_catalog::rule_name(std::string_view oid_or_name) const -> std::string
 {
-	const auto *r = lookup(rules_, rule_index_, oid_or_name);
+	const auto *r = schema_.find_matching_rule(oid_or_name);
 	return r == nullptr ? std::string(oid_or_name) : name_of(*r);
 }
 
@@ -209,55 +196,16 @@ auto schema_catalog::syntax_name(std::string_view oid) const -> std::string
 	if (oid.empty()) {
 		return {};
 	}
-	const auto *s = lookup(syntaxes_, syntax_index_, oid);
-	return s == nullptr || s->desc.empty() ? std::string(oid) : s->desc;
+	const auto *s = schema_.find_syntax(oid);
+	return s == nullptr ? std::string(oid) : name_of(*s);
 }
 
 auto schema_catalog::details(schema_kind kind, std::string_view name) const -> std::optional<schema_details>
 {
-	switch (kind) {
-	case schema_kind::object_class:
-		if (const auto *c = find_class(name)) {
-			auto d = class_details(*c);
-			d.definition = class_texts_[static_cast<std::size_t>(c - classes_.data())];
-			return d;
-		}
-		break;
-	case schema_kind::attribute:
-		if (const auto *a = find_attribute(name)) {
-			auto d = attribute_details(*a);
-			d.definition = attribute_texts_[static_cast<std::size_t>(a - attributes_.data())];
-			return d;
-		}
-		break;
-	case schema_kind::matching_rule:
-	case schema_kind::syntax: {
-		const bool rule = kind == schema_kind::matching_rule;
-		const auto *r = rule ? lookup(rules_, rule_index_, name) : lookup(syntaxes_, syntax_index_, name);
-		if (r == nullptr && !rule) {
-			const auto it = std::ranges::find(syntaxes_, name, &schema_rule::desc);
-			r = it == syntaxes_.end() ? nullptr : &*it;
-		}
-		if (r == nullptr) {
-			break;
-		}
-		schema_details d{
-			.name = rule ? name_of(*r) : (r->desc.empty() ? r->oid : r->desc),
-			.oid = r->oid,
-			.desc = rule ? r->desc : std::string(),
-			.kind = rule ? "Matching rule" : "LDAP syntax",
-			.obsolete = r->obsolete,
-		};
-		if (rule && !r->syntax.empty()) {
-			d.fields.push_back(
-			  { .label = "Syntax", .text = std::format("{} · {}", syntax_name(r->syntax), r->syntax) });
-		}
+	const auto add_users = [this](schema_details &d, auto uses) {
 		schema_field used{ .label = "Used by" };
-		for (const auto &a : attributes_) {
-			const bool uses = rule ? (std::ranges::any_of(std::array{ &a.equality, &a.ordering, &a.substr },
-									   [&](const std::string *x) { return lookup(rules_, rule_index_, *x) == r; }))
-								   : a.syntax == r->oid;
-			if (uses) {
+		for (const auto &a : schema_.attributes()) {
+			if (uses(a)) {
 				used.links.push_back({ .name = name_of(a), .kind = schema_kind::attribute });
 			}
 		}
@@ -266,19 +214,67 @@ auto schema_catalog::details(schema_kind kind, std::string_view name) const -> s
 		if (!used.links.empty()) {
 			d.fields.push_back(std::move(used));
 		}
-		d.definition = rule ? rule_texts_[static_cast<std::size_t>(r - rules_.data())]
-							: syntax_texts_[static_cast<std::size_t>(r - syntaxes_.data())];
+	};
+	switch (kind) {
+	case schema_kind::object_class:
+		if (const auto *c = schema_.find_object_class(name)) {
+			auto d = class_details(*c);
+			d.definition = definition_of(class_texts_, *c, ldap::parse_object_class);
+			return d;
+		}
+		break;
+	case schema_kind::attribute:
+		if (const auto *a = schema_.find_attribute(name)) {
+			auto d = attribute_details(*a);
+			d.definition = definition_of(attribute_texts_, *a, ldap::parse_attribute_type);
+			return d;
+		}
+		break;
+	case schema_kind::matching_rule:
+		if (const auto *r = schema_.find_matching_rule(name)) {
+			schema_details d{ .name = name_of(*r),
+				.oid = r->oid,
+				.desc = r->desc.value_or(""),
+				.kind = "Matching rule",
+				.obsolete = r->obsolete };
+			if (r->syntax) {
+				d.fields.push_back(
+				  { .label = "Syntax", .text = std::format("{} · {}", syntax_name(*r->syntax), *r->syntax) });
+			}
+			add_users(d, [&](const ldap::attribute_type &a) {
+				return std::ranges::any_of(std::array{ &a.equality, &a.ordering, &a.substr },
+				  [&](const auto *x) { return *x && schema_.find_matching_rule(**x) == r; });
+			});
+			d.definition = definition_of(rule_texts_, *r, ldap::parse_matching_rule);
+			return d;
+		}
+		break;
+	case schema_kind::syntax: {
+		const auto *s = schema_.find_syntax(name);
+		if (s == nullptr) {// by its description, as listed
+			const auto all = schema_.syntaxes();
+			const auto it = std::ranges::find_if(all, [name](const auto &x) { return x.desc == name; });
+			s = it == all.end() ? nullptr : &*it;
+		}
+		if (s == nullptr) {
+			break;
+		}
+		schema_details d{ .name = name_of(*s), .oid = s->oid, .kind = "LDAP syntax" };
+		add_users(d, [s](const ldap::attribute_type &a) { return a.syntax == s->oid; });
+		d.definition = definition_of(syntax_texts_, *s, ldap::parse_ldap_syntax);
 		return d;
 	}
 	}
 	return std::nullopt;
 }
 
-auto schema_catalog::class_details(const schema_class &c) const -> schema_details
+auto schema_catalog::class_details(const ldap::object_class_description &c) const -> schema_details
 {
-	schema_details d{
-		.name = name_of(c), .oid = c.oid, .desc = c.desc, .kind = kind_label(c.kind), .obsolete = c.obsolete
-	};
+	schema_details d{ .name = name_of(c),
+		.oid = c.oid,
+		.desc = c.desc.value_or(""),
+		.kind = kind_label(c.kind),
+		.obsolete = c.obsolete };
 	if (c.names.size() > 1) {
 		std::string aliases;
 		for (std::size_t i = 1; i < c.names.size(); ++i) {
@@ -296,13 +292,13 @@ auto schema_catalog::class_details(const schema_class &c) const -> schema_detail
 		d.fields.push_back(std::move(sup));
 	}
 	std::unordered_set<std::string> must_seen;
-	for (const auto which : { &schema_class::must, &schema_class::may }) {
-		const bool must = which == &schema_class::must;
+	for (const auto which : { &ldap::object_class_description::must, &ldap::object_class_description::may }) {
+		const bool must = which == &ldap::object_class_description::must;
 		schema_field f{ .label = must ? "Required (MUST)" : "Optional (MAY)" };
 		std::unordered_set<std::string> seen;
 		for (const auto *k : chain) {
 			for (const auto &n : k->*which) {
-				const auto *a = find_attribute(n);
+				const auto *a = schema_.find_attribute(n);
 				const std::string shown = a != nullptr ? name_of(*a) : n;
 				const auto key = text::ascii_lower(shown);
 				if (!seen.insert(key).second || (!must && must_seen.contains(key)) || key == "objectclass") {
@@ -323,8 +319,8 @@ auto schema_catalog::class_details(const schema_class &c) const -> schema_detail
 		d.fields.push_back(std::move(f));
 	}
 	schema_field subclasses{ .label = "Subclasses" };
-	for (const auto &other : classes_) {
-		if (std::ranges::any_of(other.sup, [&](const std::string &s) { return find_class(s) == &c; })) {
+	for (const auto &other : schema_.object_classes()) {
+		if (std::ranges::any_of(other.sup, [&](const std::string &s) { return schema_.find_object_class(s) == &c; })) {
 			subclasses.links.push_back(
 			  { .name = name_of(other), .kind = schema_kind::object_class, .note = kind_label(other.kind) });
 		}
@@ -337,10 +333,10 @@ auto schema_catalog::class_details(const schema_class &c) const -> schema_detail
 	return d;
 }
 
-auto schema_catalog::attribute_details(const schema_attribute &a) const -> schema_details
+auto schema_catalog::attribute_details(const ldap::attribute_type &a) const -> schema_details
 {
 	schema_details d{
-		.name = name_of(a), .oid = a.oid, .desc = a.desc, .kind = "Attribute type", .obsolete = a.obsolete
+		.name = name_of(a), .oid = a.oid, .desc = a.desc.value_or(""), .kind = "Attribute type", .obsolete = a.obsolete
 	};
 	if (a.names.size() > 1) {
 		std::string aliases;
@@ -358,10 +354,11 @@ auto schema_catalog::attribute_details(const schema_attribute &a) const -> schem
 		d.fields.push_back(std::move(sup));
 	}
 	// A field, from the type or the nearest supertype that sets it.
-	const auto inherited = [&chain](std::string schema_attribute::*field) -> std::pair<std::string, std::string> {
+	const auto inherited =
+	  [&chain](std::optional<std::string> ldap::attribute_type::*field) -> std::pair<std::string, std::string> {
 		for (const auto *x : chain) {
-			if (!(x->*field).empty()) {
-				return { x->*field, x == chain.front() ? std::string() : name_of(*x) };
+			if (x->*field) {
+				return { *(x->*field), x == chain.front() ? std::string() : name_of(*x) };
 			}
 		}
 		return {};
@@ -369,13 +366,13 @@ auto schema_catalog::attribute_details(const schema_attribute &a) const -> schem
 	const auto from = [](const std::string &sup_name) {
 		return sup_name.empty() ? std::string() : std::format(" (from {})", sup_name);
 	};
-	if (const auto [syntax, by] = inherited(&schema_attribute::syntax); !syntax.empty()) {
+	if (const auto [syntax, by] = inherited(&ldap::attribute_type::syntax); !syntax.empty()) {
 		d.fields.push_back(
 		  { .label = "Syntax", .text = std::format("{} · {}{}", syntax_name(syntax), syntax, from(by)) });
 	}
-	for (const auto &[label, field] : { std::pair{ "Equality", &schema_attribute::equality },
-		   std::pair{ "Ordering", &schema_attribute::ordering },
-		   std::pair{ "Substrings", &schema_attribute::substr } }) {
+	for (const auto &[label, field] : { std::pair{ "Equality", &ldap::attribute_type::equality },
+		   std::pair{ "Ordering", &ldap::attribute_type::ordering },
+		   std::pair{ "Substrings", &ldap::attribute_type::substr } }) {
 		if (const auto [rule, by] = inherited(field); !rule.empty()) {
 			d.fields.push_back({ .label = label,
 			  .links = { { .name = rule_name(rule), .kind = schema_kind::matching_rule, .note = from(by) } } });
@@ -389,16 +386,18 @@ auto schema_catalog::attribute_details(const schema_attribute &a) const -> schem
 	if (a.collective) {
 		flags.emplace_back("collective");
 	}
-	flags.push_back(a.user_application ? std::string("user attribute") : std::format("operational ({})", a.usage));
+	flags.push_back(a.usage == ldap::attribute_usage::user_applications
+					  ? std::string("user attribute")
+					  : std::format("operational ({})", usage_name(a.usage)));
 	std::string text;
 	for (const auto &f : flags) {
 		text += (text.empty() ? "" : ", ") + f;
 	}
 	d.fields.push_back({ .label = "Use", .text = text });
-	for (const auto which : { &schema_class::must, &schema_class::may }) {
-		schema_field f{ .label = which == &schema_class::must ? "Required by" : "Allowed by" };
-		for (const auto &c : classes_) {
-			if (std::ranges::any_of(c.*which, [&](const std::string &n) { return find_attribute(n) == &a; })) {
+	for (const auto which : { &ldap::object_class_description::must, &ldap::object_class_description::may }) {
+		schema_field f{ .label = which == &ldap::object_class_description::must ? "Required by" : "Allowed by" };
+		for (const auto &c : schema_.object_classes()) {
+			if (std::ranges::any_of(c.*which, [&](const std::string &n) { return schema_.find_attribute(n) == &a; })) {
 				f.links.push_back(
 				  { .name = name_of(c), .kind = schema_kind::object_class, .note = kind_label(c.kind) });
 			}
@@ -410,8 +409,8 @@ auto schema_catalog::attribute_details(const schema_attribute &a) const -> schem
 		}
 	}
 	schema_field subtypes{ .label = "Subtypes" };
-	for (const auto &other : attributes_) {
-		if (!other.sup.empty() && find_attribute(other.sup) == &a) {
+	for (const auto &other : schema_.attributes()) {
+		if (other.sup && schema_.find_attribute(*other.sup) == &a) {
 			subtypes.links.push_back({ .name = name_of(other), .kind = schema_kind::attribute });
 		}
 	}

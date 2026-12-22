@@ -4,6 +4,7 @@
 #include "fan_out.hpp"
 #include "text.hpp"
 
+#include "jhetz/ldap/directory.hpp"
 #include "jhetz/ldap/ad/diagnostic.hpp"
 #include "jhetz/ldap/ad/ranged_values.hpp"
 #include "jhetz/ldap/cancel.hpp"
@@ -342,7 +343,7 @@ class session::notices final : public ldap::client_observer
 {
   public:
 	explicit notices(std::function<void(std::string)> out) : out_(std::move(out)) {}
-	void on_retry(const ldap::url &, const ldap::error &failure, std::chrono::milliseconds delay) override
+	void on_retry(const ldap::url &, const ldap::error &failure, std::chrono::milliseconds delay) noexcept override
 	{
 		if (!out_) {
 			return;
@@ -487,14 +488,14 @@ auto session::open(connect_params p, std::function<void(std::string)> notice) ->
 	}
 	session s;
 	s.credentials_ = std::make_shared<connect_params>(p);
-	if (*setup) {
-		pool.setup = [credentials = s.credentials_](
-					   ldap::connection &c) { return bind_with(credentials, c); };
-	}
+	// The setup owns the observer: client::close() and the client's destructor
+	// post their work, which calls on_disconnect() after the session is gone.
+	auto observer = std::make_shared<notices>(std::move(notice));
+	pool.observer = observer.get();
+	pool.setup = [credentials = s.credentials_, observer = std::move(observer)](
+				   ldap::connection &c) { return bind_with(credentials, c); };
 	pool.max_connections = 1;// paged and VLV cookies stay on it
 	pool.acquire_timeout = std::chrono::seconds(15);
-	s.observer_ = std::make_unique<notices>(std::move(notice));
-	pool.observer = s.observer_.get();
 	s.client_ = std::make_unique<ldap::client>(runtime().context(), std::move(pool));
 	// Every attribute ("*", "+"): read_server_info() describes the server from
 	// it too; the ones used here named as well, for servers that hold back some.
@@ -561,37 +562,16 @@ auto session::load_schema(ldap::connection &c, const ldap::entry *root_dse) -> t
 	if (domain_controller(kind_)) {
 		search_attributes_ = active_directory_attributes();
 	}
-	const auto *subentry = root_dse->find("subschemaSubentry");
-	if (subentry == nullptr || subentry->empty()) {
+	auto schema = co_await ldap::load_schema(c);
+	if (!schema) {
 		co_return;
 	}
-	auto base = ldap::dn::parse(subentry->front());
-	if (!base) {
-		co_return;
+	if (!domain_controller(kind_)) {
+		if (auto picked = searchable_attributes(*schema); !picked.empty()) {
+			search_attributes_ = std::move(picked);
+		}
 	}
-	ldap::search_params request{
-		.base = std::move(*base),
-		.scope = ldap::search_scope::base_object,
-		.filter = ldap::filters::attr("objectClass") == "subschema",
-		// Active Directory (CN=Aggregate): ~1500 types, its classes' auxiliary
-		// classes in dITContentRules. One entry, parsed in milliseconds.
-		.attributes = { "attributeTypes", "objectClasses", "dITContentRules" },
-	};
-	auto schema = co_await c.search(std::move(request));
-	if (!schema || schema->entries.empty()) {
-		co_return;
-	}
-	const auto texts = [&schema](const char *type) {
-		const auto *v = schema->entries.front().find(type);
-		return v == nullptr ? std::vector<std::string>{} : std::vector<std::string>(v->begin(), v->end());
-	};
-	const auto types = texts("attributeTypes");
-	if (auto picked = domain_controller(kind_) ? std::vector<std::string>{} : searchable_attributes(types);
-	  !picked.empty()) {
-		search_attributes_ = std::move(picked);
-	}
-	schema_ = std::make_shared<const directory_schema>(
-	  directory_schema::parse(types, texts("objectClasses"), texts("dITContentRules")));
+	schema_ = std::make_shared<const directory_schema>(std::move(*schema));
 }
 
 auto session::children(std::string_view dn) -> task<ldap::result<std::vector<tree_child>>>

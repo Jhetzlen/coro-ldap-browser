@@ -50,7 +50,7 @@ TEST_CASE("build_quick_filter: one word, several, modes, raw and Active Director
 
 TEST_CASE("searchable_attributes picks text attributes with a substring rule")
 {
-	const std::vector<std::string> schema{
+	const std::vector<std::pmr::string> types{
 		"( 2.5.4.41 NAME 'name' DESC 'RFC4519: common supertype of name attributes' EQUALITY caseIgnoreMatch "
 		"SUBSTR caseIgnoreSubstringsMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15{32768} )",
 		"( 2.5.4.3 NAME ( 'cn' 'commonName' ) DESC 'RFC4519: common name(s)' SUP name )",
@@ -74,16 +74,10 @@ TEST_CASE("searchable_attributes picks text attributes with a substring rule")
 		"( 1.2.3.6 NAME 'zeta' DESC 'with ( parens ) and $ in DESC' SUP name X-ORIGIN ( 'a' 'b' ) )",
 		"( 1.2.3.7 NAME 'eqOnly' EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )",
 	};
+	const auto schema = ldap::server_schema::parse(types, {});
 	const auto picked = searchable_attributes(schema);
 	CHECK(picked == std::vector<std::string>{ "cn", "sn", "mail", "description", "telephoneNumber", "name", "zeta" });
 	CHECK(searchable_attributes(schema, 3) == std::vector<std::string>{ "cn", "sn", "mail" });
-
-	const auto cn = parse_schema_attribute(schema[1]);
-	REQUIRE(cn);
-	CHECK(cn->oid == "2.5.4.3");
-	CHECK(cn->names == std::vector<std::string>{ "cn", "commonName" });
-	CHECK(cn->sup == "name");
-	CHECK(parse_schema_attribute("garbage") == std::nullopt);
 }
 
 TEST_CASE("find_folded matches case-insensitively over Unicode")

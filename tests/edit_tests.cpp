@@ -11,7 +11,7 @@ using namespace browser;
 
 namespace {
 
-const std::vector<std::string> attribute_types{
+const std::vector<std::pmr::string> attribute_types{
 	"( 2.5.4.0 NAME 'objectClass' EQUALITY objectIdentifierMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.38 )",
 	"( 2.5.4.41 NAME 'name' EQUALITY caseIgnoreMatch SUBSTR caseIgnoreSubstringsMatch "
 	"SYNTAX 1.3.6.1.4.1.1466.115.121.1.15{32768} )",
@@ -34,7 +34,7 @@ const std::vector<std::string> attribute_types{
 	"SINGLE-VALUE NO-USER-MODIFICATION USAGE directoryOperation )",
 };
 
-const std::vector<std::string> object_classes{
+const std::vector<std::pmr::string> object_classes{
 	"( 2.5.6.0 NAME 'top' ABSTRACT MUST objectClass )",
 	"( 2.5.6.6 NAME 'person' SUP top STRUCTURAL MUST ( sn $ cn ) MAY ( userPassword $ telephoneNumber $ "
 	"description ) )",
@@ -48,7 +48,7 @@ const std::vector<std::string> object_classes{
 
 auto schema() -> std::shared_ptr<const directory_schema>
 {
-	return std::make_shared<const directory_schema>(directory_schema::parse(attribute_types, object_classes));
+	return std::make_shared<const directory_schema>(ldap::server_schema::parse(attribute_types, object_classes));
 }
 
 auto person() -> ldap::entry

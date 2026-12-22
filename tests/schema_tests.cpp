@@ -12,7 +12,7 @@ using namespace browser;
 
 namespace {
 
-const std::vector<std::string> attribute_types{
+const std::vector<std::pmr::string> attribute_types{
 	"( 2.5.4.41 NAME 'name' DESC 'naming' EQUALITY caseIgnoreMatch SUBSTR caseIgnoreSubstringsMatch "
 	"SYNTAX 1.3.6.1.4.1.1466.115.121.1.15{32768} )",
 	"( 2.5.4.3 NAME ( 'cn' 'commonName' ) DESC 'RFC4519: common name(s)' SUP name )",
@@ -22,7 +22,7 @@ const std::vector<std::string> attribute_types{
 	"( 2.5.18.1 NAME 'createTimestamp' EQUALITY generalizedTimeMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.24 "
 	"SINGLE-VALUE NO-USER-MODIFICATION USAGE directoryOperation )",
 };
-const std::vector<std::string> object_classes{
+const std::vector<std::pmr::string> object_classes{
 	"( 2.5.6.0 NAME 'top' ABSTRACT MUST objectClass )",
 	"( 2.5.6.6 NAME 'person' DESC 'RFC2256: a person' SUP top STRUCTURAL MUST ( sn $ cn ) MAY telephoneNumber )",
 	"( 2.5.6.7 NAME 'organizationalPerson' SUP person STRUCTURAL MAY ( title $ commonName ) )",
@@ -30,10 +30,10 @@ const std::vector<std::string> object_classes{
 	"( 9.9.10 NAME 'loopA' SUP loopB )",
 	"( 9.9.11 NAME 'loopB' SUP loopA )",
 };
-const std::vector<std::string> rules{
+const std::vector<std::pmr::string> rules{
 	"( 2.5.13.2 NAME 'caseIgnoreMatch' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )",
 };
-const std::vector<std::string> syntaxes{
+const std::vector<std::pmr::string> syntaxes{
 	"( 1.3.6.1.4.1.1466.115.121.1.15 DESC 'Directory String' )",
 };
 
@@ -54,27 +54,44 @@ auto names(const schema_field &f) -> std::vector<std::string>
 
 }// namespace
 
-TEST_CASE("the schema mini-parser keeps DESC, OBSOLETE, ORDERING and the class kind")
+TEST_CASE("details keep DESC, OBSOLETE, ORDERING, USAGE, the class kind and the server's text")
 {
-	const auto tel = parse_schema_attribute(attribute_types[3]);
+	// Neither is a definition: skipped, the texts after them still found.
+	auto types = attribute_types;
+	types.insert(types.begin(), { "garbage", "( 9.9.1 NAME 'badSyntax' SYNTAX DirectoryString )" });
+	const auto c = schema_catalog::parse(types, object_classes, rules, syntaxes);
+	CHECK(c.count(schema_kind::attribute) == attribute_types.size());
+	CHECK(!c.details(schema_kind::attribute, "badSyntax"));
+
+	const auto tel = c.details(schema_kind::attribute, "telephoneNumber");
 	REQUIRE(tel);
-	CHECK(tel->ordering == "caseIgnoreOrderingMatch");
-	const auto created = parse_schema_attribute(attribute_types[4]);
+	CHECK(field(*tel, "Ordering")->links.front().name == "caseIgnoreOrderingMatch");
+	CHECK(std::string_view(tel->definition) == attribute_types[3]);
+	const auto created = c.details(schema_kind::attribute, "createTimestamp");
 	REQUIRE(created);
-	CHECK(created->usage == "directoryOperation");
-	CHECK_FALSE(created->user_application);
-	const auto person = parse_schema_class(object_classes[1]);
+	CHECK(field(*created, "Use")->text
+		  == "single-valued, read only (NO-USER-MODIFICATION), operational (directoryOperation)");
+	const auto person = c.details(schema_kind::object_class, "person");
 	REQUIRE(person);
 	CHECK(person->desc == "RFC2256: a person");
-	CHECK(person->kind == "STRUCTURAL");
-	CHECK(person->must == std::vector<std::string>{ "sn", "cn" });
-	const auto old = parse_schema_class(object_classes[3]);
+	CHECK(person->kind == "Structural object class");
+	CHECK(std::string_view(person->definition) == object_classes[1]);
+	const auto old = c.details(schema_kind::object_class, "oldThing");
 	REQUIRE(old);
 	CHECK(old->obsolete);
-	CHECK(old->kind == "AUXILIARY");
-	const auto rule = parse_schema_rule(rules[0]);
+	CHECK(old->kind == "Auxiliary object class");
+	const auto rule = c.details(schema_kind::matching_rule, "2.5.13.2");
 	REQUIRE(rule);
-	CHECK(rule->syntax == "1.3.6.1.4.1.1466.115.121.1.15");
+	CHECK(field(*rule, "Syntax")->text == "Directory String · 1.3.6.1.4.1.1466.115.121.1.15");
+	CHECK(std::string_view(rule->definition) == rules[0]);
+	// A syntax by its OID or by the description it is listed under.
+	for (const auto *name : { "1.3.6.1.4.1.1466.115.121.1.15", "Directory String" }) {
+		const auto syntax = c.details(schema_kind::syntax, name);
+		REQUIRE(syntax);
+		CHECK(syntax->oid == "1.3.6.1.4.1.1466.115.121.1.15");
+		CHECK(names(*field(*syntax, "Used by")) == std::vector<std::string>{ "name" });
+		CHECK(std::string_view(syntax->definition) == syntaxes[0]);
+	}
 }
 
 TEST_CASE("a class shows its inherited MUST and MAY, a type its rules through SUP")

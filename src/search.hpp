@@ -4,6 +4,8 @@
 
 #include "model.hpp"
 
+#include "jhetz/ldap/schema.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -27,65 +29,14 @@ enum class match_mode : std::uint8_t { contains, starts_with };
   match_mode mode,
   bool active_directory = false) -> std::string;
 
-// What an attribute type description (RFC 4512 section 4.1.2) says, as far
-// as the quick search needs it.
-struct schema_attribute
-{
-	std::string oid{};
-	std::vector<std::string> names{};
-	std::string sup{};
-	std::string syntax{};// OID, {length} removed
-	std::string substr{};
-	std::string equality{};
-	bool single_value = false;
-	bool obsolete = false;
-	bool no_user_modification = false;
-	bool user_application = true;
-	std::string desc{};
-	std::string ordering{};
-	std::string usage{};// as written; empty: userApplications
-	bool collective = false;
-};
-
-[[nodiscard]] auto parse_schema_attribute(std::string_view text) -> std::optional<schema_attribute>;
-
-// An object class description (RFC 4512 section 4.1.1), DESC and OBSOLETE
-// included.
-struct schema_class
-{
-	std::string oid{};
-	std::vector<std::string> names{};
-	std::string desc{};
-	bool obsolete = false;
-	std::vector<std::string> sup{};
-	std::string kind{};// "STRUCTURAL", "AUXILIARY" or "ABSTRACT"
-	std::vector<std::string> must{};
-	std::vector<std::string> may{};
-};
-
-[[nodiscard]] auto parse_schema_class(std::string_view text) -> std::optional<schema_class>;
-
-// A matching rule (4.1.3) or an LDAP syntax (4.1.5): OID, names, DESC and,
-// for a rule, its SYNTAX.
-struct schema_rule
-{
-	std::string oid{};
-	std::vector<std::string> names{};
-	std::string desc{};
-	std::string syntax{};
-	bool obsolete = false;
-};
-
-[[nodiscard]] auto parse_schema_rule(std::string_view text) -> std::optional<schema_rule>;
-
 // Most attributes a quick search ORs together.
 inline constexpr std::size_t max_search_attributes = 40;
 
 // The user attributes of text syntax with a substring matching rule (both
 // possibly inherited through SUP), not obsolete, one name each, the usual
 // naming attributes first, at most `limit`.
-[[nodiscard]] auto searchable_attributes(std::span<const std::string> attribute_types,
-  std::size_t limit = max_search_attributes) -> std::vector<std::string>;
+[[nodiscard]] auto searchable_attributes(const ldap::server_schema &schema, std::size_t limit = max_search_attributes)
+  -> std::vector<std::string>;
 
 // Used when the schema cannot be read.
 [[nodiscard]] auto default_search_attributes() -> std::vector<std::string>;

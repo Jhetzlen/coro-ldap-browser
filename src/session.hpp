@@ -425,7 +425,6 @@ class session
 
 	session();
 	class notices;
-	std::unique_ptr<notices> observer_{};// before client_: outlives it
 	std::unique_ptr<ldap::client> client_{};
 	server_support support_{};
 	std::vector<std::string> roots_{};
