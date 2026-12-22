@@ -201,6 +201,16 @@ TEST_CASE("the server's kind from its root DSE")
 	}
 	CHECK(no_content_sync_message(server_kind::ad_lds).contains("Microsoft AD LDS"));
 	CHECK_FALSE(ad_family(server_kind::openldap));
+
+	// The Live tab: DirSync on domain controllers, RFC 4533 elsewhere.
+	const std::string sync(ldap::sync_request_oid);
+	CHECK(live_changes_available(ad));
+	CHECK(live_changes_available(samba));
+	CHECK_FALSE(live_changes_available(lds));
+	CHECK_FALSE(live_changes_available(ldap::entry{}));
+	CHECK_FALSE(live_changes_available(dse({ { "objectClass", { "top", "OpenLDAProotDSE" } } })));
+	CHECK(live_changes_available(
+	  dse({ { "objectClass", { "top", "OpenLDAProotDSE" } }, { "supportedControl", { "1.2.840.113556.1.4.319", sync } } })));
 }
 TEST_CASE("session reads the server's schema and root DSE")
 {

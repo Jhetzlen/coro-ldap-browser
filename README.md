@@ -197,7 +197,7 @@ connection has its own tree, search and entry view. C++23 with the
 - **Rename…, Move to…** (ModifyDN) and **Delete…**: an entry with entries below it asks
   a second time ("Delete N entries"), then deletes the deepest first with a progress bar
   and stops at the first error, saying how far it got.
-- **Live** (third tab of the navigator): follows a base, scope and filter on a connection
+- **Live** (third tab of the navigator, hidden when the server offers neither of these, as AD LDS): follows a base, scope and filter on a connection
   of its own, with the tab's credentials: RFC 4533 syncrepl refreshAndPersist (OpenLDAP's
   syncprov), or on Active Directory DirSync polls woken by change notifications (with a
   clear message when the account lacks "Replicating Directory Changes"). A timeline of

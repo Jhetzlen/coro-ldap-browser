@@ -537,6 +537,7 @@ auto session::open(connect_params p, std::function<void(std::string)> notice) ->
 	}
 	if (root != nullptr) {
 		s.kind_ = detect_server(*root);
+		s.live_changes_ = live_changes_available(*root);
 		if (ad_family(s.kind_)) {
 			s.paged_slots_ = std::make_unique<request_slots>(request_window);
 		}

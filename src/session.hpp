@@ -223,6 +223,8 @@ class session
 	[[nodiscard]] auto kind() const noexcept -> server_kind { return kind_; }
 	// The root DSE lists Password Modify (RFC 3062) in supportedExtension.
 	[[nodiscard]] auto password_modify() const noexcept -> bool { return password_modify_; }
+	// live_changes_available(); true when the root DSE could not be read.
+	[[nodiscard]] auto live_changes() const noexcept -> bool { return live_changes_; }
 
 	// Null when the schema could not be read.
 	[[nodiscard]] auto schema() const noexcept -> const std::shared_ptr<const directory_schema> & { return schema_; }
@@ -431,6 +433,7 @@ class session
 	std::vector<std::string> search_attributes_{};
 	server_kind kind_ = server_kind::unknown;
 	bool password_modify_ = false;
+	bool live_changes_ = true;
 	std::shared_ptr<const directory_schema> schema_{};
 	// What the pool binds with, password included (use_password()).
 	std::shared_ptr<connect_params> credentials_{};

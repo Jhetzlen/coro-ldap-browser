@@ -525,6 +525,7 @@ export global Browser {
     callback set-password();
 
     // Live changes: state 0 stopped, 1 connecting, 2 loading, 3 live, 4 waiting, 5 failed
+    in property <bool> live-available: true;// the server can report changes: the Live tab is shown
     in property <[LiveRow]> live-events;
     in property <int> live-state;
     in property <string> live-message;

@@ -222,6 +222,7 @@ struct app::backend
 // A tab's live feed and timeline.
 struct live_view
 {
+	bool available = true;// session::live_changes(), as connecting read it: false hides the Live tab
 	std::unique_ptr<live_feed> feed{};
 	int generation = 0;
 	bool running = false;// from start to the feed's last status

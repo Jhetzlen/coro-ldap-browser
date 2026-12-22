@@ -31,6 +31,7 @@ namespace {
 		std::shared_ptr<const directory_schema> schema{};
 		server_kind server = server_kind::unknown;
 		bool password_modify = false;
+		bool live_changes = true;
 		std::optional<server_info> info{};// vendor and version, for the header's badge
 	};
 
@@ -260,6 +261,7 @@ void app::submit()
 			  .schema = s->schema(),
 			  .server = s->kind(),
 			  .password_modify = s->password_modify(),
+			  .live_changes = s->live_changes(),
 			  .info = s->opened_server_info() };
 	  },
 	  [this, p, name, save, remember, previous](const std::shared_ptr<tab> &t,
@@ -286,6 +288,7 @@ void app::submit()
 		  t->schema = roots->schema;
 		  t->server_type = roots->server;
 		  t->password_modify = roots->password_modify;
+		  t->live.available = roots->live_changes;
 		  t->server = std::move(roots->info);
 		  connected(t, roots->roots);
 		  if (save) {

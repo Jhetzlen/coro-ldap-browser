@@ -3,6 +3,7 @@
 // attributes; Restore brings one back to where it was or below another
 // parent (the dialog is in dialogs.slint). C++ side: src/app_recycle.cpp.
 import { ListView } from "std-widgets.slint";
+import { Browser } from "state.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
 import { Button, Card, Chip, EmptyState, Icon, LoadingDot, TextField } from "widgets.slint";
 
@@ -224,7 +225,7 @@ export component DeletedPage inherits VerticalLayout {
                     : RecycleBin.loading ? "Reading the deleted objects…"
                     : RecycleBin.filter != "" ? "No deleted object matches the filter"
                     : RecycleBin.loaded ? "No deleted objects" : RecycleBin.error != "" ? "Not listed" : "Press Refresh to list them";
-                hint: !RecycleBin.available ? "This server is not an Active Directory domain controller; the Live tab can still restore what it saw deleted." : "";
+                hint: !RecycleBin.available ? "This server is not an Active Directory domain controller" + (Browser.live-available ? "; the Live tab can still restore what it saw deleted." : ".") : "";
             }
             if RecycleBin.rows.length > 0: HorizontalLayout {
                 padding-left: 48px;

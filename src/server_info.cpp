@@ -2,6 +2,7 @@
 
 #include "text.hpp"
 
+#include "jhetz/ldap/content_sync.hpp"
 #include "jhetz/ldap/dn.hpp"
 
 #include <algorithm>
@@ -176,6 +177,13 @@ auto server_kind_name(server_kind kind) noexcept -> std::string_view
 		break;
 	}
 	return {};
+}
+
+auto live_changes_available(const ldap::entry &root) -> bool
+{
+	const auto *controls = root.find("supportedControl");
+	return domain_controller(detect_server(root))
+		   || (controls != nullptr && std::ranges::find(*controls, ldap::sync_request_oid) != controls->end());
 }
 
 auto no_content_sync_message(server_kind kind) -> std::string

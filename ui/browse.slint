@@ -274,7 +274,9 @@ component NavigatorPane inherits Card {
         Segmented {
             horizontal-stretch: 1;
             item-height: 26px;
-            options: ["Directory", Browser.searched ? "Results · \{Browser.results.length}" : "Results", Browser.live-state >= 1 && Browser.live-state <= 4 ? "Live ●" : "Live"];
+            property <string> results-label: Browser.searched ? "Results · \{Browser.results.length}" : "Results";
+            property <string> live-label: Browser.live-state >= 1 && Browser.live-state <= 4 ? "Live ●" : "Live";
+            options: Browser.live-available ? ["Directory", self.results-label, self.live-label] : ["Directory", self.results-label];
             controlled: true;
             current: Browser.left-tab;
             changed(i) => { Browser.left-tab = i; }

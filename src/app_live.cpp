@@ -154,6 +154,7 @@ void app::push_live(const tab &t, bool fields)
 	}
 	const auto &b = ui_->global<Browser>();
 	const auto &v = t.live;
+	b.set_live_available(v.available);
 	b.set_live_events(v.model);
 	b.set_live_state(state_index(v));
 	b.set_live_message(slint::SharedString(v.status.message));
