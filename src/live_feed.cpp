@@ -166,7 +166,7 @@ auto live_feed::core::run() -> task<void>
 
 auto live_feed::core::watch(ldap::connection &c, int &attempt) -> task<outcome>
 {
-	bool active_directory = false;
+	auto kind = server_kind::unknown;
 	bool content_sync = true;
 	ldap::string_list wanted{ "supportedControl" };
 	wanted.insert(wanted.end(), server_kind_attributes.begin(), server_kind_attributes.end());
@@ -176,20 +176,16 @@ auto live_feed::core::watch(ldap::connection &c, int &attempt) -> task<outcome>
 	}
 	if (dse && !dse->entries.empty()) {
 		const auto &root = dse->entries.front();
-		active_directory = domain_controller(detect_server(root));
+		kind = detect_server(root);
 		content_sync = has_value(root, "supportedControl", ldap::sync_request_oid);
 	}
-	if (active_directory) {
+	if (domain_controller(kind)) {
 		co_return co_await dirsync(c, attempt);
 	}
 	if (content_sync) {
 		co_return co_await syncrepl(c, attempt);
 	}
-	report({
-	  .state = feed_state::failed,
-	  .message = "This server does not offer content synchronization (RFC 4533): on OpenLDAP, add the syncprov "
-				 "overlay to the database",
-	});
+	report({ .state = feed_state::failed, .message = no_content_sync_message(kind) });
 	co_return outcome::failed;
 }
 

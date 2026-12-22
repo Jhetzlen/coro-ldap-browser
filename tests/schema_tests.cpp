@@ -193,6 +193,13 @@ TEST_CASE("the server's kind from its root DSE")
 	CHECK(domain_controller(server_kind::samba_ad));
 	CHECK_FALSE(domain_controller(server_kind::ad_lds));
 	CHECK(ad_family(server_kind::ad_lds));
+	// The syncprov hint is for OpenLDAP only.
+	CHECK(no_content_sync_message(server_kind::openldap).contains("syncprov"));
+	for (const auto kind : { server_kind::ad_lds, server_kind::ds389, server_kind::unknown }) {
+		CHECK_FALSE(no_content_sync_message(kind).contains("OpenLDAP"));
+		CHECK_FALSE(no_content_sync_message(kind).contains("syncprov"));
+	}
+	CHECK(no_content_sync_message(server_kind::ad_lds).contains("Microsoft AD LDS"));
 	CHECK_FALSE(ad_family(server_kind::openldap));
 }
 TEST_CASE("session reads the server's schema and root DSE")

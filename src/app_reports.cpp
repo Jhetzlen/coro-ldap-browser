@@ -113,8 +113,10 @@ void app::push_reports(const tab &t)
 	assign(*v.report_model, std::move(items));
 	const auto &r = ui_->global<Reports>();
 	r.set_items(v.report_model);
-	r.set_server(slint::SharedString(
-	  v.kind_known ? (v.active_directory ? "Active Directory" : "OpenLDAP and other LDAP servers") : ""));
+	const auto server = server_kind_name(t.server_type);
+	r.set_server(slint::SharedString(!v.kind_known	   ? std::string_view()
+									 : !server.empty() ? server
+													   : std::string_view("LDAP server")));
 	r.set_base(slint::SharedString(t.roots.empty() ? std::string("the root") : t.roots.front()));
 	r.set_loading(!v.kind_known);
 	r.set_running(v.running);

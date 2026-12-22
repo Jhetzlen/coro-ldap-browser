@@ -178,6 +178,16 @@ auto server_kind_name(server_kind kind) noexcept -> std::string_view
 	return {};
 }
 
+auto no_content_sync_message(server_kind kind) -> std::string
+{
+	if (kind == server_kind::openldap) {
+		return "This server does not offer content synchronization (RFC 4533): add the syncprov overlay to the database";
+	}
+	const auto name = server_kind_name(kind);
+	return std::format("Live changes are not available: {} does not offer content synchronization (RFC 4533)",
+	  name.empty() ? std::string_view("this server") : name);
+}
+
 auto describe_root_dse(const ldap::entry &root) -> server_info
 {
 	server_info out{

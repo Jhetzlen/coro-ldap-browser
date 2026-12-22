@@ -88,6 +88,10 @@ inline constexpr std::array<std::string_view, 5> server_kind_attributes{
 	return domain_controller(kind) || kind == server_kind::ad_lds;
 }
 
+// Why the live feed cannot watch a server without content synchronization
+// (RFC 4533), with what to do about it where that is known.
+[[nodiscard]] auto no_content_sync_message(server_kind kind) -> std::string;
+
 // From the root DSE read with "*" and "+".
 [[nodiscard]] auto describe_root_dse(const ldap::entry &root) -> server_info;
 
