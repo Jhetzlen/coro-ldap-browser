@@ -35,7 +35,13 @@ TEST_CASE("validate checks the fields of the chosen combination")
 	p.security = transport::start_tls;
 	CHECK(validate(p).ok());
 	p.bind_dn = "not a dn";
-	CHECK_FALSE(validate(p).bind_dn.empty());
+	CHECK(validate(p).bind_dn == "Not a valid DN");
+	p.bind_dn = "cn=jdoe@corp.example.com,broken";
+	CHECK(validate(p).bind_dn == "Not a valid DN");
+	for (const auto *name : { "jdoe@corp.example.com", "CORP\\jdoe" }) {// Active Directory login names
+		p.bind_dn = name;
+		CHECK(validate(p).bind_dn.contains("NTLM"));
+	}
 
 	p = { .security = transport::plain, .host = "h", .auth = auth_method::external };
 	CHECK_FALSE(validate(p).auth.empty());

@@ -102,7 +102,11 @@ auto validate(const connect_params &p) -> form_errors
 		if (p.bind_dn.empty()) {
 			e.bind_dn = "Enter the DN to bind as, e.g. cn=admin,dc=example,dc=org";
 		} else if (!ldap::dn::parse(p.bind_dn)) {
-			e.bind_dn = "Not a valid DN";
+			// user@domain or DOMAIN\user: an Active Directory extension (MS-ADTS
+			// 5.1.1.1.1). RFC 4511 section 4.2 has a DN there, as coro-ldap does.
+			const bool login_name = p.bind_dn.find('=') == std::string::npos && p.bind_dn.find_first_of("@\\") != std::string::npos;
+			e.bind_dn = login_name ? "A simple bind needs the full DN here. To sign in with this name, choose NTLM"
+								   : "Not a valid DN";
 		}
 		if (p.password.empty()) {
 			e.password = "Enter the password for this DN";
