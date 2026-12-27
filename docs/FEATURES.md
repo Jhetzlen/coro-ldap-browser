@@ -243,3 +243,22 @@ For a quick overview, see the [README](../README.md).
 - **Errors** in a dismissible banner, one sentence ("Invalid credentials: check the
   bind DN and password") with the library's full message behind "Details".
 - Full UTF-8 in DNs, values and filters.
+- **History and undo**: every write (edits, bulk edits, imports, memberships, account
+  changes, renames, moves, creations, deletes) is recorded per server in
+  `~/.config/coro-ldap-browser/history/` (mode 0600; `%APPDATA%` on Windows), with the
+  values before and after. The History tab lists them and undoes any of them, a bulk edit
+  or an import as one; an undo is itself recorded and can be undone. A modify is undone
+  value by value, so that later changes to other values stay; it is refused, naming the
+  attribute, when what it wrote was changed again since. A creation is undone only while
+  the entry is as it was created. Before a delete, the whole subtree and the groups that
+  list it (`member`, `uniqueMember`) are saved; the undo adds them back, parents first. The
+  entries get new operational attributes (`entryUUID`…). Passwords being set are never recorded
+  and cannot be undone. On Active Directory, deletes are restored from the Deleted tab instead,
+  which keeps the SID. The last 20,000 changes are kept, 64 MB at most.
+- **Someone else's changes**: Apply asserts the entry is as it was read (RFC 4528 on
+  `entryCSN`; on Active Directory `uSNChanged` is compared just before the request). When it is not, the entry is
+  read again and the pending edits are merged onto it value by value; only an attribute both sides
+  changed in ways that do not add up asks: keep mine, theirs, or both.
+- **Auxiliary object classes**: in edit mode, *Classes…* beside the entry's classes adds and removes
+  auxiliary ones, checked against the schema. One added brings its required attributes as empty
+  fields; one still in use by an attribute is not removed. The structural class cannot change.

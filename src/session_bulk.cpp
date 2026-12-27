@@ -37,6 +37,7 @@ auto session::bulk_state(bulk_request request, std::vector<std::string> dns) -> 
 auto session::apply_bulk(const bulk_plan &plan, std::stop_token stop, std::function<void(std::size_t)> progress)
   -> task<std::vector<bulk_outcome>>
 {
+	const auto batch = together("Bulk edit");
 	co_return co_await send_bulk(
 	  plan,
 	  [this](const bulk_item &item) -> task<ldap::result<void>> {

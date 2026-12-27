@@ -5,6 +5,7 @@
 // back through slint::invoke_from_event_loop.
 #pragma once
 
+#include "change_log.hpp"
 #include "app.h"
 #include "compare.hpp"
 #include "connect_params.hpp"
@@ -20,6 +21,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stop_token>
@@ -121,7 +123,9 @@ class app
 	void leave_entry(const std::shared_ptr<tab> &t, std::function<void(const std::shared_ptr<tab> &)> proceed);
 	// select() behind leave_entry(); nothing for the entry already shown.
 	void open_entry(const std::shared_ptr<tab> &t, const std::string &dn);
+	// The entry read again and the pending edits put on top (entry_edit::rebase).
 	void reload_entry(const std::shared_ptr<tab> &t);
+	void push_classes(const tab &t);
 	void open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::string dn);
 	void close_dialog();
 	void dialog_failed(const ldap::error &e);
@@ -266,6 +270,14 @@ class app
 	// What the server is (Active Directory, its schema), read once.
 	void read_server_kind(const std::shared_ptr<tab> &t);
 	void run_report(const std::shared_ptr<tab> &t, int index, const std::string &days);
+
+	// app_history.cpp: the History page, the changes made and their undo.
+	void connect_history_callbacks();
+	// The history of the server `p` connects to, shared by its tabs.
+	[[nodiscard]] auto history_for(const connect_params &p) -> std::shared_ptr<change_log>;
+	void push_history(const tab &t);
+	// The change selected, or the newest one that can be undone.
+	void undo_change(const std::shared_ptr<tab> &t, bool last);
 
 	// app_recycle.cpp: the Deleted page, Active Directory's deleted objects.
 	void connect_recycle_callbacks();
@@ -422,6 +434,7 @@ class app
 	std::filesystem::path profiles_file_;
 	std::vector<profile> profiles_;
 	std::vector<std::shared_ptr<tab>> tabs_;
+	std::map<std::filesystem::path, std::shared_ptr<change_log>> histories_;
 	std::shared_ptr<tab> connecting_;
 	// connecting_ started from the sidebar, not the form: on failure, show the form.
 	bool reconnecting_ = false;

@@ -243,18 +243,21 @@ void app::submit()
 	t->params = p;
 	t->password = p.password;
 	t->params.password.clear();
+	t->log = history_for(p);
 	connecting_ = t;
 	b.set_form_busy(true);
 	refresh_tabs();
 	run(
 	  t,
-	  [p, notice = notices_for(t)](std::unique_ptr<session> &s)
+	  [p, notice = notices_for(t), log = t->log](std::unique_ptr<session> &s)
 		-> task<ldap::result<opened_session>> {
 		  auto opened = co_await session::open(p, notice);
 		  if (!opened) {
 			  co_return std::unexpected(std::move(opened.error()));
 		  }
 		  s = std::make_unique<session>(std::move(*opened));
+		  s->record_in(log, identity(p));
+		  (void)log->problem();// read here: the file may be long
 		  // The header's badge from the root DSE open() read; cn=Monitor
 		  // after, beside the tree's first level (connected()).
 		  co_return opened_session{ .roots = s->roots(),

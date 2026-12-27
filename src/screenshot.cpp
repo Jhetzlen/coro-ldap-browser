@@ -425,6 +425,67 @@ namespace {
 				browser().invoke_value_removed("mobile", 0);
 			});
 		}
+		if (o.scene == "classes" || o.scene == "classes-pending") {
+			// --select's auxiliary classes, --search's one added.
+			steps.emplace_back([browser] { browser().invoke_edit_toggled(); });
+			steps.emplace_back([browser, &o] {
+				browser().invoke_open_dialog("classes", "");
+				browser().invoke_class_toggled(slint::SharedString(o.search));
+				if (o.scene == "classes-pending") {
+					browser().invoke_dialog_closed();
+				}
+			});
+		}
+		if (o.scene == "conflict") {
+			// The entry edited here and, from a second connection, by someone else before Apply.
+			steps.emplace_back([browser] { browser().invoke_edit_toggled(); });
+			steps.emplace_back([browser] {
+				browser().invoke_value_edited("title", 0, "Senior Directory Engineer");
+				browser().invoke_value_added("mail");
+				browser().invoke_value_edited("mail", 2, "j.doe@example.org");
+			});
+			steps.emplace_back([&a, &o] {
+				a.new_connection();
+				a.fill_form(o.params, "Someone else");
+				a.submit();
+			});
+			steps.emplace_back([&a, &o] { a.reveal(o.select); });
+			steps.emplace_back([browser] { browser().invoke_edit_toggled(); });
+			steps.emplace_back([browser] {
+				browser().invoke_value_edited("title", 0, "Principal Engineer");
+				browser().invoke_value_removed("mobile", 0);
+				browser().invoke_apply();
+			});
+			steps.emplace_back([&a] { a.activate(0); });
+			steps.emplace_back([browser] { browser().invoke_apply(); });
+		}
+		if (o.scene == "history") {
+			// --select edited, then --search deleted and brought back; the edit's details.
+			const auto history = [&a]() -> const ChangeHistory & { return a.window()->global<ChangeHistory>(); };
+			steps.emplace_back([browser] { browser().invoke_edit_toggled(); });
+			steps.emplace_back([browser] {
+				browser().invoke_value_edited("title", 0, "Lead Directory Engineer");
+				browser().invoke_value_added("mail");
+				browser().invoke_value_edited("mail", 2, "lead@example.org");
+				browser().invoke_apply();
+			});
+			steps.emplace_back([browser, &o] { browser().invoke_open_dialog("delete", slint::SharedString(o.search)); });
+			steps.emplace_back([browser] {
+				browser().set_delete_confirmed_subtree(true);
+				browser().invoke_delete_entry();
+			});
+			steps.emplace_back([browser] {
+				browser().set_view(6);
+				browser().invoke_view_changed();
+			});
+			steps.emplace_back([history] { history().invoke_undo_last(); });
+			steps.emplace_back([history] {
+				const auto rows = history().get_rows();
+				if (rows->row_count() > 0) {
+					history().invoke_select(rows->row_data(rows->row_count() - 1)->id);
+				}
+			});
+		}
 		if (o.scene == "add-attribute") {
 			// --select in edit mode, its "Add attribute" picker filtered by --search.
 			steps.emplace_back([browser] { browser().invoke_edit_toggled(); });

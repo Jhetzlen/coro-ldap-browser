@@ -187,7 +187,7 @@ export component Header inherits Rectangle {
     // spacing (narrow), so the header never overflows.
     in property <bool> compact;
     in property <bool> narrow;
-    property <[string]> views: ["Browse", "Schema", "Server", "Compare", "Reports", "Deleted"];
+    property <[string]> views: ["Browse", "Schema", "Server", "Compare", "Reports", "Deleted", "History"];
     background: Theme.surface;
     if Browser.editing: Rectangle {
         y: 0px;
@@ -263,12 +263,12 @@ export component Header inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
                 options: root.views;
-                item-padding: root.compact ? 16px : 24px;
+                item-padding: root.compact ? 8px : 20px;
                 controlled: true;
                 current: Browser.view;
                 changed(i) => { Browser.view = i; Browser.view-changed(); }
             }
-            // Narrow: the five tabs would squeeze the connection's name to "…".
+            // Narrow: the tabs would squeeze the connection's name to "…".
             if root.narrow: ViewMenu {
                 y: (parent.height - self.height) / 2;
                 options: root.views;

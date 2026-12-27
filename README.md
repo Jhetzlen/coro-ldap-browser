@@ -59,7 +59,8 @@ signed in with. On Linux you need a ticket first: a domain login gives you one, 
 | | |
 |---|---|
 | **Find people and groups fast.** Type part of a name, mail or phone number; results appear as you type. | ![Search results with the matching text highlighted](docs/screenshots/search.png) |
-| **Edit safely.** See every pending change before sending it, and get a warning if someone else changed the entry meanwhile. | ![Editing an entry, with three pending changes](docs/screenshots/edit.png) |
+| **Edit safely.** See every pending change before sending it, and if someone else changed the entry meanwhile, your changes are put on top of theirs. | ![Editing an entry, with three pending changes](docs/screenshots/edit.png) |
+| **Undo.** Every change you make is listed, with the old and new values, and can be taken back, deleted entries included. | ![The history of changes](docs/screenshots/history.png) |
 | **Manage accounts.** On Active Directory, AD LDS and OpenLDAP, see who is locked out or whose password is about to expire; unlock, disable or lock accounts, reset passwords. | ![An Active Directory account and its status](docs/screenshots/ad-account.png) |
 | **Run ready-made reports.** Disabled accounts, expiring passwords, empty groups and more, exportable to CSV. | ![The list of reports](docs/screenshots/reports.png) |
 | **Work in light or dark**, with several servers open side by side. | ![The dark theme](docs/screenshots/browse-dark.png) |
@@ -87,6 +88,10 @@ Some features depend on what the server offers.
 
 Passwords are saved only if you tick **Remember the password**, and then in your system's own
 keyring (Credential Manager on Windows, GNOME Keyring or KWallet on Linux), never in a file.
+The **History** tab keeps what is needed to undo your changes in a file only you can read, next to
+your settings. It never holds a password you set, but a deleted entry is kept with its password
+*hash* when the server shows it, so that it can come back. **Clear history** deletes the file.
+
 The app refuses to send a password over an unencrypted connection unless you allow it.
 
 ## Is my download genuine?

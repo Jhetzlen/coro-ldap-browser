@@ -839,6 +839,10 @@ auto search_hits::note_for(std::size_t shown) const -> std::string
 
 auto change_guard(const entry_data &e) -> std::optional<std::pair<std::string, std::string>>
 {
+	// Active Directory's own counter: every change of the entry moves it.
+	if (const auto *usn = e.user.find("uSNChanged"); usn != nullptr && !usn->empty()) {
+		return std::pair<std::string, std::string>{ "uSNChanged", std::string(usn->front()) };
+	}
 	for (const auto *type : { "entryCSN", "modifyTimestamp" }) {
 		if (const auto *v = e.operational.find(type); v != nullptr && !v->empty()) {
 			return std::pair<std::string, std::string>{ type, std::string(v->front()) };
@@ -847,7 +851,7 @@ auto change_guard(const entry_data &e) -> std::optional<std::pair<std::string, s
 	return std::nullopt;
 }
 
-auto session::modify(std::string_view dn,
+auto session::send_modify(std::string_view dn,
   std::vector<ldap::modify_change> changes,
   const std::optional<std::pair<std::string, std::string>> &guard) -> task<ldap::result<void>>
 {
@@ -861,7 +865,7 @@ auto session::modify(std::string_view dn,
 	// attribute the request replaces with one value becomes a delete of the
 	// value read and an add of the new one: refused (noSuchAttribute) when the
 	// value changed meanwhile, reported as the assertion's failure. Any other
-	// guard is dropped there.
+	// guard is compared just before the request there.
 	bool swapped = false;
 	if (guard && support_.assertion) {
 		request.controls.push_back(ldap::assertion{
@@ -879,6 +883,12 @@ auto session::modify(std::string_view dn,
 			request.changes.insert(request.changes.begin() + index + 1,
 			  ldap::mod::add(guard->first, std::vector<std::string>{ value }));
 			swapped = true;
+		} else if (auto now = co_await read_one(dn, { guard->first }); now && *now) {
+			const auto *value = (*now)->find(guard->first);
+			if (value != nullptr && !value->empty() && std::string_view(value->front()) != guard->second) {
+				co_return ldap::fail(ldap::errc::assertion_failed,
+				  std::format("modify {}: {} changed since it was read", dn, guard->first));
+			}
 		}
 	}
 	auto done = co_await on_lease(
@@ -895,7 +905,7 @@ auto session::modify(std::string_view dn,
 	co_return ldap::result<void>{};
 }
 
-auto session::add(std::string_view dn, const std::vector<edit_attribute> &attributes) -> task<ldap::result<void>>
+auto session::send_add(std::string_view dn, const std::vector<edit_attribute> &attributes) -> task<ldap::result<void>>
 {
 	auto entry = parse_dn(dn);
 	if (!entry) {
@@ -913,7 +923,10 @@ auto session::add(std::string_view dn, const std::vector<edit_attribute> &attrib
 	co_return ldap::result<void>{};
 }
 
-auto session::rename(std::string_view dn, std::string_view new_rdn, bool delete_old_rdn, std::string_view new_superior)
+auto session::send_rename(std::string_view dn,
+  std::string_view new_rdn,
+  bool delete_old_rdn,
+  std::string_view new_superior)
   -> task<ldap::result<std::string>>
 {
 	auto entry = parse_dn(dn);
@@ -954,9 +967,13 @@ auto session::set_password(std::string_view dn, std::string new_password)
 	if (!new_password.empty()) {
 		request.new_password = std::move(new_password);
 	}
-	co_return co_await on_lease(false, [&request](ldap::connection &conn) {
+	auto done = co_await on_lease(false, [&request](ldap::connection &conn) {
 		return ldap::password_modify(conn, ldap::password_modify_params(request));
 	});
+	if (done) {
+		record_password(dn);
+	}
+	co_return done;
 }
 
 auto session::subtree(std::string_view dn) -> task<ldap::result<std::vector<std::string>>>
@@ -981,7 +998,7 @@ auto session::subtree(std::string_view dn) -> task<ldap::result<std::vector<std:
 	co_return by_depth(std::move(depth), true);
 }
 
-auto session::remove(const std::vector<std::string> &dns,
+auto session::send_remove(const std::vector<std::string> &dns,
   const std::function<void(std::size_t)> &progress,
   std::stop_token stop) -> task<delete_report>
 {

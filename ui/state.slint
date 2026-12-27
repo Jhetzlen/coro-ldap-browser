@@ -152,6 +152,14 @@ export struct NewField {
 }
 
 // An item of a picker list (attributes, classes, containers).
+// An attribute someone else changed too, for the user to settle.
+export struct ConflictRow {
+    attribute: string,
+    both: bool,// keeping both sides' values makes sense
+    mine: string,
+    theirs: string,
+}
+
 export struct Choice {
     checked: bool,
     detail: string,
@@ -418,7 +426,12 @@ export global Browser {
     in property <[DiffRow]> pending;
     in property <bool> applying;
     in property <string> edit-error;
-    in property <bool> conflict;
+    in property <bool> conflict;// someone else changed the entry: read again, the edits on top
+    in property <[ConflictRow]> conflicts;
+    callback conflict-resolved(string, int);// 0 mine, 1 theirs, 2 both
+    in property <bool> has-classes;// auxiliary classes can be added and removed
+    in property <[Choice]> class-choices;
+    callback class-toggled(string);
     in property <bool> has-password;
     // Why "Set password…" is disabled (no Password Modify, not an AD account); empty: allowed.
     in property <string> password-refused;
@@ -430,7 +443,7 @@ export global Browser {
     callback discard();
     callback reload-entry();
 
-    // Dialogs: "", "new-entry", "rename", "move", "delete", "password", "file", "photo", "add-attribute",
+    // Dialogs: "", "new-entry", "rename", "move", "delete", "password", "file", "photo", "add-attribute", "classes",
     // "unsaved" (pending edits before leaving the entry: Apply / Discard / Cancel), "export", "import",
     // "restore" (a deleted entry re-added from its copy)
     in property <string> dialog;
@@ -495,6 +508,7 @@ export global Browser {
     in-out property <string> move-superior;
     in property <int> delete-count;// -1 while counting
     in property <int> delete-done;
+    in property <string> delete-undo;// how it can be brought back
     in-out property <bool> delete-confirmed-subtree;
     in property <string> delete-result;
     in-out property <string> new-password;

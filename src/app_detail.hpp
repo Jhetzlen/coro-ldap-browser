@@ -412,6 +412,16 @@ struct app::tab
 	std::vector<std::string> bookmarks{};
 	// The Results table, saved searches, reports (app_table.cpp, app_reports.cpp)
 	table_view table{};
+	// The changes made on this server, the History page (app_history.cpp)
+	std::shared_ptr<change_log> log{};
+	struct history_view
+	{
+		std::uint64_t selected = 0;// a change's first record
+		std::string filter{};
+		std::string result{};// of the last undo
+		bool failed = false;
+		bool busy = false;
+	} changes{};
 	// Active Directory's deleted objects, the Deleted page (app_recycle.cpp)
 	recycle_view recycle{};
 };

@@ -64,14 +64,273 @@ entry_edit::entry_edit(const ldap::entry &user, std::shared_ptr<const directory_
 		original_.push_back({ .name = std::string(a.type.text()), .values = { a.values.begin(), a.values.end() } });
 	}
 	current_ = original_;
+	original_classes_ = object_classes_;
 	if (auto parsed = ldap::dn::parse(dn_); parsed && !parsed->empty()) {
 		for (const auto &ava : parsed->rdns().front().avas) {
 			rdn_.emplace_back(ava.type.text(), ava.value);
 		}
 	}
+	reallow();
+}
+
+void entry_edit::reallow()
+{
 	if (schema_) {
 		allowed_ = schema_->allowed(object_classes_);
 	}
+}
+
+void entry_edit::discard()
+{
+	current_ = original_;
+	object_classes_ = original_classes_;
+	conflicts_.clear();
+	reallow();
+}
+
+// ---- merging with someone else's change
+
+void entry_edit::rebase(const ldap::entry &theirs)
+{
+	const entry_edit other(theirs, schema_);
+	const auto key_of = [this](std::string_view name) { return description_key(schema_.get(), name); };
+	const auto at = [&key_of](const std::vector<edit_attribute> &list, const std::string &key) -> const edit_attribute * {
+		const auto it = std::ranges::find_if(list, [&](const edit_attribute &a) { return key_of(a.name) == key; });
+		return it != list.end() ? &*it : nullptr;
+	};
+	const auto values_at = [&at](const std::vector<edit_attribute> &list, const std::string &key) {
+		const auto *a = at(list, key);
+		return a != nullptr ? non_empty(a->values) : std::vector<std::string>{};
+	};
+	// Conflicts not settled yet: the values pending are the user's, still in question.
+	conflicts_.clear();
+	std::vector<edit_attribute> merged;
+	std::unordered_set<std::string> seen;
+	const auto merge = [&](const std::string &name) {
+		const auto key = key_of(name);
+		if (!seen.insert(key).second) {
+			return;
+		}
+		const auto base = values_at(original_, key);
+		const auto mine = values_at(current_, key);
+		const auto now = values_at(other.original_, key);
+		const auto removed = minus(base, mine);
+		const auto added = minus(mine, base);
+		const auto their_removed = minus(base, now);
+		const auto their_added = minus(now, base);
+		const auto keep = [&](std::vector<std::string> values) {
+			if (!values.empty()) {
+				merged.push_back({ .name = name, .values = std::move(values) });
+			}
+		};
+		if (their_removed.empty() && their_added.empty()) {
+			if (const auto *a = at(current_, key)) {
+				merged.push_back(*a);// fields still being typed included
+			}
+			return;
+		}
+		if ((removed.empty() && added.empty()) || (minus(mine, now).empty() && minus(now, mine).empty())) {
+			keep(now);
+			return;
+		}
+		const auto common = minus(removed, minus(removed, their_removed));// both removed or replaced these
+		const bool replaced = !common.empty() && (!added.empty() || !their_added.empty());
+		const bool gone = (mine.empty() && !their_added.empty()) || (now.empty() && !added.empty());
+		if (single_value(name) || replaced || gone) {
+			conflicts_.push_back({ .attribute = name,
+			  .mine = mine,
+			  .theirs = now,
+			  .both = !single_value(name) && !mine.empty() && !now.empty() });
+			keep(mine);
+			return;
+		}
+		auto values = minus(now, removed);
+		for (const auto &v : minus(added, now)) {
+			values.push_back(v);
+		}
+		keep(std::move(values));
+	};
+	for (const auto *list : { &std::as_const(other.original_), &std::as_const(current_), &std::as_const(original_) }) {
+		for (const auto &a : *list) {
+			merge(a.name);
+		}
+	}
+	const auto [classes_added, classes_removed] = class_delta();
+	original_classes_ = other.original_classes_;
+	object_classes_ = classes_minus(original_classes_, classes_removed);
+	for (const auto &c : classes_added) {
+		if (!has_class(c)) {
+			object_classes_.push_back(c);
+		}
+	}
+	original_ = other.original_;
+	current_ = std::move(merged);
+	reallow();
+}
+
+void entry_edit::resolve(std::string_view attribute, conflict_choice choice)
+{
+	const auto it = std::ranges::find_if(
+	  conflicts_, [&](const edit_conflict &c) { return text::iequals(c.attribute, attribute); });
+	if (it == conflicts_.end()) {
+		return;
+	}
+	const edit_conflict c = std::move(*it);
+	conflicts_.erase(it);
+	if (choice == conflict_choice::mine) {
+		return;// pending already, as typed since
+	}
+	auto values = c.theirs;
+	if (choice == conflict_choice::both) {
+		for (const auto &v : minus(c.mine, c.theirs)) {
+			values.push_back(v);
+		}
+	}
+	auto *a = find(c.attribute);
+	if (values.empty()) {
+		std::erase_if(current_, [a](const edit_attribute &x) { return &x == a; });
+	} else if (a != nullptr) {
+		a->values = std::move(values);
+	} else {
+		current_.push_back({ .name = c.attribute, .values = std::move(values) });
+	}
+}
+
+// ---- auxiliary classes
+
+auto entry_edit::class_key(std::string_view name) const -> std::string
+{
+	const auto *c = schema_ ? schema_->object_class(name) : nullptr;
+	return text::ascii_lower(c != nullptr && !c->names.empty() ? std::string_view(c->names.front()) : name);
+}
+
+auto entry_edit::has_class(std::string_view name) const -> bool
+{
+	const auto key = class_key(name);
+	return std::ranges::any_of(object_classes_, [&](const std::string &c) { return class_key(c) == key; });
+}
+
+auto entry_edit::classes_minus(const std::vector<std::string> &a, const std::vector<std::string> &b) const
+  -> std::vector<std::string>
+{
+	std::vector<std::string> out;
+	for (const auto &c : a) {
+		const auto key = class_key(c);
+		if (std::ranges::none_of(b, [&](const std::string &o) { return class_key(o) == key; })) {
+			out.push_back(c);
+		}
+	}
+	return out;
+}
+
+auto entry_edit::class_delta() const -> std::pair<std::vector<std::string>, std::vector<std::string>>
+{
+	return { classes_minus(object_classes_, original_classes_), classes_minus(original_classes_, object_classes_) };
+}
+
+auto entry_edit::auxiliary_classes() const -> std::vector<class_choice>
+{
+	std::vector<class_choice> out;
+	if (!schema_) {
+		return out;
+	}
+	for (const auto &name : schema_->classes_of(ldap::object_class_kind::auxiliary)) {
+		class_choice c{ .name = name, .present = has_class(name) };
+		if (const auto *t = schema_->object_class(name)) {
+			for (const auto &m : t->must) {
+				c.must.push_back(schema_->canonical(m));
+			}
+		}
+		out.push_back(std::move(c));
+	}
+	return out;
+}
+
+auto entry_edit::class_problem(std::string_view name, std::string &shown) const -> std::string
+{
+	if (locked("objectClass")) {
+		return "You can't change this entry's object classes";
+	}
+	const auto *c = schema_ ? schema_->object_class(name) : nullptr;
+	if (c == nullptr) {
+		return schema_ ? std::format("{} is not in the server's schema", name)
+					   : std::string("The schema is unknown: classes cannot be checked");
+	}
+	shown = std::string(c->names.empty() ? c->oid : c->names.front());
+	if (c->kind != ldap::object_class_kind::auxiliary) {
+		return std::format("{} is not auxiliary: the structural class cannot change", shown);
+	}
+	return {};
+}
+
+auto entry_edit::add_class(std::string_view name) -> std::string
+{
+	std::string shown;
+	if (auto problem = class_problem(name, shown); !problem.empty()) {
+		return problem;
+	}
+	if (has_class(shown)) {
+		return std::format("The entry has {} already", shown);
+	}
+	object_classes_.push_back(shown);
+	reallow();
+	for (const auto &m : allowed_.must) {
+		if (find(m) == nullptr && editable(m)) {
+			current_.push_back({ .name = m, .values = { std::string() } });
+		}
+	}
+	return {};
+}
+
+auto entry_edit::remove_class(std::string_view name) -> std::string
+{
+	std::string shown;
+	if (auto problem = class_problem(name, shown); !problem.empty()) {
+		return problem;
+	}
+	if (!has_class(shown)) {
+		return std::format("The entry has no {}", shown);
+	}
+	auto rest = classes_minus(object_classes_, { shown });
+	const auto after = schema_->allowed(rest);
+	const auto allows = [this](const allowed_attributes &a, std::string_view attribute) {
+		// By type: options are the client's choice.
+		const auto key =
+		  description_key(schema_.get(), attribute.substr(0, std::min(attribute.find(';'), attribute.size())));
+		const auto is = [&key](const std::string &n) { return text::ascii_lower(n) == key; };
+		return std::ranges::any_of(a.must, is) || std::ranges::any_of(a.may, is);
+	};
+	std::string needing;
+	for (const auto &a : current_) {
+		if (!non_empty(a.values).empty() && allows(allowed_, a.name) && !allows(after, a.name)) {
+			needing += (needing.empty() ? "" : ", ") + a.name;
+		}
+	}
+	if (!needing.empty()) {
+		return std::format("Remove {} first: only {} allows it", needing, shown);
+	}
+	std::erase_if(
+	  current_, [&](const edit_attribute &a) { return non_empty(a.values).empty() && !allows(after, a.name); });
+	object_classes_ = std::move(rest);
+	reallow();
+	return {};
+}
+
+auto entry_edit::missing() const -> std::string
+{
+	if (const auto [added, removed] = class_delta(); added.empty() && removed.empty()) {
+		return {};
+	}
+	for (const auto &m : allowed_.must) {
+		const auto key = text::ascii_lower(m);
+		const bool has = std::ranges::any_of(current_, [&](const edit_attribute &a) {
+			return description_key(schema_.get(), a.name) == key && !non_empty(a.values).empty();
+		});
+		if (!has && editable(m)) {
+			return std::format("{} is required by the entry's classes: give it a value", m);
+		}
+	}
+	return {};
 }
 
 auto entry_edit::find(std::string_view attribute) -> edit_attribute *
@@ -254,6 +513,10 @@ auto entry_edit::remove_value(std::string_view attribute, std::size_t index) -> 
 auto entry_edit::changes() const -> std::vector<ldap::modify_change>
 {
 	std::vector<ldap::modify_change> out;
+	const auto [classes_added, classes_removed] = class_delta();
+	if (!classes_added.empty()) {
+		out.push_back(ldap::mod::add("objectClass", classes_added));
+	}
 	std::vector<std::string> names;
 	for (const auto *list : { &original_, &current_ }) {
 		for (const auto &a : *list) {
@@ -293,12 +556,22 @@ auto entry_edit::changes() const -> std::vector<ldap::modify_change>
 			}
 		}
 	}
+	if (!classes_removed.empty()) {
+		out.push_back(ldap::mod::remove("objectClass", classes_removed));
+	}
 	return out;
 }
 
 auto entry_edit::diff() const -> std::vector<diff_line>
 {
 	std::vector<diff_line> out;
+	const auto [classes_added, classes_removed] = class_delta();
+	for (const auto &c : classes_added) {
+		out.push_back({ .kind = '+', .attribute = "objectClass", .text = c });
+	}
+	for (const auto &c : classes_removed) {
+		out.push_back({ .kind = '-', .attribute = "objectClass", .text = c });
+	}
 	std::vector<std::string> names;
 	for (const auto *list : { &original_, &current_ }) {
 		for (const auto &a : *list) {

@@ -1,0 +1,274 @@
+// The History page: the changes made from the app on this server, newest
+// first, what each did, and its undo. C++ side: src/app_history.cpp.
+import { ListView } from "std-widgets.slint";
+import { Browser, DiffRow } from "state.slint";
+import { DiffLine } from "editing.slint";
+import { Theme, Icons } from "theme.slint";
+import { Banner, Button, Card, EmptyState, Icon, LoadingDot, TextField } from "widgets.slint";
+
+export struct ChangeRow {
+    id: string,
+    kind: int,// write_kind: 0 modify, 1 add, 2 rename, 3 remove, 4 password
+    title: string,
+    target: string,// the DN, or how many entries
+    who: string,
+    time: string,
+    age: string,
+    undone: bool,
+}
+
+export global ChangeHistory {
+    in property <[ChangeRow]> rows;
+    in property <int> total;// before the filter
+    in-out property <string> filter;
+    in property <string> problem;// the file could not be read or written
+    in property <string> selected;
+    in property <ChangeRow> shown;// the change selected
+    in property <[DiffRow]> lines;
+    in property <string> refusal;// why it cannot be undone
+    in property <string> note;
+    in property <bool> has-entry;// one entry, still there to open
+    in property <bool> can-undo;
+    in property <bool> can-undo-last;
+    in property <bool> busy;
+    in property <string> result;
+    in property <bool> failed;
+    callback opened();
+    callback filter-changed();
+    callback select(string);
+    callback undo();
+    callback undo-last();
+    callback open-entry();
+    callback clear();
+}
+
+component ChangeLine inherits Rectangle {
+    in property <ChangeRow> item;
+    in property <bool> selected;
+    callback clicked();
+    height: 48px;
+    border-radius: Theme.radius-sm;
+    background: root.selected ? Theme.accent-soft : area.has-hover ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            width: 16px;
+            height: 16px;
+            source: root.item.kind == 0 ? Icons.pencil : root.item.kind == 1 ? Icons.file-plus : root.item.kind == 2 ? Icons.rename : root.item.kind == 3 ? Icons.trash : Icons.key;
+            tint: root.item.undone ? Theme.text-muted : root.item.kind == 3 ? Theme.danger : Theme.accent;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            min-width: 100px;
+            Text {
+                text: root.item.title + (root.item.undone ? "  (undone)" : "");
+                font-size: Theme.text-md;
+                font-weight: 500;
+                color: root.item.undone ? Theme.text-muted : Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.target;
+                font-size: Theme.text-xs;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: root.item.age;
+            font-size: Theme.text-xs;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component HistoryPage inherits VerticalLayout {
+    property <bool> forgetting;
+    padding: 20px;
+    padding-top: 14px;
+    init => { ChangeHistory.opened(); }
+    Card {
+        vertical-stretch: 1;
+        drop-shadow-blur: 0px;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: "Your changes";
+                    font-size: Theme.text-lg;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                if ChangeHistory.busy: LoadingDot {
+                    y: (parent.height - self.height) / 2;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                TextField {
+                    width: 220px;
+                    height: 32px;
+                    has-icon: true;
+                    icon: Icons.search;
+                    placeholder: "Filter by name or attribute";
+                    controlled: true;
+                    value: ChangeHistory.filter;
+                    edited => {
+                        ChangeHistory.filter = self.text;
+                        ChangeHistory.filter-changed();
+                    }
+                }
+                Button {
+                    height: 32px;
+                    kind: root.forgetting ? "danger" : "ghost";
+                    text: root.forgetting ? "Forget them all?" : "Clear history";
+                    enabled: ChangeHistory.total > 0 && !ChangeHistory.busy;
+                    clicked => {
+                        if root.forgetting {
+                            ChangeHistory.clear();
+                        }
+                        root.forgetting = !root.forgetting;
+                    }
+                }
+                if ChangeHistory.busy: Button {
+                    height: 32px;
+                    text: "Stop";
+                    clicked => { Browser.cancel-operation(); }
+                }
+                if !ChangeHistory.busy: Button {
+                    height: 32px;
+                    kind: "primary";
+                    text: "Undo last change";
+                    has-icon: true;
+                    icon: Icons.undo;
+                    enabled: ChangeHistory.can-undo-last;
+                    clicked => { ChangeHistory.undo-last(); }
+                }
+            }
+            Text {
+                text: "Every change made from this app on this server, kept on this computer. Deleted entries are kept whole, with their password hash when the server shows it, so that they can come back.";
+                font-size: Theme.text-sm;
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+            if ChangeHistory.problem != "": Text {
+                text: ChangeHistory.problem;
+                font-size: Theme.text-sm;
+                color: Theme.warning;
+                wrap: word-wrap;
+            }
+            if ChangeHistory.result != "": Text {
+                text: ChangeHistory.result;
+                font-size: Theme.text-sm;
+                color: ChangeHistory.failed ? Theme.danger : Theme.success;
+                wrap: word-wrap;
+            }
+            if ChangeHistory.rows.length == 0: EmptyState {
+                vertical-stretch: 1;
+                icon: Icons.activity;
+                title: ChangeHistory.total > 0 ? "No change matches the filter" : "No changes yet";
+                hint: ChangeHistory.total > 0 ? "" : "What you edit, create, move or delete shows up here, and can be undone.";
+            }
+            if ChangeHistory.rows.length > 0: HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 16px;
+                ListView {
+                    horizontal-stretch: 1;
+                    min-width: 240px;
+                    preferred-width: 380px;
+                    for r in ChangeHistory.rows: ChangeLine {
+                        item: r;
+                        selected: r.id == ChangeHistory.selected;
+                        clicked => { ChangeHistory.select(r.id); }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 240px;
+                    preferred-width: 480px;
+                    border-radius: Theme.radius-md;
+                    background: Theme.sunken;
+                    if ChangeHistory.selected == "": Text {
+                        text: "Select a change to see what it did";
+                        color: Theme.text-muted;
+                    }
+                    if ChangeHistory.selected != "": VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+                        Text {
+                            text: ChangeHistory.shown.title;
+                            font-size: Theme.text-md;
+                            font-weight: 600;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: ChangeHistory.shown.target;
+                            font-size: Theme.text-sm;
+                            font-family: Theme.mono;
+                            color: Theme.text-secondary;
+                            wrap: char-wrap;
+                        }
+                        Text {
+                            text: ChangeHistory.shown.time + "  ·  " + ChangeHistory.shown.who;
+                            font-size: Theme.text-xs;
+                            color: Theme.text-muted;
+                            overflow: elide;
+                        }
+                        ListView {
+                            vertical-stretch: 1;
+                            for l in ChangeHistory.lines: DiffLine {
+                                line: l;
+                            }
+                        }
+                        if ChangeHistory.note != "": Text {
+                            text: ChangeHistory.note;
+                            font-size: Theme.text-sm;
+                            color: Theme.warning;
+                            wrap: word-wrap;
+                        }
+                        if ChangeHistory.refusal != "": Text {
+                            text: ChangeHistory.refusal;
+                            font-size: Theme.text-sm;
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
+                            if ChangeHistory.has-entry: Button {
+                                height: 30px;
+                                kind: "ghost";
+                                font-size: Theme.text-sm;
+                                text: "Show entry";
+                                clicked => { ChangeHistory.open-entry(); }
+                            }
+                            Button {
+                                height: 30px;
+                                font-size: Theme.text-sm;
+                                text: "Undo this change";
+                                has-icon: true;
+                                icon: Icons.undo;
+                                enabled: ChangeHistory.can-undo && !ChangeHistory.busy;
+                                clicked => { ChangeHistory.undo(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

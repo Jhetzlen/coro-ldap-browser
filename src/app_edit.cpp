@@ -121,6 +121,24 @@ void app::push_edit(const tab &t)
 	b.set_applying(t.applying);
 	b.set_conflict(t.conflict);
 	b.set_edit_error(slint::SharedString(t.edit_error));
+	std::vector<ConflictRow> conflicts;
+	if (t.edit) {
+		const auto text = [](const std::string &attribute, const std::vector<std::string> &values) {
+			std::string out;
+			for (const auto &v : values) {
+				out += (out.empty() ? "" : ", ") + show_value(attribute, v);
+			}
+			return slint::SharedString(out.empty() ? std::string("(removed)") : out);
+		};
+		for (const auto &c : t.edit->conflicts()) {
+			conflicts.push_back({ .attribute = slint::SharedString(c.attribute),
+			  .both = c.both,
+			  .mine = text(c.attribute, c.mine),
+			  .theirs = text(c.attribute, c.theirs) });
+		}
+	}
+	b.set_conflicts(std::make_shared<slint::VectorModel<ConflictRow>>(std::move(conflicts)));
+	b.set_has_classes(t.edit && t.schema && !t.edit->locked("objectClass"));
 	std::vector<DiffRow> lines;
 	if (t.edit) {
 		for (const auto &d : t.edit->diff()) {
@@ -224,6 +242,29 @@ void app::connect_edit_callbacks()
 			push_edit(*t);
 		}
 	}));
+	b.on_conflict_resolved(with_active([this](const auto &t, const slint::SharedString &attribute, int choice) {
+		if (t->edit) {
+			t->edit->resolve(to_string(attribute), static_cast<conflict_choice>(std::clamp(choice, 0, 2)));
+			push_attributes(*t);
+			push_edit(*t);
+		}
+	}));
+	b.on_class_toggled(with_active([this](const auto &t, const slint::SharedString &name) {
+		if (!t->edit) {
+			return;
+		}
+		const auto cls = to_string(name);
+		const auto all = t->edit->auxiliary_classes();
+		const auto it = std::ranges::find(all, cls, &class_choice::name);
+		if (it == all.end()) {
+			return;
+		}
+		ui_->global<Browser>().set_dialog_error(
+		  slint::SharedString(it->present ? t->edit->remove_class(cls) : t->edit->add_class(cls)));
+		push_classes(*t);
+		push_attributes(*t);
+		push_edit(*t);
+	}));
 	b.on_reload_entry(with_active([this](const auto &t) { reload_entry(t); }));
 	b.on_open_dialog(with_active([this](const auto &t, const slint::SharedString &kind, const slint::SharedString &dn) {
 		open_dialog(t, to_string(kind), to_string(dn));
@@ -236,6 +277,8 @@ void app::connect_edit_callbacks()
 	b.on_picker_filter_changed(with_active([this](const auto &t) {
 		if (ui_->global<Browser>().get_dialog() == "new-entry") {
 			build_new_entry(*t, false);
+		} else if (ui_->global<Browser>().get_dialog() == "classes") {
+			push_classes(*t);
 		} else {
 			push_addable(*t);
 		}
@@ -331,6 +374,23 @@ void app::apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then)
 	if (!t->edit || t->applying) {
 		return;
 	}
+	const auto refuse = [this, &t, &then](std::string why) {
+		t->edit_error = std::move(why);
+		push_edit(*t);
+		if (then) {
+			const auto &b = ui_->global<Browser>();
+			b.set_dialog_busy(false);
+			b.set_dialog_error(slint::SharedString(t->edit_error));
+		}
+	};
+	if (!t->edit->conflicts().empty()) {
+		refuse("Choose which values to keep first");
+		return;
+	}
+	if (auto missing = t->edit->missing(); !missing.empty()) {
+		refuse(std::move(missing));
+		return;
+	}
 	auto changes = t->edit->changes();
 	if (changes.empty()) {
 		if (then) {
@@ -355,8 +415,11 @@ void app::apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then)
 				  const auto &b = ui_->global<Browser>();
 				  b.set_dialog_busy(false);
 				  b.set_dialog_error(slint::SharedString(
-					t->conflict ? std::string("Someone else changed this entry: Cancel, then Reload and apply again")
+					t->conflict ? std::string("Someone else changed this entry: Cancel, check it with your changes on top, then apply")
 								: t->edit_error));
+			  }
+			  if (t->conflict) {
+				  reload_entry(t);
 			  }
 			  return;
 		  }
@@ -383,15 +446,21 @@ void app::reload_entry(const std::shared_ptr<tab> &t)
 	run(
 	  t,
 	  [dn = t->selected](std::unique_ptr<session> &s) { return s->read(dn); },
-	  [this](const std::shared_ptr<tab> &t, ldap::result<entry_data> e) {
+	  [this, dn = t->selected](const std::shared_ptr<tab> &t, ldap::result<entry_data> e) {
 		  if (!e) {
 			  t->edit_error = explain(e.error(), ad_family(t->server_type)).summary;
 			  push_edit(*t);
 			  return;
 		  }
+		  if (!same_dn(dn, t->selected) || !t->edit) {
+			  return;// another entry since
+		  }
 		  t->current = std::move(*e);
-		  t->conflict = false;
-		  t->edit_error = "Reloaded. Apply writes your changes over the current values.";
+		  t->edit->rebase(t->current.user);
+		  // Shown until the next Apply: the entry is not what the user first saw.
+		  t->conflict = true;
+		  t->edit_error.clear();
+		  push_attributes(*t);
 		  push_edit(*t);
 	  },
 	  { .read = true });
@@ -481,6 +550,9 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 		b.set_move_superior("");
 	} else if (kind == "delete") {
 		b.set_delete_count(-1);
+		b.set_delete_undo(domain_controller(t->server_type)
+							? "You can restore it from the Deleted tab as long as the server keeps it."
+							: "You can undo it from the History tab.");
 		b.set_delete_done(0);
 		b.set_delete_confirmed_subtree(false);
 		b.set_delete_result("");
@@ -523,6 +595,8 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 		b.set_restore_groups(std::make_shared<slint::VectorModel<Choice>>(std::move(rows)));
 	} else if (kind == "add-attribute") {
 		push_addable(*t);
+	} else if (kind == "classes") {
+		push_classes(*t);
 	} else if (kind == "export") {
 		prepare_export(*t, dn, from_tree);
 	} else if (kind == "import") {
@@ -558,6 +632,29 @@ void app::dialog_failed(const ldap::error &e)
 	const auto t = active();
 	const auto why = explain(e, t && ad_family(t->server_type));
 	b.set_dialog_error(slint::SharedString(why.summary));
+}
+
+void app::push_classes(const tab &t)
+{
+	const auto &b = ui_->global<Browser>();
+	const auto filter = text::ascii_lower(to_string(b.get_picker_filter()));
+	std::vector<Choice> present;
+	std::vector<Choice> rest;
+	if (t.edit) {
+		for (const auto &c : t.edit->auxiliary_classes()) {
+			if (text::ascii_lower(c.name).find(filter) == std::string::npos) {
+				continue;
+			}
+			std::string must;
+			for (const auto &m : c.must) {
+				must += (must.empty() ? "Requires " : ", ") + m;
+			}
+			(c.present ? present : rest)
+			  .push_back({ .checked = c.present, .detail = slint::SharedString(must), .name = slint::SharedString(c.name) });
+		}
+	}
+	present.insert(present.end(), rest.begin(), rest.end());
+	b.set_class_choices(std::make_shared<slint::VectorModel<Choice>>(std::move(present)));
 }
 
 void app::push_addable(const tab &t)
