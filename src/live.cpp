@@ -1,5 +1,6 @@
 #include "live.hpp"
 
+#include "directory_schema.hpp"
 #include "search.hpp"
 #include "text.hpp"
 
@@ -145,6 +146,9 @@ auto cache_entry(const ldap::entry &e) -> cached_entry
 {
 	cached_entry out{ .dn = std::string(e.dn) };
 	for (const auto &a : e.attributes) {
+		if (secret_attribute(a.type.text())) {
+			continue;
+		}
 		cached_attribute c{ .name = std::string(a.type.text()) };
 		for (const auto &v : a.values) {
 			c.values.emplace_back(v);

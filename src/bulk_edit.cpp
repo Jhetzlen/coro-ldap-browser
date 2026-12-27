@@ -1,5 +1,6 @@
 #include "bulk_edit.hpp"
 
+#include "directory_schema.hpp"
 #include "model.hpp"
 #include "results_table.hpp"
 #include "text.hpp"
@@ -197,6 +198,9 @@ auto bulk_input_error(const bulk_request &r) -> std::string
 		if (text::trim(r.attribute).empty()) {
 			return "Type the attribute's name";
 		}
+		if (secret_attribute(text::trim(r.attribute))) {
+			return "Passwords change one account at a time, with \"Set password…\"";
+		}
 		if (!valid_column_name(text::trim(r.attribute))) {
 			return "Not an attribute name: letters, digits and '-', or an OID";
 		}
@@ -208,10 +212,10 @@ auto bulk_input_error(const bulk_request &r) -> std::string
 	case bulk_op::add_to_group:
 	case bulk_op::remove_from_group:
 		if (text::trim(r.group).empty()) {
-			return "Type the group's DN";
+			return "Pick a group: type part of its name";
 		}
 		if (!ldap::dn::parse(text::trim(r.group))) {
-			return "Not a DN: the group's distinguished name, e.g. cn=Admins,ou=Groups,dc=example,dc=com";
+			return "Pick the group from the list, or type its full DN";
 		}
 		return {};
 	case bulk_op::enable:

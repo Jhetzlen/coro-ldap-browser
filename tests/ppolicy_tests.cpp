@@ -91,7 +91,8 @@ TEST_CASE("ppolicy: active, with its password's expiry")
 	CHECK(texts(state(entry({ { "userPassword", { "x" } } }))) == lines{ "Active" });
 	const auto unknown = state(e, nullptr);
 	CHECK(texts(unknown) == lines{ "Active" });
-	CHECK(unknown.lock_refused.contains("could not be read"));
+	CHECK(unknown.lock_refused.contains("no password policy was found"));
+	CHECK(unknown.policy_missing);
 }
 
 TEST_CASE("ppolicy: locked out for a while, until unlocked, or by an administrator")
@@ -369,4 +370,12 @@ TEST_CASE("ppolicy on slapd: the state said is what the server does")
 	CHECK(state_now().never_expires);
 	CHECK(logs_in(password));
 	clean();
+}
+
+TEST_CASE("an account naming a policy that cannot be read is told apart from a server without one")
+{
+	const auto s = state(entry({ { "userPassword", { "x" } }, { "pwdPolicySubentry", { "cn=strict,dc=example,dc=org" } } }), nullptr);
+	CHECK(s.applies);
+	CHECK_FALSE(s.policy_missing);
+	CHECK(s.lock_refused.contains("can't read"));
 }

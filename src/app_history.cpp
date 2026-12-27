@@ -260,9 +260,11 @@ void app::push_history(const tab &t)
 	const auto filter = text::ascii_lower(text::trim(v.filter));
 	std::vector<ChangeRow> rows;
 	const change *shown = nullptr;
-	bool any = false;
+	const change *last = nullptr;
 	for (const auto &c : all) {
-		any = any || (c.parts.front()->undoes == 0 && !undoable(c).empty());
+		if (last == nullptr && c.parts.front()->undoes == 0 && !undoable(c).empty()) {
+			last = &c;
+		}
 		if (c.id == v.selected) {
 			shown = &c;
 		}
@@ -282,7 +284,8 @@ void app::push_history(const tab &t)
 	const auto kind = shown != nullptr ? shown->parts.front()->kind : write_kind::remove;
 	h.set_has_entry(shown != nullptr && (kind == write_kind::remove) == undone(*shown));
 	h.set_can_undo(shown != nullptr && !undoable(*shown).empty());
-	h.set_can_undo_last(any);
+	h.set_can_undo_last(last != nullptr);
+	h.set_last_title(last != nullptr ? row_of(*last, now).title : slint::SharedString());
 	h.set_busy(v.busy);
 	h.set_result(slint::SharedString(v.result));
 	h.set_failed(v.failed);

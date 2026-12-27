@@ -3,9 +3,11 @@
 #include "dump.hpp"
 #include "screenshot.hpp"
 #include "win_shell.hpp"
+#include "window_settings.hpp"
 
 #include "jhetz/ldap/url.hpp"
 
+#include <cmath>
 #include <cstdlib>
 #include <format>
 #include <iostream>
@@ -40,7 +42,7 @@ struct options : browser::headless::scene_options
 				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
 				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnect|home|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|classes|classes-pending|conflict|history|add-attribute|new-entry|delete|add-to-group[-done]|remove-member[-done]|groups|follow-link|ad-account|ad-password|palette|ad-rights|results-table|reports|report] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnect|home|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|classes|classes-pending|conflict|history|add-attribute|attribute-added|new-entry|delete|add-to-group[-done]|remove-member[-done]|groups|follow-link|ad-account|ad-password|palette|ad-rights|results-table|reports|report] "
 				 "[--select dn] [--search text] [--tabs N] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
@@ -169,6 +171,41 @@ auto parse_args(int argc, char **argv) -> options
 	return o;
 }
 
+// The size, split and theme the window had when it was last closed.
+void restore_window(browser::app &a, const browser::window_settings &s, bool dark)
+{
+	const auto &ui = *a.window();
+	const auto &b = ui.global<Browser>();
+	if (s.width && s.height) {
+		ui.window().set_size(slint::LogicalSize({ static_cast<float>(*s.width), static_cast<float>(*s.height) }));
+	}
+	if (s.tree_width) {
+		b.set_tree_width(static_cast<float>(*s.tree_width));
+	}
+	if (s.dark && !dark) {
+		ui.invoke_set_dark(*s.dark);
+		ui.global<Theme>().set_chosen(true);
+	}
+}
+
+auto window_state(browser::app &a, const browser::window_settings &before) -> browser::window_settings
+{
+	const auto &ui = *a.window();
+	auto s = before;
+	s.maximized = ui.window().is_maximized();
+	if (!s.maximized) {
+		const auto size = ui.window().size();
+		const float scale = ui.window().scale_factor();
+		s.width = static_cast<int>(std::lround(static_cast<float>(size.width) / scale));
+		s.height = static_cast<int>(std::lround(static_cast<float>(size.height) / scale));
+	}
+	s.tree_width = static_cast<int>(std::lround(ui.global<Browser>().get_tree_width()));
+	if (ui.global<Theme>().get_chosen()) {
+		s.dark = ui.global<Theme>().get_dark();
+	}
+	return s;
+}
+
 // The window until it closes (or the screenshot is saved); the exit status.
 auto run_gui(const options &o) -> int
 {
@@ -179,6 +216,15 @@ auto run_gui(const options &o) -> int
 		a.window()->invoke_set_dark(true);
 	}
 	if (o.screenshot.empty()) {
+		const auto file = browser::window_settings_path(o.profiles);
+		const auto before = browser::load_window_settings(file);
+		restore_window(a, before, o.dark);
+		a.on_closing([&a, file, before] { (void)browser::save_window_settings(file, window_state(a, before)); });
+		if (before.maximized) {
+			// Once it is shown: asked for earlier, the size given wins.
+			slint::Timer::single_shot(
+			  std::chrono::milliseconds(50), [&a] { a.window()->window().set_maximized(true); });
+		}
 		if (o.connect) {
 			a.fill_form(o.params, o.name);
 			a.submit();

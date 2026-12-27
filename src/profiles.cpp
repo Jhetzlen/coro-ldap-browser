@@ -1,5 +1,6 @@
 #include "profiles.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <format>
@@ -118,6 +119,10 @@ namespace {
 			c.key_file = std::move(value);
 		} else if (key == "base_dn") {
 			c.base_dn = std::move(value);
+		} else if (key == "mechanism") {
+			if (!value.empty()) {
+				c.mechanisms.push_back(std::move(value));
+			}
 		} else if (key == "remember_password") {
 			p.remember_password = flag;
 		} else if (key == "bookmark") {
@@ -216,6 +221,9 @@ auto save_profiles(const std::filesystem::path &file, const std::vector<profile>
 			line("cert_file", c.cert_file);
 			line("key_file", c.key_file);
 			line("base_dn", c.base_dn);
+			for (const auto &m : c.mechanisms) {
+				line("mechanism", m);
+			}
 			line("remember_password", p.remember_password ? "1" : "0");
 			for (const auto &dn : p.bookmarks) {
 				line("bookmark", dn);
@@ -231,6 +239,19 @@ auto save_profiles(const std::filesystem::path &file, const std::vector<profile>
 		return std::unexpected(std::format("Cannot replace {}: {}", file.string(), ec.message()));
 	}
 	return {};
+}
+
+auto free_name(const std::vector<profile> &saved, const std::string &wanted, const connect_params &p) -> std::string
+{
+	std::string name = wanted;
+	for (int n = 2;; ++n) {
+		const auto taken = std::ranges::find(saved, name, &profile::name);
+		if (taken == saved.end()
+			|| (server_url(taken->params) == server_url(p) && identity(taken->params) == identity(p))) {
+			return name;
+		}
+		name = std::format("{} ({})", wanted, n);
+	}
 }
 
 }// namespace browser

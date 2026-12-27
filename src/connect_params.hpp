@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace browser {
 
@@ -61,6 +62,8 @@ struct connect_params
 	std::string cert_password{};// PKCS#12 only; never saved
 	std::string cert_store{};
 	std::string base_dn{};// empty: the root DSE's namingContexts
+	// The SASL mechanisms the server said it takes, when asked; empty: not known.
+	std::vector<std::string> mechanisms{};
 };
 
 [[nodiscard]] constexpr auto uses_tls(transport t) noexcept -> bool
@@ -73,9 +76,20 @@ struct connect_params
 	return a == auth_method::simple || a == auth_method::scram || a == auth_method::ntlm;
 }
 
+// Whether to offer `a` given the server's supportedSASLMechanisms: all when
+// they are not known. Anonymous and password sign-in are no SASL mechanisms,
+// and EXTERNAL is often listed only once a client certificate is shown: these
+// are always offered.
+[[nodiscard]] auto auth_offered(auth_method a, const std::vector<std::string> &mechanisms) -> bool;
+
 // "ldap://host:port", "ldaps://...", "ldapi://%2Fpath"; empty if the host or
 // port is not valid.
 [[nodiscard]] auto server_url(const connect_params &p) -> std::string;
+
+// A server's URL pasted where the host goes ("ldaps://dc1.example.com:636/dc=example,dc=com"):
+// its transport, host, port and base DN taken over; false, nothing changed, when `text` is none.
+// ldap:// keeps StartTLS if it was chosen.
+auto apply_url(connect_params &p, std::string_view text) -> bool;
 
 [[nodiscard]] auto connection_options(const connect_params &p) -> ldap::connection_options;
 
@@ -106,5 +120,15 @@ struct form_errors
 
 // Whether coro-ldap was built with SASL GSSAPI.
 [[nodiscard]] auto gssapi_available() noexcept -> bool;
+
+// SASL GSSAPI: on Windows, SSPI's Kerberos with the Windows sign-in.
+#ifdef _WIN32
+constexpr std::string_view sso_label = "Windows";
+#else
+constexpr std::string_view sso_label = "Kerberos";
+#endif
+
+// Who the connection binds as, for the header and the sidebar.
+[[nodiscard]] auto identity(const connect_params &p) -> std::string;
 
 }// namespace browser

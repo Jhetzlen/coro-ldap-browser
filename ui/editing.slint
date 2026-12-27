@@ -7,9 +7,9 @@ import { Rights } from "rights.slint";
 // One row of the attribute list in edit mode.
 export component AttributeEditor inherits Rectangle {
     in property <AttrRow> item;
-    height: item.header ? 40px : 38px;
+    height: item.header ? 40px : 38px;// app::focus_value counts with them
     border-radius: Theme.radius-sm;
-    background: !item.header && hover.has-hover ? Theme.hover : transparent;
+    background: !item.header && !item.adder && hover.has-hover ? Theme.hover : transparent;
     hover := TouchArea { }
     if root.item.changed: Rectangle {
         x: 0px;
@@ -31,7 +31,20 @@ export component AttributeEditor inherits Rectangle {
             horizontal-stretch: 1;
         }
     }
-    if !root.item.header: HorizontalLayout {
+    if root.item.adder: Button {
+        x: 8px;
+        y: 4px;
+        width: self.min-width;
+        height: 30px;
+        font-size: Theme.text-sm;
+        kind: "ghost";
+        text: "Add attribute";
+        has-icon: true;
+        icon: Icons.plus;
+        enabled: !Browser.applying;
+        clicked => { Browser.open-dialog("add-attribute", ""); }
+    }
+    if !root.item.header && !root.item.adder: HorizontalLayout {
         padding-left: 10px;
         padding-right: 4px;
         spacing: 12px;
@@ -60,6 +73,14 @@ export component AttributeEditor inherits Rectangle {
             horizontal-stretch: 1;
             font-size: Theme.text-md;
             text: root.item.full;
+            read-only: Browser.applying;
+            init => {
+                // Just added: ready to type in.
+                if Browser.focus-attribute != "" && root.item.name == Browser.focus-attribute && root.item.index == Browser.focus-index {
+                    Browser.focus-attribute = "";
+                    self.focus-input();
+                }
+            }
             // Typing breaks the binding above: a row the ListView reuses for
             // another value (scrolling, a refresh) gets that value's text back.
             property <string> shown: root.item.name + "|" + root.item.index + "|" + root.item.full;
@@ -105,6 +126,16 @@ export component AttributeEditor inherits Rectangle {
                 source: Icons.lock;
                 tint: root.item.locked ? Theme.warning : Theme.text-muted;
             }
+            // Part of the entry's name: a rename changes it.
+            if root.item.naming: Button {
+                y: (parent.height - self.height) / 2;
+                height: 26px;
+                kind: "ghost";
+                font-size: Theme.text-sm;
+                text: "Rename…";
+                enabled: Rights.rename-refused == "";
+                clicked => { Browser.open-dialog("rename", ""); }
+            }
             // The rights' refusal, on hover.
             if root.item.locked && (hover.has-hover || (root.item.first && Rights.tip-attribute == root.item.name)): Rectangle {
                 y: (parent.height - self.height) / 2;
@@ -133,6 +164,8 @@ export component AttributeEditor inherits Rectangle {
             icon: Icons.plus;
             tint: Theme.accent;
             opacity: root.item.add-row ? 1 : 0;
+            enabled: root.item.add-row && !Browser.applying;
+            tooltip: root.item.add-row ? "Add another value" : "";
             clicked => {
                 if root.item.add-row {
                     Browser.value-added(root.item.name);
@@ -144,6 +177,8 @@ export component AttributeEditor inherits Rectangle {
             size: 26px;
             icon: Icons.close;
             opacity: root.item.editable ? 1 : 0;
+            enabled: root.item.editable && !Browser.applying;
+            tooltip: root.item.editable ? "Remove this value" : "";
             clicked => {
                 if root.item.editable {
                     Browser.value-removed(root.item.name, root.item.index);
@@ -173,11 +208,11 @@ export component PasswordRefusal inherits HorizontalLayout {
     }
 }
 
-// The entry card's actions in edit mode.
+// What applies at once, editing or not; each asks first in its dialog.
 export component EditActions inherits HorizontalLayout {
     // A narrow entry card: icons only, the names as tooltips.
     in property <bool> icon-only;
-    property <string> password-tip: Browser.password-refused != "" ? Browser.password-refused : "Set password…";
+    property <string> password-tip: Browser.password-refused != "" ? Browser.password-refused : Browser.password-state != "" ? "Set password… (" + Browser.password-state + ")" : "Set password…";
     spacing: 4px;
     alignment: start;
     if Browser.has-password: Button {
@@ -221,18 +256,6 @@ export component EditActions inherits HorizontalLayout {
     }
     Button {
         height: 30px;
-        kind: "ghost";
-        font-size: Theme.text-sm;
-        text: root.icon-only ? "" : "Add attribute";
-        has-icon: true;
-        icon: Icons.plus;
-        clicked => { Browser.open-dialog("add-attribute", ""); }
-        if root.icon-only: Tooltip {
-            text: @markdown("Add attribute");
-        }
-    }
-    Button {
-        height: 30px;
         kind: "danger";
         font-size: Theme.text-sm;
         text: root.icon-only ? "" : "Delete…";
@@ -244,6 +267,14 @@ export component EditActions inherits HorizontalLayout {
         if root.icon-only: Tooltip {
             text: @markdown("Delete…");
         }
+    }
+    if !root.icon-only && Browser.password-state != "": Text {
+        text: Browser.password-state;
+        font-size: Theme.text-sm;
+        color: Theme.text-muted;
+        vertical-alignment: center;
+        overflow: elide;
+        min-width: 0px;
     }
 }
 
@@ -334,6 +365,13 @@ component ConflictLine inherits VerticalLayout {
 
 // The pending changes, under the attribute list in edit mode.
 export component PendingPanel inherits Rectangle {
+    property <bool> open;// the changes listed, not only counted
+    property <bool> conflicted: Browser.conflict;
+    changed conflicted => {
+        if self.conflicted {
+            self.open = true;// what is about to be saved has moved
+        }
+    }
     border-radius: Theme.radius-md;
     background: Theme.sunken;
     border-width: 1px;
@@ -343,10 +381,10 @@ export component PendingPanel inherits Rectangle {
         spacing: 8px;
         if Browser.conflict: Banner {
             message: Browser.conflicts.length > 0
-                ? "Someone else changed this entry meanwhile, some of the same attributes too. Choose what to keep, then apply."
+                ? "Someone else changed this entry meanwhile, some of the same attributes too. Choose what to keep, then save."
                 : Browser.pending.length > 0
-                ? "Someone else changed this entry meanwhile. It was read again with your changes on top: check it, then apply."
-                : "Someone else changed this entry meanwhile. It was read again: nothing of yours is left to apply.";
+                ? "Someone else changed this entry meanwhile. It was read again with your changes on top: check it, then save."
+                : "Someone else changed this entry meanwhile. It was read again: nothing of yours is left to save.";
             dismissible: false;
         }
         if Browser.conflicts.length > 0: Flickable {
@@ -359,45 +397,13 @@ export component PendingPanel inherits Rectangle {
                 }
             }
         }
-        HorizontalLayout {
-            spacing: 8px;
-            Text {
-                text: Browser.pending.length == 0 ? "No pending changes" : Browser.pending.length == 1 ? "1 pending change" : "\{Browser.pending.length} pending changes";
-                font-size: Theme.text-md;
-                font-weight: 600;
-                color: Theme.text;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            if Browser.applying: LoadingDot {
-                y: (parent.height - self.height) / 2;
-            }
-            Button {
-                height: 30px;
-                font-size: Theme.text-sm;
-                kind: "ghost";
-                text: "Discard";
-                has-icon: true;
-                icon: Icons.undo;
-                enabled: Browser.pending.length > 0 && !Browser.applying;
-                clicked => { Browser.discard(); }
-            }
-            Button {
-                height: 30px;
-                font-size: Theme.text-sm;
-                kind: "primary";
-                text: Browser.applying ? "Applying…" : "Apply";
-                enabled: Browser.pending.length > 0 && Browser.conflicts.length == 0 && !Browser.applying;
-                clicked => { Browser.apply(); }
-            }
-        }
         if Browser.edit-error != "": Text {
             text: Browser.edit-error;
             font-size: Theme.text-sm;
             color: Theme.danger;
             wrap: word-wrap;
         }
-        if Browser.pending.length > 0: Flickable {
+        if root.open && Browser.pending.length > 0: Flickable {
             height: min(Browser.pending.length * 24px, 120px);
             content-height: diff-lines.preferred-height;
             diff-lines := VerticalLayout {
@@ -405,6 +411,60 @@ export component PendingPanel inherits Rectangle {
                 for line in Browser.pending: DiffLine {
                     line: line;
                 }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            summary := Rectangle {
+                horizontal-stretch: 1;
+                summary-area := TouchArea {
+                    enabled: Browser.pending.length > 0;
+                    mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                    clicked => { root.open = !root.open; }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    if Browser.pending.length > 0: Icon {
+                        y: (parent.height - self.height) / 2;
+                        width: 14px;
+                        height: 14px;
+                        source: root.open ? Icons.chevron-down : Icons.chevron-right;
+                        tint: Theme.text-secondary;
+                    }
+                    Text {
+                        text: Browser.pending.length == 0 ? "No changes yet" : Browser.pending.length == 1 ? "1 change" : "\{Browser.pending.length} changes";
+                        font-size: Theme.text-md;
+                        font-weight: Browser.pending.length > 0 ? 600 : 400;
+                        color: Browser.pending.length > 0 ? Theme.text : Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                    if Browser.pending.length > 0 && !root.open: Text {
+                        text: summary-area.has-hover ? "Show them" : "";
+                        font-size: Theme.text-sm;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            if Browser.applying: LoadingDot {
+                y: (parent.height - self.height) / 2;
+            }
+            Button {
+                height: 32px;
+                kind: "ghost";
+                text: "Cancel";
+                tooltip: "Stop editing (Esc)";
+                enabled: !Browser.applying;
+                clicked => { Browser.edit-toggled(); }
+            }
+            Button {
+                height: 32px;
+                kind: "primary";
+                text: Browser.applying ? "Saving…" : "Save changes";
+                tooltip: "Ctrl+S";
+                enabled: Browser.pending.length > 0 && Browser.conflicts.length == 0 && !Browser.applying;
+                clicked => { Browser.apply(); }
             }
         }
     }

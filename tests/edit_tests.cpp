@@ -124,6 +124,21 @@ TEST_CASE("entry_edit enforces RDN, MUST and SINGLE-VALUE")
 	CHECK_FALSE(has(e.addable(), "userPassword"));
 }
 
+TEST_CASE("entry_edit refuses to save a required attribute emptied by typing")
+{
+	entry_edit e(person(), schema());
+	CHECK(e.missing().empty());
+	REQUIRE(e.set_value("sn", 0, "").empty());
+	CHECK(e.missing() == "sn is required: give it a value");
+	REQUIRE(e.set_value("sn", 0, "Smith").empty());
+	CHECK(e.missing().empty());
+	// An optional one may go; the naming value is a rename's.
+	REQUIRE(e.set_value("displayName", 0, "").empty());
+	CHECK(e.missing().empty());
+	CHECK(e.names_entry("cn", "John Doe"));
+	CHECK_FALSE(e.names_entry("cn", "Johnny"));
+}
+
 TEST_CASE("entry_edit keeps attribute options apart (description;lang-fr is not description)")
 {
 	auto entry = person();

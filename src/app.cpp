@@ -16,7 +16,6 @@ namespace browser {
 namespace {
 
 	using detail::assign;
-	using detail::identity;
 	using detail::page_browse;
 	using detail::page_form;
 	using detail::page_welcome;
@@ -120,13 +119,19 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	b.on_select_entry(with_active([this](const auto &t, const slint::SharedString &text) {
 		const std::string dn = to_string(text);
 		if (same_dn(dn, t->selected) && unsaved(*t)) {
-			narrow_search(*t, dn);
 			return;
 		}
-		leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) {
-			select(t, dn);
-			narrow_search(*t, dn);
-		});
+		leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) { select(t, dn); });
+	}));
+	b.on_search_in(with_active([this](const auto &t, const slint::SharedString &dn) {
+		t->scope_dn = to_string(dn);
+		if (!t->roots.empty() && same_dn(t->scope_dn, t->roots.front())) {
+			t->scope_dn.clear();// the whole directory already
+		}
+		push_scope(*t);
+		if (!t->search_text.empty()) {
+			search(true);
+		}
 	}));
 	b.on_select_result(
 	  with_active([this](const auto &t, const slint::SharedString &dn) { open_entry(t, to_string(dn)); }));
@@ -532,6 +537,14 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		t->reveal_target.clear();// another entry picked: the link's reveal is moot
 		t->reveal_quiet = false;
 	}
+	if (!same_dn(dn, t->selected) && t->editing) {
+		t->editing = false;// each entry opens to be read
+		t->edit.reset();
+		t->edit_error.clear();
+		t->conflict = false;
+		push_attributes(*t);
+		push_edit(*t);
+	}
 	t->selected = dn;
 	visited(*t, dn);
 	scroll_tree_to(*t, dn);
@@ -700,7 +713,6 @@ void app::continue_reveal(const std::shared_ptr<tab> &t)
 			select(t, dn);
 		}
 		scroll_tree_to(*t, dn);
-		narrow_search(*t, dn);
 		push_status(*t);
 		return;
 	}
@@ -892,9 +904,12 @@ void app::more_results(const std::shared_ptr<tab> &t)
 			  return;
 		  }
 		  t->results.loading = false;
+		  const auto after = std::exchange(t->results.when_loaded, {});
 		  if (!hits) {
 			  push_status(*t);
-			  if (hits.error().code != ldap::cond::canceled) {
+			  if (after) {
+				  after(t, explain(hits.error()).summary);
+			  } else if (hits.error().code != ldap::cond::canceled) {
 				  fail(*t, hits.error());
 			  }
 			  return;
@@ -905,7 +920,10 @@ void app::more_results(const std::shared_ptr<tab> &t)
 		  t->results.next = hits->next;
 		  push_results(*t, hits->entries, true);
 		  filter_results(t, hits->entries, true);
-		  set_status(*t, std::format("{} entries found", t->result_model->row_count()));
+		  set_status(*t, std::format("{} found", t->result_model->row_count() == 1 ? std::string("1 entry") : std::format("{} entries", t->result_model->row_count())));
+		  if (after) {
+			  after(t, {});
+		  }
 	  },
 	  { .read = true });
 }
@@ -943,22 +961,16 @@ void app::push_results(tab &t, const std::vector<search_hit> &hits, bool append)
 	push_status(t);
 }
 
-// The tree node, or the parent of a leaf, becomes the search base.
-void app::narrow_search(tab &t, const std::string &dn)
+// The entries again, from another page: a bookmark, Back or Ctrl+K opened one.
+void app::show_browse(tab &t)
 {
-	if (t.filtered) {
-		return;// a result picked in the tree keeps the search where it is
-	}
-	const auto rows = t.tree.rows();
-	const auto it = std::ranges::find(rows, dn, &tree_row::dn);
-	if (it == rows.end()) {
+	if (t.view == 0) {
 		return;
 	}
-	t.scope_dn = it->expandable ? dn : parent_text(dn);
-	if (!t.roots.empty() && same_dn(t.scope_dn, t.roots.front())) {
-		t.scope_dn.clear();
+	t.view = 0;
+	if (shown(t)) {
+		push_view(t);
 	}
-	push_scope(t);
 }
 
 void app::push_scope(const tab &t)
@@ -1067,6 +1079,9 @@ auto app::close_requested() -> slint::CloseRequestResponse
 			}
 		});
 		return slint::CloseRequestResponse::KeepWindowShown;
+	}
+	if (closing_) {
+		closing_();
 	}
 	return slint::CloseRequestResponse::HideWindow;
 }

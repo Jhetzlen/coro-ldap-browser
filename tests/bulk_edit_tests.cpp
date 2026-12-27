@@ -64,11 +64,12 @@ TEST_CASE("a bulk request says what is missing before anything is read")
 {
 	CHECK(bulk_input_error({ .op = bulk_op::set_attribute }) == "Type the attribute's name");
 	CHECK(bulk_input_error({ .op = bulk_op::set_attribute, .attribute = "bad name!" }).starts_with("Not an attribute"));
+	CHECK(bulk_input_error({ .op = bulk_op::clear_attribute, .attribute = "userPassword" }).starts_with("Passwords change"));
 	CHECK(bulk_input_error({ .op = bulk_op::set_attribute, .attribute = "title" }).starts_with("Type the value"));
 	CHECK(bulk_input_error({ .op = bulk_op::set_attribute, .attribute = "title", .values = { "Engineer" } }).empty());
 	CHECK(bulk_input_error({ .op = bulk_op::clear_attribute, .attribute = " description " }).empty());
-	CHECK(bulk_input_error({ .op = bulk_op::add_to_group }) == "Type the group's DN");
-	CHECK(bulk_input_error({ .op = bulk_op::add_to_group, .group = "not a dn" }).starts_with("Not a DN"));
+	CHECK(bulk_input_error({ .op = bulk_op::add_to_group }) .starts_with("Pick a group"));
+	CHECK(bulk_input_error({ .op = bulk_op::add_to_group, .group = "not a dn" }).starts_with("Pick the group"));
 	CHECK(bulk_input_error({ .op = bulk_op::remove_from_group, .group = "cn=admins,dc=example,dc=org" }).empty());
 	CHECK(bulk_input_error({ .op = bulk_op::disable }).empty());
 

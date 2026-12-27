@@ -40,14 +40,15 @@ RHEL 8, Fedora, Arch and later. If it complains about FUSE, add `--appimage-extr
 
 ## First steps
 
-1. Click **New connection** and enter your server's address.
+1. Click **New connection** and enter your server's address (or paste its `ldaps://` URL). **Test
+   connection** checks it without saving anything.
 2. Choose how to sign in. For a password, enter your full DN, such as
    `cn=admin,dc=example,dc=org`. For Active Directory you can also use NTLM with your usual
-   login name.
+   login name. Not sure? **Detect methods** asks the server which ones it accepts.
 3. Open the tree on the left, or type a name in the search box.
 
-Nothing can be changed until you press **Edit**, and your changes are listed for you to check
-before you press **Apply**.
+Press **Edit** on an entry to change its attributes: nothing is sent until you press **Save
+changes**. Actions such as renaming, deleting or disabling an account ask you first.
 
 **Signing in with Kerberos:** choose **Windows** (on Windows) or **Kerberos** (on Linux) and enter
 the server's full host name, such as `dc1.corp.example.com`. Windows uses the account you are
@@ -89,8 +90,11 @@ Some features depend on what the server offers.
 Passwords are saved only if you tick **Remember the password**, and then in your system's own
 keyring (Credential Manager on Windows, GNOME Keyring or KWallet on Linux), never in a file.
 The **History** tab keeps what is needed to undo your changes in a file only you can read, next to
-your settings. It never holds a password you set, but a deleted entry is kept with its password
-*hash* when the server shows it, so that it can come back. **Clear history** deletes the file.
+your settings. **Clear history** deletes the file.
+
+The app never reads a password or its hash from the directory. It only tells you whether one is set,
+and changes it only through **Set password…**. So exports leave passwords out, and an account you
+bring back after deleting it needs a new one.
 
 The app refuses to send a password over an unencrypted connection unless you allow it.
 

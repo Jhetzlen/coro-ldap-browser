@@ -58,17 +58,20 @@ TEST_CASE("format_value keeps long and multi-line text to one line")
 	CHECK(cut.full == longer);
 }
 
-TEST_CASE("filter_rows matches attribute names ignoring case")
+TEST_CASE("filter_rows matches attribute names and values ignoring case")
 {
 	const std::vector<attribute_row> rows{
 		{ .name = "objectClass", .value = "top" },
 		{ .name = "mail", .value = "a@x" },
 		{ .name = "mail", .value = "b@x", .first = false },
-		{ .name = "givenName", .value = "Zoë" },
+		{ .name = "givenName", .value = "Zoë", .full = "Zoë" },
+		{ .name = "userPassword", .value = "{SSHA}x", .full = "{SSHA}x" },
 	};
-	CHECK(filter_rows(rows, "").size() == 4);
+	CHECK(filter_rows(rows, "").size() == 5);
 	CHECK(filter_rows(rows, "MAI").size() == 2);
 	CHECK(filter_rows(rows, "name").front().name == "givenName");
+	CHECK(filter_rows(rows, "zo").size() == 1);// values too
+	CHECK(filter_rows(rows, "ssha").empty());// but never a password's
 	CHECK(filter_rows(rows, "zzz").empty());
 }
 

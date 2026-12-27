@@ -123,21 +123,6 @@ namespace {
 
 }// namespace
 
-auto secret_attribute(std::string_view name) -> bool
-{
-	static constexpr std::string_view secrets[] = {
-		"userpassword",
-		"unicodepwd",
-		"authpassword",
-		"dbcspwd",
-		"sambantpassword",
-		"sambalmpassword",
-		"krbprincipalkey",
-	};
-	const auto type = text::ascii_lower(name.substr(0, std::min(name.find(';'), name.size())));
-	return std::ranges::find(secrets, type) != std::end(secrets);
-}
-
 auto needs_before(std::span<const ldap::modify_change> changes) -> bool
 {
 	return std::ranges::any_of(

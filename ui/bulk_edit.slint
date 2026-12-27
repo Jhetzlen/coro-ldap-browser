@@ -6,7 +6,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
 import { Banner, Button, Checkbox, DialogError, DialogFooter, DialogHeader, Field, Hint, Icon, Label, Segmented, TextField } from "widgets.slint";
-import { Browser } from "state.slint";
+import { Browser, Choice } from "state.slint";
 
 // A result to change: checked when chosen.
 export struct BulkChoice {
@@ -33,6 +33,14 @@ export global BulkEdit {
     in-out property <string> attribute;
     in-out property <string> value;
     in-out property <string> group;
+    // What matches the attribute typed, and the groups found by the name typed.
+    in property <[Choice]> suggestions;
+    callback attribute-edited();
+    callback attribute-picked(string);
+    in property <[BulkChoice]> groups;
+    in property <string> group-note;
+    callback group-edited();
+    callback group-picked(string);
     in property <bool> active-directory;// enable / disable offered
     // Choose
     in property <[BulkChoice]> entries;
@@ -117,6 +125,53 @@ component ChoiceRow inherits Rectangle {
     }
 }
 
+// Below a field: what can be picked for it.
+component PickRow inherits Rectangle {
+    in property <string> name;
+    in property <string> detail;
+    in property <bool> mono;
+    callback picked();
+    height: 28px;
+    border-radius: Theme.radius-sm;
+    background: area.has-hover ? Theme.hover : transparent;
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        Text {
+            text: root.name;
+            font-size: Theme.text-sm;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.detail;
+            font-size: Theme.text-xs;
+            font-family: root.mono ? Theme.mono : "Inter";
+            color: Theme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+component PickList inherits Rectangle {
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+    VerticalLayout {
+        padding: 3px;
+        @children
+    }
+}
+
 component LineRow inherits Rectangle {
     in property <BulkLine> line;
     property <color> tint: root.line.kind == 0 ? Theme.success : root.line.kind == 2 ? Theme.warning : root.line.kind == 3 ? Theme.danger : Theme.text-muted;
@@ -173,8 +228,8 @@ export component BulkEditDialog inherits VerticalLayout {
         Segmented {
             item-padding: 16px;
             options: BulkEdit.active-directory
-                ? ["Set", "Clear", "Add to group", "Remove from group", "Enable", "Disable"]
-                : ["Set", "Clear", "Add to group", "Remove from group"];
+                ? ["Set attribute", "Clear attribute", "Add to group", "Remove from group", "Enable", "Disable"]
+                : ["Set attribute", "Clear attribute", "Add to group", "Remove from group"];
             controlled: true;
             current: BulkEdit.op;
             changed(i) => { BulkEdit.op = i; Browser.dialog-error = ""; }
@@ -190,7 +245,7 @@ export component BulkEditDialog inherits VerticalLayout {
                     placeholder: "title";
                     controlled: true;
                     value: BulkEdit.attribute;
-                    edited => { BulkEdit.attribute = self.text; }
+                    edited => { BulkEdit.attribute = self.text; BulkEdit.attribute-edited(); }
                 }
             }
             if BulkEdit.op == 0: Field {
@@ -204,20 +259,49 @@ export component BulkEditDialog inherits VerticalLayout {
                 }
             }
         }
+        if BulkEdit.op <= 1 && BulkEdit.suggestions.length > 0: PickList {
+            for s in BulkEdit.suggestions: PickRow {
+                name: s.name;
+                detail: s.detail;
+                picked => { BulkEdit.attribute-picked(s.name); }
+            }
+        }
+        group-debounce := Timer {
+            interval: 300ms;
+            running: false;
+            triggered => {
+                self.running = false;
+                BulkEdit.group-edited();
+            }
+        }
         if BulkEdit.op == 2 || BulkEdit.op == 3: Field {
-            label: "Group DN";
-            hint: "group, groupOfNames, groupOfUniqueNames or posixGroup: each entry is added or removed by its own modify of the group.";
+            label: "Group";
+            hint: BulkEdit.group-note;
             TextField {
-                mono: true;
-                placeholder: "cn=Admins,ou=Groups,dc=example,dc=com";
+                has-icon: true;
+                icon: Icons.search;
+                placeholder: "Search groups by name, or paste a DN";
                 controlled: true;
+                clearable: true;
                 value: BulkEdit.group;
-                edited => { BulkEdit.group = self.text; }
+                edited => {
+                    BulkEdit.group = self.text;
+                    group-debounce.running = true;
+                    group-debounce.restart();
+                }
                 accepted => { BulkEdit.review(); }
             }
         }
+        if (BulkEdit.op == 2 || BulkEdit.op == 3) && BulkEdit.groups.length > 0: PickList {
+            for g in BulkEdit.groups: PickRow {
+                name: g.title;
+                detail: g.dn;
+                mono: true;
+                picked => { BulkEdit.group-picked(g.dn); }
+            }
+        }
         if BulkEdit.op >= 4: Hint {
-            text: "userAccountControl's ACCOUNTDISABLE bit, every other bit kept; each write asserts the value read.";
+            text: BulkEdit.op == 4 ? "Accounts already enabled stay as they are." : "They can no longer sign in. Accounts already disabled stay as they are, and so does your own.";
         }
         HorizontalLayout {
             spacing: 8px;

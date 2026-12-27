@@ -103,6 +103,19 @@ void app::connect_io_callbacks()
 		  with_extension(to_string(b.get_export_path()), b.get_export_format() == 1 ? ".csv" : ".ldif")));
 	});
 	b.on_run_export(with_active([this](const auto &t) { run_export(t); }));
+	b.on_import_path_changed([this] {
+		// What was read came from another file: never applied under this one's name.
+		++import_generation_;
+		import_records_.clear();
+		detail::assign(*import_model_, {});
+		const auto &b = ui_->global<Browser>();
+		b.set_import_state(0);
+		b.set_import_deletes(0);
+		b.set_import_problems("");
+		b.set_import_result("");
+		b.set_dialog_busy(false);
+		b.set_dialog_error("");
+	});
 	b.on_import_read(with_active([this](const auto &t) { read_import(t); }));
 	b.on_import_run(with_active([this](const auto &t, bool dry) { run_import(t, dry); }));
 }
@@ -113,7 +126,46 @@ void app::prepare_export(const tab &t, const std::string &dn, bool subtree)
 	b.set_export_scope(dn.empty() ? 2 : subtree ? 1 : 0);
 	b.set_export_format(0);
 	b.set_export_results(static_cast<int>(t.result_model->row_count()));
+	b.set_export_more(t.results.next.has_value());
+	b.set_export_all(true);
 	b.set_export_path(slint::SharedString(std::format("~/{}.ldif", file_stem(dn))));
+}
+
+// The pages not loaded yet, one after the other, then the export itself.
+void app::export_rest(const std::shared_ptr<tab> &t)
+{
+	const auto &b = ui_->global<Browser>();
+	b.set_dialog_busy(true);
+	b.set_dialog_stopping(false);
+	b.set_dialog_error("");
+	const auto [stop, op] = start_operation();
+	load_rest(t, stop, op);
+}
+
+void app::load_rest(const std::shared_ptr<tab> &t, std::stop_token stop, int op)
+{
+	t->results.when_loaded = [this, stop, op](const std::shared_ptr<tab> &t, const std::string &error) {
+		if (op != operation_serial_ || !shown(*t)) {
+			return;
+		}
+		const auto &b = ui_->global<Browser>();
+		b.set_export_results(static_cast<int>(t->result_model->row_count()));
+		b.set_export_more(t->results.next.has_value());
+		if (!error.empty() || stop.stop_requested()) {
+			b.set_dialog_busy(false);
+			b.set_dialog_stopping(false);
+			b.set_dialog_error(slint::SharedString(
+			  error.empty() ? std::string("Export cancelled: nothing was written") : "Nothing was written: " + error));
+			return;
+		}
+		if (t->results.next) {
+			load_rest(t, stop, op);
+			return;
+		}
+		b.set_dialog_busy(false);
+		run_export(t);
+	};
+	more_results(t);
 }
 
 void app::run_export(const std::shared_ptr<tab> &t)
@@ -139,6 +191,10 @@ void app::run_export(const std::shared_ptr<tab> &t)
 		}
 		close_dialog();
 		set_status(*t, std::format("Exported the deleted entry's copy to {}", path));
+		return;
+	}
+	if (scope == 2 && t->results.next && b.get_export_all()) {
+		export_rest(t);
 		return;
 	}
 	if (scope == 2 && export_table(*t, path, csv)) {
@@ -251,6 +307,7 @@ void app::read_import(const std::shared_ptr<tab> &t)
 		  }
 		  detail::assign(*import_model_, std::move(rows));
 		  import_records_ = std::move(doc->records);
+		  b.set_import_deletes(static_cast<int>(std::ranges::count_if(import_records_, [](const auto &r) { return r.change == ldif_change::remove; })));
 		  b.set_import_state(import_records_.empty() ? 0 : 1);
 		  if (import_records_.empty()) {
 			  b.set_dialog_error("No record to import in this file");

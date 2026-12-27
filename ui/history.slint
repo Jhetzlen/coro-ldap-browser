@@ -30,6 +30,7 @@ export global ChangeHistory {
     in property <bool> has-entry;// one entry, still there to open
     in property <bool> can-undo;
     in property <bool> can-undo-last;
+    in property <string> last-title;// what "Undo last change" takes back
     in property <bool> busy;
     in property <string> result;
     in property <bool> failed;
@@ -94,6 +95,11 @@ component ChangeLine inherits Rectangle {
 
 export component HistoryPage inherits VerticalLayout {
     property <bool> forgetting;
+    property <int> undoing;// asked about: 1 the last change, 2 the one shown
+    property <string> picked: ChangeHistory.selected;
+    changed picked => { self.undoing = 0; self.forgetting = false; }
+    property <string> last: ChangeHistory.last-title;
+    changed last => { self.undoing = 0; }
     padding: 20px;
     padding-top: 14px;
     init => { ChangeHistory.opened(); }
@@ -148,18 +154,40 @@ export component HistoryPage inherits VerticalLayout {
                     text: "Stop";
                     clicked => { Browser.cancel-operation(); }
                 }
+                // Asked first, with the change it takes back: it writes to the server.
+                if !ChangeHistory.busy && root.undoing == 1: Text {
+                    text: "Undo “" + ChangeHistory.last-title + "”?";
+                    font-size: Theme.text-sm;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    max-width: 320px;
+                }
+                if !ChangeHistory.busy && root.undoing == 1: Button {
+                    height: 32px;
+                    kind: "ghost";
+                    text: "No";
+                    clicked => { root.undoing = 0; }
+                }
                 if !ChangeHistory.busy: Button {
                     height: 32px;
-                    kind: "primary";
-                    text: "Undo last change";
+                    kind: root.undoing == 1 ? "primary" : "secondary";
+                    text: root.undoing == 1 ? "Undo it" : "Undo last change…";
                     has-icon: true;
                     icon: Icons.undo;
                     enabled: ChangeHistory.can-undo-last;
-                    clicked => { ChangeHistory.undo-last(); }
+                    clicked => {
+                        if root.undoing == 1 {
+                            root.undoing = 0;
+                            ChangeHistory.undo-last();
+                        } else {
+                            root.undoing = 1;
+                        }
+                    }
                 }
             }
             Text {
-                text: "Every change made from this app on this server, kept on this computer. Deleted entries are kept whole, with their password hash when the server shows it, so that they can come back.";
+                text: "Every change made from this app on this server, kept on this computer. Deleted entries are kept, so that they can come back, but never their password: set a new one after bringing an account back.";
                 font-size: Theme.text-sm;
                 color: Theme.text-muted;
                 wrap: word-wrap;
@@ -259,11 +287,19 @@ export component HistoryPage inherits VerticalLayout {
                             Button {
                                 height: 30px;
                                 font-size: Theme.text-sm;
-                                text: "Undo this change";
+                                kind: root.undoing == 2 ? "primary" : "secondary";
+                                text: root.undoing == 2 ? "Yes, undo it" : "Undo this change…";
                                 has-icon: true;
                                 icon: Icons.undo;
                                 enabled: ChangeHistory.can-undo && !ChangeHistory.busy;
-                                clicked => { ChangeHistory.undo(); }
+                                clicked => {
+                                    if root.undoing == 2 {
+                                        root.undoing = 0;
+                                        ChangeHistory.undo();
+                                    } else {
+                                        root.undoing = 2;
+                                    }
+                                }
                             }
                         }
                     }

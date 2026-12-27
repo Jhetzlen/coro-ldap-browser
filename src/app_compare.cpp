@@ -80,6 +80,21 @@ void app::connect_compare_callbacks()
 		t->compare.note = "Stopped: the results are partial";
 		push_compare(*t);
 	}));
+	b.on_compare_right_picked(with_active([this](const auto &t) {
+		stash_compare(*t);
+		if (const auto right = t->compare.right.lock()) {
+			t->compare.right_base = matching_base(t->compare.right_base.empty() ? t->compare.left_base : t->compare.right_base, right->roots);
+			push_compare(*t);
+		}
+	}));
+	b.on_compare_copied(with_active([this](const auto &t) {
+		const auto &c = t->compare;
+		if (c.result) {
+			const auto &b = ui_->global<Browser>();
+			b.set_copy_text(slint::SharedString(compare_report(*c.result, c.rows, c.shown)));
+			b.set_copy_serial(b.get_copy_serial() + 1);
+		}
+	}));
 	b.on_compare_toggle(with_active([this](const auto &t, int kind) {
 		if (kind >= 0 && static_cast<std::size_t>(kind) < diff_kinds) {
 			auto &shown = t->compare.shown[static_cast<std::size_t>(kind)];
@@ -100,6 +115,7 @@ void app::connect_compare_callbacks()
 		if (c.right.expired() || c.right.lock() == t || c.right_base.empty()) {
 			c.right_base = c.left_base;
 		}
+		default_compare_side(*t);
 		t->view = view_compare;
 		push_view(*t);
 	}));
@@ -130,6 +146,24 @@ void app::init_compare(tab &t)
 	}
 	if (c.right_base.empty()) {
 		c.right_base = c.left_base;
+	}
+	default_compare_side(t);
+}
+
+// The right side is another connection when one is open: an entry compared
+// with itself shows nothing. One chosen, or a base of its own, is kept.
+void app::default_compare_side(tab &t)
+{
+	auto &c = t.compare;
+	const auto right = c.right.lock();
+	const bool chosen = right && std::ranges::contains(tabs_, right) && (right.get() != &t || c.right_base != c.left_base);
+	if (chosen || c.running) {
+		return;
+	}
+	const auto other = std::ranges::find_if(tabs_, [&t](const auto &p) { return p.get() != &t; });
+	if (other != tabs_.end()) {
+		c.right = *other;
+		c.right_base = matching_base(c.left_base, (*other)->roots);
 	}
 }
 

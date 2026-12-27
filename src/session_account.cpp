@@ -56,6 +56,11 @@ auto session::read_ppolicy_account(std::string dn, bool find_policy) -> task<lda
 		co_return out;
 	}
 	out.attributes = std::move(**entry);
+	if (const auto set = co_await has_password(dn); set && *set) {
+		// That there is one, for ppolicy_account_state(): never its value.
+		out.attributes.attributes.emplace_back(
+		  ldap::attribute_description::unchecked("userPassword"), std::initializer_list<std::string_view>{ "" });
+	}
 	if (!has_ppolicy_account(out.attributes, {})) {
 		co_return out;
 	}

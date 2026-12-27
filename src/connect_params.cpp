@@ -1,10 +1,12 @@
 #include "connect_params.hpp"
 
 #include "cert_store.hpp"
+#include "text.hpp"
 
 #include "jhetz/ldap/dn.hpp"
 #include "jhetz/ldap/url.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <optional>
@@ -48,6 +50,56 @@ auto server_url(const connect_params &p) -> std::string
 	}
 	auto u = ldap::url::server(scheme(p.security), p.host, port);
 	return u ? std::string(u->to_string()) : std::string();
+}
+
+auto auth_offered(auth_method a, const std::vector<std::string> &mechanisms) -> bool
+{
+	const auto lists = [&mechanisms](std::string_view name) {
+		return mechanisms.empty()
+			   || std::ranges::any_of(mechanisms, [name](const std::string &m) { return text::iequals(m, name); });
+	};
+	switch (a) {
+	case auth_method::anonymous:
+	case auth_method::simple:
+	case auth_method::external:
+		return true;
+	case auth_method::scram:
+		return lists("SCRAM-SHA-256");
+	case auth_method::ntlm:
+		return lists("GSS-SPNEGO");
+	case auth_method::gssapi:
+		return lists("GSSAPI");
+	}
+	return true;
+}
+
+auto apply_url(connect_params &p, std::string_view text) -> bool
+{
+	text = text::trim(text);
+	if (!text.contains("://")) {
+		return false;
+	}
+	const auto u = ldap::url::parse(text);
+	if (!u || u->host().empty()) {
+		return false;
+	}
+	switch (u->scheme()) {
+	case ldap::url_scheme::ldap:
+		p.security = p.security == transport::start_tls ? transport::start_tls : transport::plain;
+		break;
+	case ldap::url_scheme::ldaps:
+		p.security = transport::ldaps;
+		break;
+	case ldap::url_scheme::ldapi:
+		p.security = transport::ldapi;
+		break;
+	}
+	p.host = std::string(u->host());
+	p.port = u->port() ? std::to_string(*u->port()) : std::string();
+	if (u->base_dn() && !u->base_dn()->empty()) {
+		p.base_dn = std::string(u->base_dn()->to_string());
+	}
+	return true;
 }
 
 auto connection_options(const connect_params &p) -> ldap::connection_options
@@ -166,6 +218,25 @@ auto connection_title(const connect_params &p, std::string_view name) -> std::st
 		return "ldapi";
 	}
 	return p.host;
+}
+
+auto identity(const connect_params &p) -> std::string
+{
+	switch (p.auth) {
+	case auth_method::anonymous:
+		return "anonymous";
+	case auth_method::simple:
+		return p.bind_dn;
+	case auth_method::external:
+		return "SASL EXTERNAL";
+	case auth_method::scram:
+		return std::format("{} (SCRAM-SHA-256)", p.username);
+	case auth_method::ntlm:
+		return std::format("{} (NTLM)", p.username);
+	case auth_method::gssapi:
+		return p.username.empty() ? std::string(sso_label) : std::format("{} ({})", p.username, sso_label);
+	}
+	return {};
 }
 
 }// namespace browser

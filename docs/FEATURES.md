@@ -13,10 +13,25 @@ For a quick overview, see the [README](../README.md).
   credentials), SASL SCRAM-SHA-256, and SASL GSSAPI when coro-ldap is built with
   `JHETZ_LDAP_WITH_GSSAPI`. TLS: verify or not, CA file, client certificate and key.
   The form shows only the fields that apply and checks them inline; a password on
-  plain `ldap://` needs the explicit "Allow cleartext password" opt-in.
+  plain `ldap://` needs the explicit "Allow cleartext password" opt-in. A new connection
+  starts with LDAPS and a password; a server's URL pasted as the host fills in the
+  encryption, port and base DN. *Test connection* signs in without opening or saving
+  anything, and lists the server's base DNs to pick from. *Detect methods* asks the server,
+  before any sign-in, which SASL mechanisms it takes (`supportedSASLMechanisms`) and shows
+  only those; the list is kept with the saved connection and brought up to date on
+  connecting. Anonymous, password and certificate sign-in always stay: servers do not list
+  the first two, and often list the last only once a certificate is shown.
 - **Saved connections** in `~/.config/coro-ldap-browser/profiles.conf` (no password).
   "Remember the password" puts it in the system keyring (Secret Service on Linux,
   Credential Manager on Windows); without one, it is not saved anywhere.
+- **The window** comes back as it was closed: size, maximized or not, the split between
+  the tree and the entry, and the theme once toggled (`window.conf`, beside the saved
+  connections).
+- **By the keyboard**: Tab goes through the buttons, checkboxes and lists, with a ring
+  around the one reached; Space or Enter presses it, ←→ change a row of options. They
+  carry their names for screen readers. While a dialog is open, nothing behind it reacts.
+- **Right-click** menus on tree nodes, results, attribute values and group members: open,
+  show in the tree, copy the DN, name or value, bookmark, compare, export.
 - **Connections side by side**: each has its own session; all of them share one
   I/O thread, where their calls are coroutines, so a slow server never holds up
   another one or the window. Closing one (its × in the sidebar) disconnects it;
@@ -34,12 +49,13 @@ For a quick overview, see the [README](../README.md).
   text attribute with a substring rule, taken from the server's schema (subschema
   subentry; a fixed list if it cannot be read), or `(anr=…)` on Active Directory.
   "Contains" or "Starts with"; text starting with `(` is a raw RFC 4515 filter.
-  The base is the tree node selected (a removable "in: ou=people" chip), the scope
-  a segmented control; a new query abandons the one in flight (AbandonRequest).
+  It covers the whole directory, or what is below an entry after "Search in here" in the
+  tree's menu (a removable "in: ou=people" chip); the scope is a segmented control; a new query abandons the one in flight (AbandonRequest).
   200 entries a page and 10 s ("Showing the first N results — refine your search"),
   "Load more results" for the next page (Simple Paged Results).
   Results show the attribute that matched and the value with the match highlighted
-  (ICU case folding); ↑↓ move, Enter or a click opens, double-click shows it in the tree.
+  (ICU case folding); ↑↓ (from the search box or the results) and Page Up / Down move in
+  the order shown, the table's sort included, Enter or a click opens, double-click shows it in the tree.
   **Filter tree** (a toggle by the search box, on by default): while a search is shown,
   the Directory tab holds only the results, highlighted, and the path from their root
   down to each, expanded; "Load more results" adds the next page there too. It is built
@@ -110,12 +126,14 @@ For a quick overview, see the [README](../README.md).
   classes and DIT content rules, as Active Directory publishes them; without a schema,
   AD's allowedAttributes) from a picker filtered as you type, each with its syntax (Enter
   adds the first match), with SINGLE-VALUE, required attributes and the naming value enforced and
-  each attribute's syntax as a hint. Changes collect as a diff (+ / − / ~) and "Apply"
-  sends one modify request asserting the entry's entryCSN (or modifyTimestamp) as read:
-  if someone else changed it, the edits stay and "Reload" lets you apply them again.
-  Leaving an entry with changes not applied (another entry anywhere, Refresh, Done,
-  a rename, move, delete or new entry, closing the tab, quitting) asks first:
-  Apply, Discard or Cancel.
+  each attribute's syntax as a hint. *Edit* (Ctrl+E) is on the entry itself, *Add attribute*
+  beside the filter and at the end of the list; the new field takes the focus. The changes are
+  counted at the bottom and listed (+ / − / ~) on a click. *Save changes* (Ctrl+S) sends one
+  modify request asserting the entry's entryCSN (or modifyTimestamp) as read, then goes back
+  to reading. Leaving an entry with unsaved changes (Cancel or Esc, another entry anywhere,
+  Refresh, a rename, move, delete or new entry, closing the tab, quitting) asks first:
+  Save changes, Discard changes or Keep editing. What acts at once (set password, rename,
+  move, delete, unlock, disable, groups) needs no edit mode and asks in its own dialog.
   Binary values (jpegPhoto, certificates) from a file, with a preview.
 - **Your rights** on the entry, in its header ("Read only", "Can edit 12 attributes ·
   create children · delete"; a click lists the writable attributes, the child classes
@@ -129,7 +147,7 @@ For a quick overview, see the [README](../README.md).
   ones (without a schema read, the writable ones themselves), New entry offers only
   the allowed child classes, and Delete, Rename and Move are disabled with the reason when
   refused. Without either source: "Rights unknown", and editing works as before.
-- **Group membership**, in edit mode, from the Members / Member of view: "Add to group…" on
+- **Group membership**, from the Members / Member of view: "Add to group…" on
   any entry and "Add members…" on a group open a picker that searches as you type (groups
   only, or any entry), several at once; × on a direct row removes that membership ("via"
   and nested rows belong to the group in between). Each change is shown before it is sent,
@@ -149,6 +167,11 @@ For a quick overview, see the [README](../README.md).
   a preview of every record and of those left out (line and why), a dry run that
   checks each record against the server and the file's earlier records without
   writing, then Apply with a result per record, stopping at the first error or not.
+- **Passwords are never read**: every request names the attributes the schema defines, except
+  `userPassword`, the password histories and the like, instead of asking for `*` and `+`. Whether an
+  entry has one is asked with `typesOnly`, which returns no value. Exports, comparisons, the live
+  feed and the change history therefore never hold one. Without a schema, and on Active Directory
+  (which never sends `unicodePwd`), `*` is used and any password attribute dropped on arrival.
 - **Set password…** with the Password Modify operation (RFC 3062), typed or generated
   by the server, when the root DSE lists it (supportedExtension 1.3.6.1.4.1.4203.1.11.1);
   otherwise the action is disabled with the reason ("This server doesn't offer the
@@ -191,9 +214,9 @@ For a quick overview, see the [README](../README.md).
   pwdLastSuccess), pwdStartTime and pwdEndTime. The policy is the entry's pwdPolicySubentry,
   else the only policy in the directory or the one named cn=default (the server's own
   ppolicy_default setting is not readable); when none can be read, only what is certain is
-  said. In edit mode: Unlock (which clears the failed logins too), Lock, and "User must change
+  said. Beside it: Unlock (which clears the failed logins too), Lock, and "User must change
   password at next logon" where the policy has pwdMustChange. A policy without pwdLockout
-  makes the server ignore every lock: Lock is then disabled with that reason, and a lock
+  makes the server ignore every lock: Lock is then replaced by that reason; with no policy at all, nothing is offered, and a lock
   already there shows as "Lock ignored by its policy".
 - **New entry…** (header, or right-click a tree node): Person, Group or Organizational
   unit templates, or any structural class plus auxiliaries; required attributes first,
@@ -207,13 +230,13 @@ For a quick overview, see the [README](../README.md).
   clear message when the account lacks "Replicating Directory Changes"). A timeline of
   adds, modifications (each attribute's values before → after, from a cache of the
   entries), renames and deletes, with counters that filter by type, a text filter, pause,
-  click to open the entry (followed through later renames; once deleted, its last copy, read only, with LDIF export and, in edit mode, Restore… that re-adds it and, on request, the group memberships dropped with it), double-click to show it in the tree, and export as JSON to a
+  click to open the entry (followed through later renames; once deleted, its last copy, read only, with LDIF export and Restore… that re-adds it and, on request, the group memberships dropped with it), double-click to show it in the tree, and export as JSON to a
   typed path. The tree follows adds, deletes and renames with a brief highlight. Stopping
   keeps the cookie: Start again catches up on what changed meanwhile. A lost connection
   is retried after 1, 2, 4… up to 60 s; a refresh-required restarts the sync.
 - **Deleted** (header, Active Directory): the deleted objects under each domain's
   Deleted Objects container (wellKnownObjects), read with the Show Deleted control: name
-  (the RDN before AD's ` ADEL:<guid>` mangling, or msDS-LastKnownRDN), class, last known
+  (the RDN before AD's `\0ADEL:<guid>` mangling, or msDS-LastKnownRDN), class, last known
   parent and deletion date (whenChanged), filtered by text; whether the Recycle Bin
   optional feature is on (msDS-EnabledFeature on CN=Partitions) says if attributes,
   memberships and password come back. Restore… undeletes one (MS-ADTS 3.1.1.5.3.7.2: a
@@ -234,15 +257,20 @@ For a quick overview, see the [README](../README.md).
   Directory or AD LDS by capability, Samba AD by its vendorName, OpenLDAP, 389 Directory
   Server), which the rest of the browser also goes by (anr search, DirSync, passwords).
 - **Compare** (header, "Compare", or right-click a tree node): an entry, a level or a
-  subtree of this connection against another open one (prod vs staging) or the same one.
+  subtree of this connection against another open one (prod vs staging; picked when there is one) or the same one.
   Entries are matched by their DN below each side's base and values by their equality
   rule (LDAPprep case folding, DNs normalized); attributes can be ignored. Different,
   only-left, only-right and same entries as filters, each with its attributes side by
   side (− left, + right) and "Show" to open it in its tree. Both sides are read in pages
-  of 500, up to 10 000 entries each, with a note when the cap cut the compare short.
+  of 500, up to 10 000 entries each, with a note when the cap cut the compare short. *Copy as text* copies the entries listed
+  with their differing values.
 - **Errors** in a dismissible banner, one sentence ("Invalid credentials: check the
   bind DN and password") with the library's full message behind "Details".
 - Full UTF-8 in DNs, values and filters.
+- **Bulk edit** (above the results): set or clear an attribute (names suggested from the
+  schema), add to or remove from a group (searched by name), enable or disable Active
+  Directory and AD LDS accounts, for the results chosen or the whole search. Each entry's
+  before and after is shown first, exportable as LDIF; Cancel stops between requests.
 - **History and undo**: every write (edits, bulk edits, imports, memberships, account
   changes, renames, moves, creations, deletes) is recorded per server in
   `~/.config/coro-ldap-browser/history/` (mode 0600; `%APPDATA%` on Windows), with the
@@ -252,10 +280,10 @@ For a quick overview, see the [README](../README.md).
   attribute, when what it wrote was changed again since. A creation is undone only while
   the entry is as it was created. Before a delete, the whole subtree and the groups that
   list it (`member`, `uniqueMember`) are saved; the undo adds them back, parents first. The
-  entries get new operational attributes (`entryUUID`…). Passwords being set are never recorded
-  and cannot be undone. On Active Directory, deletes are restored from the Deleted tab instead,
+  entries get new operational attributes (`entryUUID`…). Passwords are never recorded: setting
+  one cannot be undone, and an account brought back needs a new one. On Active Directory, deletes are restored from the Deleted tab instead,
   which keeps the SID. The last 20,000 changes are kept, 64 MB at most.
-- **Someone else's changes**: Apply asserts the entry is as it was read (RFC 4528 on
+- **Someone else's changes**: saving asserts the entry is as it was read (RFC 4528 on
   `entryCSN`; on Active Directory `uSNChanged` is compared just before the request). When it is not, the entry is
   read again and the pending edits are merged onto it value by value; only an attribute both sides
   changed in ways that do not add up asks: keep mine, theirs, or both.

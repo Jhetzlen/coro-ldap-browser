@@ -570,7 +570,7 @@ component AddAttributeDialog inherits VerticalLayout {
     }
 }
 
-// The entry's auxiliary classes, checked or not: pending until Apply.
+// The entry's auxiliary classes, checked or not: pending until saved.
 component ClassesDialog inherits VerticalLayout {
     spacing: 14px;
     DialogHeader {
@@ -703,13 +703,13 @@ component RecycleRestoreDialog inherits VerticalLayout {
 component UnsavedDialog inherits VerticalLayout {
     spacing: 14px;
     DialogHeader {
-        title: "Unsaved changes to " + Browser.target-label;
+        title: "Save changes to " + Browser.target-label + "?";
         subtitle: Browser.target-dn;
         icon: Icons.warning;
         tint: Theme.warning;
     }
     Text {
-        text: (Browser.pending.length == 1 ? "1 change is" : "\{Browser.pending.length} changes are") + " not applied yet. Apply them before leaving the entry, or discard them.";
+        text: (Browser.pending.length == 1 ? "1 change is" : "\{Browser.pending.length} changes are") + " not saved yet.";
         color: Theme.text-secondary;
         wrap: word-wrap;
     }
@@ -743,12 +743,12 @@ component UnsavedDialog inherits VerticalLayout {
             horizontal-stretch: 1;
         }
         Button {
-            text: "Cancel";
+            text: "Keep editing";
             kind: "ghost";
             clicked => { Browser.dialog-closed(); }
         }
         Button {
-            text: "Discard";
+            text: "Discard changes";
             kind: "danger";
             has-icon: true;
             icon: Icons.undo;
@@ -756,7 +756,7 @@ component UnsavedDialog inherits VerticalLayout {
             clicked => { Browser.guard-discard(); }
         }
         Button {
-            text: Browser.dialog-busy ? "Applying…" : "Apply";
+            text: Browser.dialog-busy ? "Saving…" : "Save changes";
             kind: "primary";
             enabled: !Browser.dialog-busy;
             clicked => { Browser.guard-apply(); }
@@ -779,6 +779,13 @@ component ExportDialog inherits VerticalLayout {
             current: Browser.export-scope;
             changed(i) => { Browser.export-scope = i; }
         }
+    }
+    if Browser.export-scope == 2 && Browser.export-more: Checkbox {
+        text: "Include the results not loaded yet (\{Browser.export-results} are)";
+        controlled: true;
+        checked: Browser.export-all;
+        enabled: !Browser.dialog-busy;
+        toggled => { Browser.export-all = !self.checked; }
     }
     Field {
         label: "Format";
@@ -882,6 +889,11 @@ component ImportRecord inherits Rectangle {
 }
 
 component ImportDialog inherits VerticalLayout {
+    property <bool> asking;
+    // Imported for good: a second run would only fail on what is already there.
+    property <bool> finished: Browser.import-state == 3 && !Browser.import-dry;
+    property <int> count: Browser.import-records.length;
+    changed count => { self.asking = false; }
     spacing: 14px;
     DialogHeader {
         title: "Import LDIF";
@@ -896,7 +908,7 @@ component ImportDialog inherits VerticalLayout {
             placeholder: "~/changes.ldif";
             controlled: true;
             value: Browser.import-path;
-            edited => { Browser.import-path = self.text; }
+            edited => { Browser.import-path = self.text; Browser.import-path-changed(); }
             accepted => { Browser.import-read(); }
         }
         Button {
@@ -966,7 +978,7 @@ component ImportDialog inherits VerticalLayout {
         }
         Button {
             // While running: stops after the record in flight.
-            text: Browser.import-state == 2 && Browser.dialog-stopping ? "Cancelling…" : Browser.import-state == 3 && !Browser.import-dry ? "Close" : "Cancel";
+            text: Browser.import-state == 2 && Browser.dialog-stopping ? "Cancelling…" : root.finished ? "Close" : "Cancel";
             kind: "ghost";
             enabled: Browser.import-state != 2 || !Browser.dialog-stopping;
             clicked => {
@@ -981,14 +993,24 @@ component ImportDialog inherits VerticalLayout {
             text: "Dry run";
             has-icon: true;
             icon: Icons.check;
-            enabled: Browser.import-records.length > 0 && Browser.import-state != 2;
-            clicked => { Browser.import-run(true); }
+            enabled: Browser.import-records.length > 0 && Browser.import-state != 2 && !root.finished;
+            clicked => { root.asking = false; Browser.import-run(true); }
         }
         Button {
-            text: "Apply";
-            kind: "primary";
-            enabled: Browser.import-records.length > 0 && Browser.import-state != 2;
-            clicked => { Browser.import-run(false); }
+            // Records that delete entries are asked about once more.
+            text: root.asking ? (Browser.import-deletes == 1 ? "Delete 1 entry and import" : "Delete \{Browser.import-deletes} entries and import")
+                : Browser.import-records.length == 0 ? "Import"
+                : Browser.import-records.length == 1 ? "Import 1 record" : "Import \{Browser.import-records.length} records";
+            kind: root.asking ? "destructive" : "primary";
+            enabled: Browser.import-records.length > 0 && Browser.import-state != 2 && !root.finished;
+            clicked => {
+                if Browser.import-deletes > 0 && !root.asking {
+                    root.asking = true;
+                } else {
+                    root.asking = false;
+                    Browser.import-run(false);
+                }
+            }
         }
     }
 }
@@ -997,6 +1019,20 @@ component ImportDialog inherits VerticalLayout {
 export component Dialogs inherits Rectangle {
     background: #0a0d1499;
     TouchArea { }
+    // Esc closes the dialog, unless something is running in it.
+    init => {
+        if Browser.dialog != "add-attribute" && Browser.dialog != "classes" {
+            keys.focus();
+        }
+    }
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape && !Browser.dialog-busy && Browser.import-state != 2 {
+                Browser.dialog-closed();
+                return accept;
+            }
+            reject
+        }
     Card {
         x: (parent.width - self.width) / 2;
         y: max(24px, (parent.height - self.height) / 2);
@@ -1032,5 +1068,6 @@ export component Dialogs inherits Rectangle {
             if Browser.dialog == "membership": MembershipDialog { }
             if Browser.dialog == "bulk": BulkEditDialog { }
         }
+    }
     }
 }

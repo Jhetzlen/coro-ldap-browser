@@ -157,6 +157,9 @@ auto session::read_entries(std::vector<std::string> dns,
 				  request.attributes.emplace_back(a);
 			  }
 			  auto hits = co_await find(request);
+			  if (hits) {
+				  std::ranges::for_each(hits->entries, drop_secrets);
+			  }
 			  if (!hits) {
 				  if (unreadable(hits.error())) {
 					  for (const auto &dn : c.dns) {

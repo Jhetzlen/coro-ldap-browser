@@ -189,7 +189,7 @@ export component ComparePage inherits VerticalLayout {
                     options: Browser.compare-connections;
                     controlled: true;
                     current: Browser.compare-right;
-                    changed(i) => { Browser.compare-right = i; Browser.compare-edited(); }
+                    changed(i) => { Browser.compare-right = i; Browser.compare-right-picked(); }
                 }
                 TextField {
                     height: 34px;
@@ -230,6 +230,14 @@ export component ComparePage inherits VerticalLayout {
                     font-size: Theme.text-sm;
                     color: Theme.text-muted;
                     vertical-alignment: center;
+                }
+                if Browser.compare-done && !Browser.compare-running && Browser.compare-rows.length > 0: Button {
+                    y: (parent.height - self.height) / 2;
+                    text: "Copy as text";
+                    has-icon: true;
+                    icon: Icons.copy;
+                    tooltip: "The entries listed below, with their differing values";
+                    clicked => { Browser.compare-copied(); }
                 }
                 Button {
                     y: (parent.height - self.height) / 2;
@@ -300,10 +308,12 @@ export component ComparePage inherits VerticalLayout {
                         }
                     }
                     if Browser.compare-rows.length == 0 && !Browser.compare-running: EmptyState {
-                        icon: Icons.network;
-                        title: Browser.compare-done ? "Nothing to show" : "Compare two connections";
-                        hint: Browser.compare-done
-                            ? "No entry of the kinds selected above."
+                        property <bool> same: Browser.compare-done && Browser.compare-counts[0] + Browser.compare-counts[1] + Browser.compare-counts[2] == 0 && Browser.compare-counts[3] > 0;
+                        icon: self.same ? Icons.check : Icons.network;
+                        title: self.same ? "No differences" : Browser.compare-done ? "Nothing to show" : "Compare two connections";
+                        hint: self.same ? (Browser.compare-counts[3] == 1 ? "The entry is the same on both sides." : "All \{Browser.compare-counts[3]} entries are the same on both sides.")
+                            : Browser.compare-done ? "No entry of the kinds selected above."
+                            : Browser.connections.length < 2 ? "Open a second connection to compare with it, or give two branches of this one."
                             : "Pick the other connection and a base on each side: entries are matched by their DN below the base.";
                     }
                 }

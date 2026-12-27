@@ -9,7 +9,6 @@ namespace browser {
 
 namespace {
 
-	using detail::identity;
 
 }// namespace
 

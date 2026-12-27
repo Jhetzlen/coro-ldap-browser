@@ -37,7 +37,6 @@ void app::filter_results(const std::shared_ptr<tab> &t, const std::vector<search
 	} else {
 		// Every result shown, from the first page on.
 		if (!t->filtered) {
-			t->unfiltered_selection = t->selected;
 			t->filtered = true;
 		}
 		t->filter.reset(t->roots);
@@ -77,9 +76,11 @@ void app::leave_filter(const std::shared_ptr<tab> &t, bool restore)
 	t->filter.clear();
 	push_tree(*t);
 	push_filter(*t);
-	const std::string before = std::exchange(t->unfiltered_selection, {});
-	if (restore && !before.empty() && before != t->selected) {
-		open_entry(t, before);
+	// The entry open stays open; the full tree shows where it is.
+	if (restore && !t->selected.empty() && !t->deleted) {
+		t->reveal_target = t->selected;
+		t->reveal_quiet = true;
+		continue_reveal(t);
 	}
 }
 

@@ -68,6 +68,7 @@ struct account_state
 	bool can_must_change = true;
 	// ppolicy only
 	bool policy_known = true;
+	bool policy_missing = false;// ppolicy: none found, nor one named by the account: locks do nothing
 	bool locked_by_admin = false;// pwdAccountLockedTime 000001010000Z: no end
 	bool lock_may_have_ended = false;// the policy, so the lock's duration, is unknown
 	bool lock_ignored = false;// a lock is set, but the policy has no pwdLockout

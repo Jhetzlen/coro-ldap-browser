@@ -319,6 +319,18 @@ auto entry_edit::remove_class(std::string_view name) -> std::string
 auto entry_edit::missing() const -> std::string
 {
 	if (const auto [added, removed] = class_delta(); added.empty() && removed.empty()) {
+		// Only what this edit emptied: the entry may have lacked others before.
+		for (const auto &before : original_) {
+			if (non_empty(before.values).empty() || !required(before.name)) {
+				continue;
+			}
+			const auto key = description_key(schema_.get(), before.name);
+			if (std::ranges::none_of(current_, [&](const edit_attribute &a) {
+					return description_key(schema_.get(), a.name) == key && !non_empty(a.values).empty();
+				})) {
+				return std::format("{} is required: give it a value", before.name);
+			}
+		}
 		return {};
 	}
 	for (const auto &m : allowed_.must) {
@@ -355,7 +367,7 @@ auto entry_edit::in_rdn(std::string_view attribute, std::string_view value) cons
 auto entry_edit::editable(std::string_view attribute) const -> bool
 {
 	const auto name = text::ascii_lower(attribute);
-	if (name == "objectclass" || name == "userpassword" || name == "authpassword") {
+	if (name == "objectclass" || secret_attribute(name)) {
 		return false;
 	}
 	if (locked(attribute)) {
@@ -433,7 +445,7 @@ auto entry_edit::addable() const -> std::vector<std::string>
 		const auto *a = schema_ ? schema_->attribute(name) : nullptr;
 		const bool user_writable =
 		  a == nullptr || (!a->no_user_modification && a->usage == ldap::attribute_usage::user_applications);
-		if (!refused && user_writable && key != "userpassword" && key != "authpassword") {
+		if (!refused && user_writable && !secret_attribute(key)) {
 			out.push_back(schema_ ? schema_->canonical(name) : name);
 		}
 	}

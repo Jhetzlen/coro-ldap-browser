@@ -81,6 +81,7 @@ add_library(browser_core STATIC
     src/time_format.cpp
     src/tree_filter.cpp
     src/values.cpp
+    src/window_settings.cpp
     src/worker.cpp
 )
 target_include_directories(browser_core PUBLIC src)

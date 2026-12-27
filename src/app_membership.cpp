@@ -77,7 +77,7 @@ void app::connect_membership_callbacks()
 
 void app::open_membership_picker(const std::shared_ptr<tab> &t)
 {
-	if (!t->editing || !t->has_current || t->selected.empty()) {
+	if (t->deleted || !t->has_current || t->selected.empty()) {
 		return;
 	}
 	const bool group = is_group(t->current.user);
@@ -126,7 +126,7 @@ void app::open_membership_picker(const std::shared_ptr<tab> &t)
 
 void app::open_membership_removal(const std::shared_ptr<tab> &t, std::string dn, std::string title)
 {
-	if (!t->editing || !t->has_current || t->selected.empty()) {
+	if (t->deleted || !t->has_current || t->selected.empty()) {
 		return;
 	}
 	const bool group = is_group(t->current.user);

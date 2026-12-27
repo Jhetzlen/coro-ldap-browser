@@ -38,6 +38,17 @@ void app::connect_nav_callbacks()
 		save_bookmarks(*t);
 		ui_->global<Browser>().set_toast(pinned ? "Bookmarked" : "Bookmark removed");
 	}));
+	nav.on_bookmark_add(with_browsing([this](const auto &t, const slint::SharedString &text) {
+		const std::string dn = to_string(text);
+		auto &pinned = bookmarks_of(*t);
+		if (std::ranges::any_of(pinned, [&dn](const std::string &b) { return same_dn(b, dn); })) {
+			ui_->global<Browser>().set_toast("Already bookmarked");
+			return;
+		}
+		(void)toggle_bookmark(pinned, dn);
+		save_bookmarks(*t);
+		ui_->global<Browser>().set_toast("Bookmarked");
+	}));
 	nav.on_bookmark_opened(
 	  with_browsing([this](const auto &t, const slint::SharedString &dn) { go_to(t, to_string(dn)); }));
 	nav.on_bookmark_removed(with_browsing([this](const auto &t, const slint::SharedString &dn) {
@@ -139,6 +150,7 @@ void app::step_history(const std::shared_ptr<tab> &t, int step)
 			return;
 		}
 		(void)t->history.go(step);
+		show_browse(*t);
 		select(t, dn);
 		push_nav(*t);
 	});
@@ -147,6 +159,7 @@ void app::step_history(const std::shared_ptr<tab> &t, int step)
 void app::go_to(const std::shared_ptr<tab> &t, const std::string &dn)
 {
 	leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) {
+		show_browse(*t);
 		// Opened first: shown even if the tree cannot reach it (not loaded on a
 		// page yet, or outside its roots).
 		if (!same_dn(dn, t->selected)) {

@@ -197,9 +197,11 @@ auto ppolicy_account_state(const ldap::entry &user,
 		}
 	}
 	if (policy == nullptr) {
-		s.lock_refused = "its password policy could not be read";
+		s.policy_missing = !value("pwdPolicySubentry").has_value();
+		s.lock_refused = s.policy_missing ? "no password policy was found on this server"
+										  : "your sign-in can't read this account's password policy";
 	} else if (!policy->lockout) {
-		s.lock_refused = "its password policy ignores locks (no pwdLockout)";
+		s.lock_refused = "locking is turned off in its password policy (pwdLockout)";
 	}
 
 	s.can_must_change = policy != nullptr && policy->must_change;

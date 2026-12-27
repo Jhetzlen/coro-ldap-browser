@@ -34,6 +34,7 @@ component SavedChip inherits Rectangle {
     border-radius: 12px;
     background: area.has-hover ? Theme.accent-soft : Theme.hover;
     ContextMenuArea {
+        z: 1;// above the row's TouchArea, which would take the right click
         Menu {
             MenuItem {
                 title: "Run";

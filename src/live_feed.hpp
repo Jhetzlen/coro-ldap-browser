@@ -25,6 +25,7 @@ struct live_query
 	std::string base{};
 	ldap::search_scope scope = ldap::search_scope::whole_subtree;
 	std::string filter{};// empty: (objectClass=*)
+	std::vector<std::string> attributes{};// what to read: every attribute but the passwords; none: "*"
 
 	friend auto operator==(const live_query &, const live_query &) -> bool = default;
 };

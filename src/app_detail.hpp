@@ -111,33 +111,6 @@ constexpr int page_welcome = 0;
 constexpr int page_form = 1;
 constexpr int page_browse = 2;
 
-// SASL GSSAPI: on Windows, SSPI's Kerberos with the Windows sign-in.
-#ifdef _WIN32
-constexpr std::string_view sso_label = "Windows";
-#else
-constexpr std::string_view sso_label = "Kerberos";
-#endif
-
-// Who the connection binds as, for the header and the sidebar.
-inline auto identity(const connect_params &p) -> std::string
-{
-	switch (p.auth) {
-	case auth_method::anonymous:
-		return "anonymous";
-	case auth_method::simple:
-		return p.bind_dn;
-	case auth_method::external:
-		return "SASL EXTERNAL";
-	case auth_method::scram:
-		return std::format("{} (SCRAM-SHA-256)", p.username);
-	case auth_method::ntlm:
-		return std::format("{} (NTLM)", p.username);
-	case auth_method::gssapi:
-		return p.username.empty() ? std::string(sso_label) : std::format("{} ({})", p.username, sso_label);
-	}
-	return {};
-}
-
 }// namespace browser::detail
 
 namespace browser {
@@ -296,6 +269,8 @@ struct app::tab
 		int mode = 0;
 		std::optional<page_token> next{};
 		bool loading = false;
+		// Called once with the next page in, or why it is not (export_rest).
+		std::function<void(const std::shared_ptr<tab> &, const std::string &)> when_loaded{};
 	} results{};
 	int search_mode = 0;
 	int scope = 2;
@@ -405,7 +380,6 @@ struct app::tab
 	filtered_tree filter{};
 	bool filter_on = true;// the "Filter tree" toggle
 	bool filtered = false;// the filtered tree is shown
-	std::string unfiltered_selection{};// selected when the filter came on
 
 	// Back and forward (app_nav.cpp); bookmarks of a connection not saved
 	entry_history history{};

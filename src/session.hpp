@@ -52,6 +52,8 @@ struct entry_data
 {
 	ldap::entry user{};
 	ldap::entry operational{};
+	// It has a password this identity may know of; the password itself is never read.
+	bool has_password = false;
 };
 
 struct search_hits
@@ -160,6 +162,10 @@ struct regroup_report
 // Connected and bound as `p` says; `connect_timeout` caps the connect.
 [[nodiscard]] auto open_connection(connect_params p,
   std::optional<std::chrono::milliseconds> connect_timeout = std::nullopt) -> task<ldap::result<ldap::connection>>;
+
+// The SASL mechanisms the server lists (root DSE), asked before any sign-in:
+// no name or password is sent. Empty when it lists none.
+[[nodiscard]] auto published_mechanisms(connect_params p) -> task<ldap::result<std::vector<std::string>>>;
 
 // The entryCSN (or else modifyTimestamp) an update asserts, as read.
 [[nodiscard]] auto change_guard(const entry_data &e) -> std::optional<std::pair<std::string, std::string>>;
@@ -469,6 +475,10 @@ class session
 	  ldap::search_controls controls = {}) -> task<ldap::result<std::optional<ldap::entry>>>;
 	// Each attribute of `e` that came back as a window of its values
 	// (`member;range=0-1499`) completed with all of them (ranged.hpp).
+	// Every user (or operational) attribute but the passwords.
+	[[nodiscard]] auto readable(bool operational = false) const -> std::vector<std::string>;
+	// Asked by name alone (typesOnly): the server sends no value.
+	[[nodiscard]] auto has_password(std::string dn) -> task<ldap::result<bool>>;
 	[[nodiscard]] auto complete_ranges(ldap::entry &e) -> task<ldap::result<void>>;
 	[[nodiscard]] auto run_search(std::string_view base,
 	  ldap::search_scope scope,
