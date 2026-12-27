@@ -69,7 +69,7 @@ signed in with. On Linux you need a ticket first: a domain login gives you one, 
 And also:
 
 - nested group members and memberships, and adding or removing them
-- import and export (LDIF, CSV)
+- import and export (LDIF, CSV), files chosen in your desktop's own window
 - comparing two servers, such as staging and production
 - watching changes live as they happen
 - restoring deleted Active Directory objects

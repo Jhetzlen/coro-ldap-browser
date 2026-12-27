@@ -326,9 +326,13 @@ void app::rebuild_live(tab &t)
 void app::export_live(tab &t)
 {
 	if (t.live.export_path.empty()) {
-		set_status(t, "Type the path of the JSON file to export to", true);
+		set_status(t, "Choose the JSON file to export to", true);
 		return;
 	}
+	if (!may_write(t.live.export_path)) {
+		return;
+	}
+	forget_replace();
 	const auto path = expand_home(t.live.export_path);
 	const std::vector<live_event> oldest_first(t.live.events.rbegin(), t.live.events.rend());
 	if (!write_file(path, to_json(oldest_first))) {

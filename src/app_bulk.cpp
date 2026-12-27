@@ -123,6 +123,7 @@ void app::open_bulk(const std::shared_ptr<tab> &t)
 	}
 	const bool ad = ad_family(t->server_type);
 	const auto &g = ui_->global<BulkEdit>();
+	forget_replace();
 	g.set_stage(0);
 	g.set_active_directory(ad);
 	// Never the last use's operation or target.
@@ -349,9 +350,10 @@ void app::export_bulk()
 	}
 	const auto &g = ui_->global<BulkEdit>();
 	const std::string path = expand_home(to_string(g.get_export_path()));
-	if (path.empty()) {
+	if (path.empty() || !may_write(to_string(g.get_export_path()))) {
 		return;
 	}
+	forget_replace();
 	if (write_file(path, bulk_ldif(*bulk_->plan))) {
 		g.set_export_note(slint::SharedString(
 		  std::format("Saved {} change records to {}: nothing has been sent yet", bulk_->plan->changes(), path)));

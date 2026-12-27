@@ -2,8 +2,8 @@
 // add attribute, restore, unsaved changes, export, import) and their host.
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Changes } from "theme.slint";
-import { Browser, Clipboard, Choice, ImportRow } from "state.slint";
-import { Banner, Button, Card, Checkbox, DialogError, DialogFooter, DialogHeader, Field, Hint, Icon, IconButton, Label, LoadingDot, ProgressBar, Segmented, TextField } from "widgets.slint";
+import { Browser, Clipboard, Files, Choice, ImportRow } from "state.slint";
+import { Banner, Button, Card, Checkbox, DialogError, DialogFooter, DialogHeader, Field, Hint, Icon, IconButton, Label, LoadingDot, PathField, ProgressBar, ReplaceNote, Segmented, TextField } from "widgets.slint";
 import { MembershipDialog } from "membership.slint";
 import { BulkEditDialog } from "bulk_edit.slint";
 import { AccountPasswordDialog } from "account.slint";
@@ -490,12 +490,11 @@ component FileDialog inherits VerticalLayout {
     Field {
         label: "File";
         hint: root.hint;
-        TextField {
-            mono: true;
-            placeholder: "/home/me/photo.jpg";
-            controlled: true;
+        PathField {
+            kind: Browser.dialog == "photo" ? "photo" : "value";
+            placeholder: Browser.windows ? "C:\\Users\\me\\photo.jpg" : "~/photo.jpg";
             value: Browser.file-path;
-            edited => { Browser.file-path = self.text; Browser.file-path-changed(); }
+            edited(text) => { Browser.file-path = text; Browser.file-path-changed(); }
             accepted => { root.chosen(); }
         }
     }
@@ -765,6 +764,7 @@ component UnsavedDialog inherits VerticalLayout {
 }
 
 component ExportDialog inherits VerticalLayout {
+    property <bool> replacing: Files.replace-asked != "" && Files.replace-asked == Browser.export-path;
     spacing: 14px;
     DialogHeader {
         title: "Export";
@@ -799,18 +799,19 @@ component ExportDialog inherits VerticalLayout {
     }
     Field {
         label: "File";
-        TextField {
-            mono: true;
-            controlled: true;
+        PathField {
+            kind: "export";
             value: Browser.export-path;
-            edited => { Browser.export-path = self.text; }
-            accepted => { Browser.run-export(); }
+            edited(text) => { Browser.export-path = text; }
+            // Enter asks, it never answers.
+            accepted => { if !root.replacing { Browser.run-export(); } }
         }
     }
+    if root.replacing: ReplaceNote { }
     if Browser.dialog-error != "": DialogError { }
     DialogFooter {
         stoppable: true;
-        action: "Export";
+        action: root.replacing ? "Replace file" : "Export";
         enabled: Browser.export-path != "";
         act => { Browser.run-export(); }
     }
@@ -902,13 +903,12 @@ component ImportDialog inherits VerticalLayout {
     }
     HorizontalLayout {
         spacing: 8px;
-        TextField {
+        PathField {
             horizontal-stretch: 1;
-            mono: true;
+            kind: "import";
             placeholder: "~/changes.ldif";
-            controlled: true;
             value: Browser.import-path;
-            edited => { Browser.import-path = self.text; Browser.import-path-changed(); }
+            edited(text) => { Browser.import-path = text; Browser.import-path-changed(); }
             accepted => { Browser.import-read(); }
         }
         Button {

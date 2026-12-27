@@ -606,6 +606,14 @@ export global Browser {
     in-out property <string> toast;
 }
 
+// The files the paths name (app_files.cpp).
+export global Files {
+    // "ca", "cert", "key", "photo", "value", "import", "export", "live", "bulk"
+    callback browse(string);
+    // The path, as typed, of a file that exists: asked before replacing it
+    in-out property <string> replace-asked;
+}
+
 export global Clipboard {
     public function copy(text: string) {
         Browser.copy-text = text;

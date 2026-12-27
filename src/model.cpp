@@ -313,6 +313,11 @@ auto kind_of(const std::pmr::vector<std::pmr::string> *object_classes) -> entry_
 	return entry_kind::other;
 }
 
+auto password_fits(entry_kind kind) noexcept -> bool
+{
+	return kind == entry_kind::person || kind == entry_kind::other;
+}
+
 auto kind_of_dn(std::string_view dn) -> entry_kind
 {
 	auto parsed = ldap::dn::parse(dn);

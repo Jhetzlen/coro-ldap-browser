@@ -160,12 +160,15 @@ void app::push_edit(const tab &t)
 	const std::vector<std::string> names =
 	  classes ? std::vector<std::string>(classes->begin(), classes->end()) : std::vector<std::string>{};
 	const auto route = choose_password_route(t.server_type, t.password_modify, names, t.account && t.account->encrypted);
-	// Offered where a password belongs: an AD account, else an entry with or allowing userPassword.
+	// Offered where a password belongs: an AD account, else an entry that has
+	// or needs one, or a person or service account whose classes allow it.
 	bool password = t.has_current && t.current.has_password;
 	if (!password && t.has_current && t.schema) {
 		const auto allowed = t.schema->allowed(names);
-		password = std::ranges::any_of(allowed.may, [](const auto &n) { return iequals(n, "userpassword"); })
-				   || std::ranges::any_of(allowed.must, [](const auto &n) { return iequals(n, "userpassword"); });
+		const auto listed = [](const auto &attributes) {
+			return std::ranges::any_of(attributes, [](const auto &n) { return iequals(n, "userpassword"); });
+		};
+		password = listed(allowed.must) || (password_fits(kind_of(classes)) && listed(allowed.may));
 	}
 	if (ad_family(t.server_type)) {
 		password = t.has_current && (password || route.route == password_route::unicode_pwd);
@@ -690,6 +693,7 @@ void app::close_dialog()
 	const auto &b = ui_->global<Browser>();
 	guarded_.reset();
 	after_guard_ = {};
+	forget_replace();
 	b.set_dialog("");
 	b.set_new_password("");
 	b.set_confirm_password("");
@@ -1024,7 +1028,7 @@ void app::set_password(const std::shared_ptr<tab> &t)
 void app::preview_file()
 {
 	const auto &b = ui_->global<Browser>();
-	const std::filesystem::path path(to_string(b.get_file_path()));
+	const std::filesystem::path path(detail::expand_home(to_string(b.get_file_path())));
 	std::error_code ec;
 	const auto size = std::filesystem::file_size(path, ec);
 	if (ec) {
@@ -1045,7 +1049,7 @@ void app::preview_file()
 void app::use_file(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
-	const auto bytes = read_file(to_string(b.get_file_path()), max_file_size);
+	const auto bytes = read_file(detail::expand_home(to_string(b.get_file_path())), max_file_size);
 	if (!bytes) {
 		b.set_dialog_error("Cannot read that file (16 MB at most)");
 		return;

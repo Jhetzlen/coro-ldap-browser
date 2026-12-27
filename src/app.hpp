@@ -298,6 +298,15 @@ class app
 
 	// app_io.cpp: LDIF and CSV export, LDIF import.
 	void connect_io_callbacks();
+	// "Browse…" (app_files.cpp): `kind` names the path, see Files in state.slint.
+	void connect_file_callbacks();
+	[[nodiscard]] auto typed_path(const std::string &kind) const -> std::string;
+	void browse_file(const std::string &kind);
+	void file_chosen(const std::string &kind, const std::string &path);
+	// False when the file exists: the form then asks, and the next call for the
+	// same path is the answer.
+	[[nodiscard]] auto may_write(const std::string &typed) -> bool;
+	void forget_replace();
 	void prepare_export(const tab &t, const std::string &dn, bool subtree);
 	void run_export(const std::shared_ptr<tab> &t);
 	void export_rest(const std::shared_ptr<tab> &t);
@@ -515,6 +524,8 @@ class app
 	// The bulk edit dialog (app_bulk.cpp).
 	std::shared_ptr<bulk_dialog> bulk_{};
 	std::function<void()> closing_{};
+	std::string replace_agreed_{};// the existing file the user agreed to replace
+	int picker_serial_ = 0;
 	std::vector<std::string> form_mechanisms_{};// the form's connect_params::mechanisms
 	std::vector<int> form_auths_{};// the auth method of each choice shown
 	// The "unsaved" dialog: whose edits, and what to do once they are settled.
@@ -537,6 +548,8 @@ class app
 	int secret_jobs_ = 0;
 	// Last: joined first.
 	worker secrets_worker_;
+	// Last: joined before what its result would touch.
+	std::jthread picker_{};
 };
 
 }// namespace browser

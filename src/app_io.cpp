@@ -123,6 +123,7 @@ void app::connect_io_callbacks()
 void app::prepare_export(const tab &t, const std::string &dn, bool subtree)
 {
 	const auto &b = ui_->global<Browser>();
+	forget_replace();
 	b.set_export_scope(dn.empty() ? 2 : subtree ? 1 : 0);
 	b.set_export_format(0);
 	b.set_export_results(static_cast<int>(t.result_model->row_count()));
@@ -175,7 +176,10 @@ void app::run_export(const std::shared_ptr<tab> &t)
 	const bool csv = b.get_export_format() == 1;
 	const std::string path = expand_home(to_string(b.get_export_path()));
 	if (path.empty()) {
-		b.set_dialog_error("Type the path of the file to write");
+		b.set_dialog_error("Choose the file to write");
+		return;
+	}
+	if (!may_write(to_string(b.get_export_path()))) {
 		return;
 	}
 	if (scope == 0 && t->deleted && same_dn(dialog_dn_, t->deleted->dn)) {
@@ -266,7 +270,7 @@ void app::read_import(const std::shared_ptr<tab> &t)
 	const auto &b = ui_->global<Browser>();
 	const std::string path = expand_home(to_string(b.get_import_path()));
 	if (path.empty()) {
-		b.set_dialog_error("Type the path of an LDIF file");
+		b.set_dialog_error("Choose an LDIF file");
 		return;
 	}
 	const int generation = ++import_generation_;

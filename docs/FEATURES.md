@@ -158,6 +158,10 @@ For a quick overview, see the [README](../README.md).
   warns first. Then a line per group (done, note, or why it failed: access rights, the
   required member...) and both views read again. Changing a group's members asks first
   about its pending edits.
+- **Files**: *Browse…* beside every path (exports, imports, photos and other values,
+  certificates and keys) opens the desktop's own window: the XDG portal on Linux, Windows'
+  dialog there. Paths can still be typed, which is what is left on a Linux desktop without a
+  portal. An export asks before it replaces a file.
 - **Export** (header, or right-click a tree node): the entry, the entry and everything
   below it (parents first, every page) or the search results, as LDIF (RFC 2849:
   base64 for binary and any non-ASCII value, lines folded at 76 columns) or CSV

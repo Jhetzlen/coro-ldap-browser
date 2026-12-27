@@ -237,6 +237,7 @@ void app::detect_mechanisms()
 void app::fill_form(const connect_params &p, std::string_view name)
 {
 	const auto &b = ui_->global<Browser>();
+	++picker_serial_;// a file chosen for the last connection is not this one's
 	b.set_form_name(slint::SharedString(name));
 	b.set_form_auth_all(false);
 	b.set_form_auth_note("");
