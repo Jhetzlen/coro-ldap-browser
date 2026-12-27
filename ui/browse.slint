@@ -834,7 +834,7 @@ component EntryCard inherits Card {
         }
         if Browser.can-act && Browser.has-password && Browser.password-refused != "": PasswordRefusal { }
         if Browser.can-act && (Rights.delete-refused != "" || Rights.rename-refused != ""): RightsRefusal { }
-        if Browser.can-act && Account.applies && !Browser.entry-deleted: AccountActions {
+        if Browser.can-act && Account.applies && Account.has-actions && !Browser.entry-deleted: AccountActions {
             narrow: root.narrow;
         }
         Rectangle {

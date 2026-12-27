@@ -20,6 +20,7 @@ export global Account {
     in property <bool> can-unlock;
     // OpenLDAP: accounts are locked by an administrator, not disabled
     in property <bool> locks;
+    in property <bool> has-actions;
     in property <string> lock-refused;// why "Lock" would do nothing; empty: offered
     in property <bool> can-must-change;
     in-out property <bool> must-change;
@@ -101,7 +102,7 @@ export component AccountActions inherits HorizontalLayout {
         clicked => { root.asking = 1; }
     }
     if root.asking == 0 && Account.locks && !Account.locked && Account.lock-refused != "": Text {
-        text: "Can't lock: " + Account.lock-refused;
+        text: "Can't be locked: " + Account.lock-refused;
         font-size: Theme.text-sm;
         color: Theme.text-secondary;
         vertical-alignment: center;

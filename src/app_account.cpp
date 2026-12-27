@@ -165,6 +165,8 @@ void app::push_account(const tab &t)
 	a.set_computer(s.computer);
 	a.set_disabled(s.disabled);
 	a.set_can_unlock(s.can_unlock && (s.locked || s.kind == account_kind::ppolicy));
+	// Without a policy there is nothing to do here, nor to explain.
+	a.set_has_actions(!s.policy_missing || s.can_unlock);
 	a.set_locks(s.kind == account_kind::ppolicy);
 	a.set_locked(s.locked);
 	a.set_lock_refused(slint::SharedString(s.lock_refused));

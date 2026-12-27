@@ -200,7 +200,7 @@ For a quick overview, see the [README](../README.md).
   ppolicy_default setting is not readable); when none can be read, only what is certain is
   said. Beside it: Unlock (which clears the failed logins too), Lock, and "User must change
   password at next logon" where the policy has pwdMustChange. A policy without pwdLockout
-  makes the server ignore every lock: Lock is then replaced by that reason, and a lock
+  makes the server ignore every lock: Lock is then replaced by that reason; with no policy at all, nothing is offered, and a lock
   already there shows as "Lock ignored by its policy".
 - **New entry…** (header, or right-click a tree node): Person, Group or Organizational
   unit templates, or any structural class plus auxiliaries; required attributes first,
