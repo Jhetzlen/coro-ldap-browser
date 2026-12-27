@@ -38,7 +38,10 @@ GCC 16, Rust, ICU, OpenSSL and libsecret come from conda-forge at the versions i
 distributions much older than the ones that ship GCC 16. The script fails if anything asks
 for a newer glibc. It bundles every library but glibc, fontconfig, freetype, expat, zlib and
 the windowing and graphics ones; `packaging/linux/AppRun` finds the system's CA certificates.
-Kerberos (GSSAPI) is not in the Linux package.
+
+Kerberos: `AppRun` uses the system's `libgssapi_krb5` when it is there and loads, since it knows
+the system's ticket caches and plugins, and a bundled one otherwise. `test-appimage.sh` signs in
+with a ticket on each distribution and checks which one was used.
 
 ### Packaging on Windows
 
@@ -131,7 +134,7 @@ welcome|connect|browse|disconnect|home|search|search-tree|edit|add-attribute|new
 ## Tests
 
 `tests/run_test_server.sh` starts Debian's slapd in Docker with a throwaway
-CA: `ldap://localhost:3389` (StartTLS too), `ldaps://localhost:3390`, and an
+CA and Kerberos KDC (a ticket for `jdoe@EXAMPLE.ORG`, in the `KRB5CCNAME` it exports): `ldap://localhost:3389` (StartTLS too), `ldaps://localhost:3390`, and an
 `ldapi://` socket under `build/`, with the syncprov overlay and cn=Monitor (readable by the rootdn) when the image has back_monitor. Bind `cn=admin,dc=example,dc=org` / `secret`,
 or SCRAM-SHA-256 as `jdoe` / `jdoe-secret`; the entries are in
 `tests/slapd/fixture.ldif`, some non-ASCII, some binary, plus a generated

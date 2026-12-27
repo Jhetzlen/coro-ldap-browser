@@ -35,6 +35,7 @@ cmake ${CMAKE_ARGS:-} -S "$repo" -B "$build" -G Ninja \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_PREFIX_PATH="$CONDA_PREFIX" \
 	-DBUILD_SHARED_LIBS=OFF \
+	-DJHETZ_LDAP_WITH_GSSAPI=ON \
 	-DBROWSER_BUILD_TESTS="$tests" \
 	-DCMAKE_DISABLE_FIND_PACKAGE_jhetz_ldap=ON \
 	-DCMAKE_DISABLE_FIND_PACKAGE_Slint=ON \
@@ -48,7 +49,7 @@ fi
 
 step "Collect the files"
 rm -rf "$appdir"
-mkdir -p "$appdir/usr/bin" "$appdir/usr/lib/cxx" "$appdir/usr/share/doc/coro-ldap-browser"
+mkdir -p "$appdir/usr/bin" "$appdir/usr/lib/cxx" "$appdir/usr/lib/krb5" "$appdir/usr/share/doc/coro-ldap-browser"
 install -s --strip-program="${STRIP:-strip}" -m 755 "$build/coro-ldap-browser" "$appdir/usr/bin/"
 install -D -m 644 "$repo/packaging/linux/coro-ldap-browser.desktop" -t "$appdir/usr/share/applications"
 for size in 16 32 48 64 128 256 512; do
@@ -76,10 +77,12 @@ while ((${#queue[@]})); do
 		dir="$appdir/usr/lib"
 		if [[ "$lib" == libstdc++.so* || "$lib" == libgcc_s.so* ]]; then
 			dir="$appdir/usr/lib/cxx" # only used when the system's is older: see AppRun
+		elif [[ "$lib" =~ ^lib(gssapi_krb5|krb5|k5crypto|krb5support|com_err|keyutils)\.so ]]; then
+			dir="$appdir/usr/lib/krb5" # only used when the system has none: see AppRun
 		fi
 		install -m 755 "$CONDA_PREFIX/lib/$lib" "$dir/$lib"
 		"${STRIP:-strip}" --strip-unneeded "$dir/$lib"
-		patchelf --set-rpath "\$ORIGIN" "$dir/$lib"
+		patchelf --set-rpath "\$ORIGIN:\$ORIGIN/.." "$dir/$lib"
 		queue+=("$dir/$lib")
 	done
 done

@@ -1299,6 +1299,12 @@ auto explain(const ldap::error &e, bool active_directory) -> friendly_error
 		out.summary = "Not a valid DN";
 	} else if (e.code == ldap::client_errc::invalid_filter) {
 		out.summary = "Not a valid search filter";
+	} else if (e.code == ldap::client_errc::gssapi_failure) {
+#ifdef _WIN32
+		out.summary = "Kerberos sign-in failed: use the server's full host name, and sign in to Windows with a domain account";
+#else
+		out.summary = "Kerberos sign-in failed: get a ticket first (kinit), and use the server's full host name";
+#endif
 	} else if (e.code == std::errc::connection_refused) {
 		out.summary = "Connection refused: no LDAP server listens at that address";
 	} else if (e.code == ldap::cond::tls_failure) {

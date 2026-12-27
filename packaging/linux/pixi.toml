@@ -19,6 +19,7 @@ python = "3.13.*"
 icu = "78.*"
 openssl = "3.5.*"
 libsecret = "*"
+krb5 = "1.22.*"
 fontconfig = "*"
 # Headers and .pc files the ones above ask for.
 zlib = "*"
