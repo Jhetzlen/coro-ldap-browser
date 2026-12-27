@@ -43,7 +43,7 @@ cmake --build "$build"
 
 if [[ "$tests" == ON ]]; then
 	step "Tests"
-	"$repo/tests/run_test_server.sh" ctest --test-dir "$build" --output-on-failure
+	"$repo/tests/run_test_server.sh" ctest --test-dir "$build" --verbose
 fi
 
 step "Collect the files"
@@ -113,9 +113,9 @@ print(m["name"], m["extracted_package_dir"] + "/info/licenses")' "$meta")
 	if [[ "$name" == libstdcxx || "$name" == libgcc ]]; then
 		licences="$CONDA_PREFIX/share/licenses/gcc-libs"
 	fi
-	files="$(find "$licences" -type f)"
+	files="$(find "$licences" -type f || true)"
 	if [[ -z "$files" ]]; then
-		echo "no licence text for $lib ($name)" >&2
+		echo "no licence text for $lib ($name): was pixi's package cache removed? Delete packaging/linux/.pixi and run again" >&2
 		exit 1
 	fi
 	while IFS= read -r file; do
