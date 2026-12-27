@@ -96,6 +96,24 @@ class blocking_session
 	{
 		return wait([&] { return s_->remove(dns, progress, stop); });
 	}
+	void record_in(std::shared_ptr<change_log> log) { s_->record_in(std::move(log), "tester"); }
+	[[nodiscard]] auto undo(std::vector<std::uint64_t> ids)
+	{
+		return wait([&] { return s_->undo(ids); });
+	}
+	// `changes` as one batch.
+	[[nodiscard]] auto apply_together(const std::vector<ldif_record> &changes) -> bool
+	{
+		return wait([&]() -> task<bool> {
+			const auto batch = s_->together("LDIF import");
+			for (const auto &c : changes) {
+				if (!co_await s_->apply(c)) {
+					co_return false;
+				}
+			}
+			co_return true;
+		});
+	}
 	[[nodiscard]] auto entries(std::string_view base, ldap::search_scope scope)
 	{
 		return wait([&] { return s_->entries(base, scope); });

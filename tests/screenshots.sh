@@ -35,6 +35,11 @@ shoot palette --scene palette --select "cn=Paul Bernard,ou=people,dc=example,dc=
 shoot results-table --scene results-table --search "martin"
 # reports.png and report-ad.png show Active Directory: made against a fake AD server, not slapd.
 shoot report-ppolicy --scene report --search "Passwords expired"
+# These change entries: after the others.
+shoot classes --scene classes-pending --select "$photo" --search posixAccount
+shoot conflict --scene conflict --select "$photo"
+rm -rf "$work/history" # the changes of the scenes before
+shoot history --scene history --select "$photo" --search "cn=Paul Bernard,ou=people,dc=example,dc=org"
 cat >> "$profiles" <<CONF
 
 [profile]

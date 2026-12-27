@@ -1,5 +1,7 @@
 #include "edit.hpp"
 
+#include "jhetz/ldap/operations.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -237,4 +239,155 @@ TEST_CASE("a restored entry leaves operational attributes to the server")
 	CHECK(attrs[0].name == "objectClass");
 	CHECK(attrs[1].name == "cn");
 	CHECK(attrs[2].name == "sn");
+}
+
+namespace {
+// The values as edited; empty for an attribute the entry does not have.
+auto values_in(const entry_edit &e, std::string_view name) -> std::vector<std::string>
+{
+	for (const auto &a : e.attributes()) {
+		if (a.name == name) {
+			return a.values;
+		}
+	}
+	return {};
+}
+}// namespace
+
+TEST_CASE("auxiliary classes: added with their MUST, removed once unused")
+{
+	auto classes = object_classes;
+	classes.emplace_back("( 1.2.3.101 NAME 'mailBox' AUXILIARY MUST mailAlias )");
+	const auto s = std::make_shared<const directory_schema>(ldap::server_schema::parse(attribute_types, classes));
+	entry_edit e(person(), s);
+	CHECK(e.auxiliary_classes().size() == 2);
+	CHECK(e.missing().empty());
+
+	CHECK_FALSE(e.add_class("groupOfNames").empty());// structural
+	CHECK_FALSE(e.add_class("nothing").empty());
+	CHECK(e.add_class("MAILBOX").empty());
+	CHECK_FALSE(e.add_class("mailBox").empty());// has it
+	CHECK(e.dirty());
+	CHECK(e.missing().find("mailAlias") != std::string::npos);
+	CHECK(e.set_value("mailAlias", 0, "x@example.org").empty());
+	CHECK(e.missing().empty());
+
+	const auto changes = e.changes();
+	REQUIRE(changes.size() == 2);
+	CHECK(changes[0] == ldap::mod::add("objectClass", std::vector<std::string>{ "mailBox" }));
+	CHECK(std::string_view(changes[1].modification.type) == "mailAlias");
+	CHECK(e.diff().front().attribute == "objectClass");
+
+	// In use: refused; emptied: allowed, and nothing is left to change.
+	CHECK(e.remove_class("mailBox").find("mailAlias") != std::string::npos);
+	CHECK(e.set_value("mailAlias", 0, "").empty());
+	CHECK(e.remove_class("mailBox").empty());
+	CHECK_FALSE(e.dirty());
+
+	auto with = person();
+	for (auto &a : with.attributes) {
+		if (a.type.text() == "objectClass") {
+			a.values.emplace_back("mailBox");
+		}
+	}
+	with.attributes.emplace_back(ldap::attribute_description::unchecked("mailAlias"),
+	  std::initializer_list<std::string_view>{ "x@example.org" });
+	entry_edit had(with, s);
+	CHECK_FALSE(had.remove_class("mailBox").empty());
+	CHECK(had.set_value("mailAlias", 0, "").empty());
+	CHECK(had.remove_class("mailBox").empty());
+	REQUIRE(had.changes().size() == 2);// the values first, then the class
+	CHECK(had.changes().back() == ldap::mod::remove("objectClass", std::vector<std::string>{ "mailBox" }));
+	had.discard();
+	CHECK_FALSE(had.dirty());
+}
+
+TEST_CASE("rebase: edits merged with someone else's, true conflicts left to the user")
+{
+	const auto set = [](ldap::entry &e, std::string_view name, std::initializer_list<std::string_view> values) {
+		std::erase_if(e.attributes, [&](const auto &a) { return a.type.text() == name; });
+		if (values.size() > 0) {
+			e.attributes.emplace_back(ldap::attribute_description::unchecked(name), values);
+		}
+	};
+	const auto edited = [] {
+		entry_edit e(person(), schema());
+		CHECK(e.set_value("displayName", 0, "Mine").empty());
+		CHECK(e.add_value("mail").empty());
+		CHECK(e.set_value("mail", 1, "mine@example.org").empty());
+		return e;
+	};
+	SECTION("different attributes, different values: no conflict")
+	{
+		auto theirs = person();
+		set(theirs, "mail", { "a@example.org", "theirs@example.org" });
+		set(theirs, "description", { "first" });
+		auto e = edited();
+		e.rebase(theirs);
+		CHECK(e.conflicts().empty());
+		CHECK(values_in(e, "mail") == std::vector<std::string>{ "a@example.org", "theirs@example.org", "mine@example.org" });
+		CHECK(values_in(e, "description") == std::vector<std::string>{ "first" });
+		CHECK(e.changes().size() == 2);// displayName, mail
+	}
+	SECTION("the same single value: mine, theirs")
+	{
+		auto theirs = person();
+		set(theirs, "displayName", { "Theirs" });
+		auto e = edited();
+		e.rebase(theirs);
+		REQUIRE(e.conflicts().size() == 1);
+		CHECK(e.conflicts()[0].attribute == "displayName");
+		CHECK_FALSE(e.conflicts()[0].both);
+		auto other = e;
+		e.resolve("displayName", conflict_choice::theirs);
+		CHECK(e.conflicts().empty());
+		CHECK(values_in(e, "displayName") == std::vector<std::string>{ "Theirs" });
+		CHECK(e.changes().size() == 1);
+		other.resolve("displayName", conflict_choice::mine);
+		CHECK(values_in(other, "displayName") == std::vector<std::string>{ "Mine" });
+		CHECK(other.changes().size() == 2);
+	}
+	SECTION("the same value replaced by both: both can stay")
+	{
+		entry_edit e(person(), schema());
+		CHECK(e.set_value("description", 0, "mine").empty());
+		auto theirs = person();
+		set(theirs, "description", { "theirs", "second" });
+		e.rebase(theirs);
+		REQUIRE(e.conflicts().size() == 1);
+		CHECK(e.conflicts()[0].both);
+		e.resolve("description", conflict_choice::both);
+		CHECK(values_in(e, "description") == std::vector<std::string>{ "theirs", "second", "mine" });
+	}
+	SECTION("the attribute deleted meanwhile while it was edited")
+	{
+		entry_edit e(person(), schema());
+		CHECK(e.set_value("mail", 0, "new@example.org").empty());
+		auto theirs = person();
+		set(theirs, "mail", {});
+		e.rebase(theirs);
+		REQUIRE(e.conflicts().size() == 1);
+		e.resolve("mail", conflict_choice::theirs);
+		CHECK_FALSE(e.dirty());
+	}
+	SECTION("the same edit by both: nothing left")
+	{
+		entry_edit e(person(), schema());
+		CHECK(e.set_value("displayName", 0, "Same").empty());
+		auto theirs = person();
+		set(theirs, "displayName", { "Same" });
+		e.rebase(theirs);
+		CHECK(e.conflicts().empty());
+		CHECK_FALSE(e.dirty());
+	}
+	SECTION("classes")
+	{
+		entry_edit e(person(), schema());
+		CHECK(e.add_class("mailExtra").empty());
+		auto theirs = person();
+		set(theirs, "mail", {});
+		e.rebase(theirs);
+		REQUIRE(e.changes().size() == 1);
+		CHECK(e.changes()[0] == ldap::mod::add("objectClass", std::vector<std::string>{ "mailExtra" }));
+	}
 }

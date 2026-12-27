@@ -40,7 +40,7 @@ struct options : browser::headless::scene_options
 				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
 				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnect|home|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|add-attribute|new-entry|delete|add-to-group[-done]|remove-member[-done]|groups|follow-link|ad-account|ad-password|palette|ad-rights|results-table|reports|report] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnect|home|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|classes|classes-pending|conflict|history|add-attribute|new-entry|delete|add-to-group[-done]|remove-member[-done]|groups|follow-link|ad-account|ad-password|palette|ad-rights|results-table|reports|report] "
 				 "[--select dn] [--search text] [--tabs N] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }

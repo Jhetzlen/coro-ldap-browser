@@ -7,6 +7,7 @@
 
 #include "ad_account.hpp"
 #include "bulk_edit.hpp"
+#include "change_log.hpp"
 #include "connect_params.hpp"
 #include "directory_schema.hpp"
 #include "edit.hpp"
@@ -86,6 +87,18 @@ struct entry_page
 	bool limited = false;// a server limit cut it short
 };
 
+struct undo_report
+{
+	std::size_t total = 0;
+	std::size_t undone = 0;
+	bool stopped = false;
+	std::vector<std::string> failures{};// a sentence each
+	std::vector<std::string> notes{};// undone, but not quite as it was
+	std::vector<std::string> touched{};// the entries written, by their DN now
+	std::vector<std::pair<std::string, std::string>> moved{};// from, to
+	std::vector<std::string> removed{};
+};
+
 // Controls the root DSE lists in supportedControl.
 struct server_support
 {
@@ -122,9 +135,9 @@ struct dry_run
 struct account_read
 {
 	ldap::entry attributes{};// userAccountControl, the constructed flags and expiry, lockoutTime...
-	ad_policy policy{};
+	ad_policy policy{};// its domain's
 	std::optional<password_policy> password{};// ppolicy: the policy in effect, when readable
-	bool policy_pending = false;// ppolicy: the default policy was not looked for yet// its domain's
+	bool policy_pending = false;// ppolicy: the default policy was not looked for yet
 	bool encrypted = false;// TLS or a SASL confidentiality layer: unicodePwd can be written
 };
 
@@ -389,10 +402,44 @@ class session
 	// there counts as added.
 	[[nodiscard]] auto readd_memberships(std::vector<lost_membership> groups) -> task<regroup_report>;
 
+
+	// session_history.cpp: every write from here on recorded in `log`, as `who`'s.
+	void record_in(std::shared_ptr<change_log> log, std::string who);
+	// While the returned object lives, the writes recorded are one change,
+	// `label`. Writes run one job at a time, so none of another's gets in.
+	class batch_scope;
+	[[nodiscard]] auto together(std::string label) -> batch_scope;
+	// Takes the changes `ids` back, in the order given (the newest first):
+	// each only if what it did is still there. What was undone is recorded
+	// too, and can be undone in turn.
+	[[nodiscard]] auto undo(std::vector<std::uint64_t> ids,
+	  std::stop_token stop = {},
+	  std::function<void(std::size_t)> progress = {}) -> task<undo_report>;
+
 	void close();
 
   private:
 	// Groups matching `filter` under the roots, every page.
+	// The requests themselves; the public functions record them.
+	[[nodiscard]] auto send_modify(std::string_view dn,
+	  std::vector<ldap::modify_change> changes,
+	  const std::optional<std::pair<std::string, std::string>> &guard) -> task<ldap::result<void>>;
+	[[nodiscard]] auto send_add(std::string_view dn, const std::vector<edit_attribute> &attributes)
+	  -> task<ldap::result<void>>;
+	[[nodiscard]] auto send_rename(std::string_view dn,
+	  std::string_view new_rdn,
+	  bool delete_old_rdn,
+	  std::string_view new_superior) -> task<ldap::result<std::string>>;
+	[[nodiscard]] auto send_remove(const std::vector<std::string> &dns,
+	  const std::function<void(std::size_t)> &progress,
+	  std::stop_token stop) -> task<delete_report>;
+	// Its id; `log_` is set.
+	auto record(change_record r) -> std::uint64_t;
+	void record_password(std::string_view dn);
+	// What a delete of `dns` takes: the entries, the groups that list them.
+	[[nodiscard]] auto snapshot(const std::vector<std::string> &dns) -> task<change_record>;
+	[[nodiscard]] auto undo_one(const change_record &r, undo_report &report) -> task<std::expected<void, std::string>>;
+
 	[[nodiscard]] auto find_groups(std::string filter) -> task<ldap::result<std::vector<group_ref>>>;
 	[[nodiscard]] auto find_groups(ldap::filter filter) -> task<ldap::result<std::vector<group_ref>>>;
 	// The entries each memberUid value names, added to `info`.
@@ -437,6 +484,15 @@ class session
 	class notices;
 	std::unique_ptr<ldap::client> client_{};
 	server_support support_{};
+	std::shared_ptr<change_log> log_{};// null: nothing recorded
+	std::string who_{};
+	struct change_batch
+	{
+		std::uint64_t group = 0;
+		std::string label{};
+		std::uint64_t undoes = 0;
+	};
+	std::optional<change_batch> batch_{};
 	std::vector<std::string> roots_{};
 	std::vector<std::string> search_attributes_{};
 	server_kind kind_ = server_kind::unknown;
@@ -456,6 +512,20 @@ class session
 	// search ends the older one's cookie), a few on Active Directory (below
 	// its MaxResultSetsPerConn of 10).
 	std::unique_ptr<request_slots> paged_slots_ = std::make_unique<request_slots>(1);
+};
+
+class session::batch_scope
+{
+  public:
+	batch_scope(session &s, std::optional<change_batch> batch) : s_(s), before_(std::exchange(s.batch_, std::move(batch)))
+	{}
+	batch_scope(const batch_scope &) = delete;
+	auto operator=(const batch_scope &) -> batch_scope & = delete;
+	~batch_scope() { s_.batch_ = std::move(before_); }
+
+  private:
+	session &s_;
+	std::optional<change_batch> before_;
 };
 
 template<class F>

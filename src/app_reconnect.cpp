@@ -33,11 +33,12 @@ void app::upgrade_tls(const std::shared_ptr<tab> &t)
 	set_status(*t, "Encrypting the connection…");
 	run(
 	  t,
-	  [start_tls, ldaps, notice = notices_for(t)](
+	  [start_tls, ldaps, notice = notices_for(t), log = t->log](
 		std::unique_ptr<session> &s) -> task<std::expected<connect_params, std::string>> {
 		  auto opened = co_await session::open(start_tls, notice);
 		  if (opened) {
 			  s = std::make_unique<session>(std::move(*opened));
+			  s->record_in(log, identity(start_tls));
 			  co_return start_tls;
 		  }
 		  std::string why = "StartTLS: " + explain(opened.error()).summary;
@@ -45,6 +46,7 @@ void app::upgrade_tls(const std::shared_ptr<tab> &t)
 			  auto secure = co_await session::open(*ldaps, notice);
 			  if (secure) {
 				  s = std::make_unique<session>(std::move(*secure));
+				  s->record_in(log, identity(*ldaps));
 				  co_return *ldaps;
 			  }
 			  why += "\nLDAPS (port 636): " + explain(secure.error()).summary;
@@ -104,7 +106,7 @@ void app::reconnect_tab(const std::shared_ptr<tab> &t)
 	set_status(*t, "Reconnecting…");
 	run(
 	  t,
-	  [params, notice = notices_for(t)](std::unique_ptr<session> &s) -> task<ldap::result<void>> {
+	  [params, notice = notices_for(t), log = t->log](std::unique_ptr<session> &s) -> task<ldap::result<void>> {
 		  if (s) {
 			  co_return co_await s->ping();// the pool connects again, binds, backs off
 		  }
@@ -113,6 +115,7 @@ void app::reconnect_tab(const std::shared_ptr<tab> &t)
 			  co_return std::unexpected(std::move(opened.error()));
 		  }
 		  s = std::make_unique<session>(std::move(*opened));
+		  s->record_in(log, identity(params));
 		  co_return ldap::result<void>{};
 	  },
 	  [this](const std::shared_ptr<tab> &t, ldap::result<void> r) {

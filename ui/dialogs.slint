@@ -328,7 +328,7 @@ component DeleteDialog inherits VerticalLayout {
         }
     }
     if Browser.delete-count == 1 && !root.finished: Text {
-        text: "The entry is removed from the directory. This cannot be undone.";
+        text: "The entry is removed from the directory. " + Browser.delete-undo;
         color: Theme.text-secondary;
         wrap: word-wrap;
     }
@@ -361,7 +361,7 @@ component DeleteDialog inherits VerticalLayout {
                 tint: Theme.danger;
             }
             Text {
-                text: "\{Browser.delete-count} entries will be deleted, the deepest first. This cannot be undone.";
+                text: "\{Browser.delete-count} entries will be deleted, the deepest first. " + Browser.delete-undo;
                 color: Theme.text;
                 font-weight: 500;
                 wrap: word-wrap;
@@ -567,6 +567,44 @@ component AddAttributeDialog inherits VerticalLayout {
     }
     DialogFooter {
         action: "";
+    }
+}
+
+// The entry's auxiliary classes, checked or not: pending until Apply.
+component ClassesDialog inherits VerticalLayout {
+    spacing: 14px;
+    DialogHeader {
+        title: "Object classes";
+        subtitle: "Only auxiliary classes can change";
+        icon: Icons.entry;
+    }
+    TextField {
+        has-icon: true;
+        icon: Icons.search;
+        placeholder: "Filter by name";
+        controlled: true;
+        value: Browser.picker-filter;
+        edited => { Browser.picker-filter = self.text; Browser.picker-filter-changed(); }
+        init => { self.focus-input(); }
+    }
+    ChoiceList {
+        height: 320px;
+        items: Browser.class-choices;
+        checks: true;
+        picked(name) => { Browser.class-toggled(name); }
+    }
+    if Browser.class-choices.length == 0: Hint {
+        text: Browser.picker-filter != "" ? "No auxiliary class matches this filter." : "The schema has no auxiliary class.";
+    }
+    Hint {
+        text: "A class added brings its required attributes as empty fields. Nothing is written until you press Apply.";
+        wrap: word-wrap;
+    }
+    if Browser.dialog-error != "": DialogError { }
+    DialogFooter {
+        action: "Done";
+        cancel: false;
+        act => { Browser.dialog-closed(); }
     }
 }
 
@@ -985,6 +1023,7 @@ export component Dialogs inherits Rectangle {
                 chosen => { Browser.photo-chosen(); }
             }
             if Browser.dialog == "add-attribute": AddAttributeDialog { }
+            if Browser.dialog == "classes": ClassesDialog { }
             if Browser.dialog == "unsaved": UnsavedDialog { }
             if Browser.dialog == "restore": RestoreDialog { }
             if Browser.dialog == "recycle-restore": RecycleRestoreDialog { }

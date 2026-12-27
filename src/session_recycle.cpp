@@ -117,6 +117,12 @@ auto session::undelete(std::string_view deleted_dn, std::string_view new_dn) -> 
 	if (!done) {
 		co_return std::unexpected(std::move(done.error()));
 	}
+	if (log_) {
+		record({ .kind = write_kind::add,
+		  .dn = std::string(new_dn),
+		  .label = "Restored from the deleted objects",
+		  .blocked = "it was restored from the deleted objects: delete it again instead" });
+	}
 	co_return ldap::result<void>{};
 }
 

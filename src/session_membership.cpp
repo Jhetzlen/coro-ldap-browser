@@ -107,6 +107,7 @@ auto session::membership_state(std::vector<std::string> groups, std::vector<memb
 
 auto session::apply_membership(const membership_plan &plan) -> task<std::vector<membership_outcome>>
 {
+	const auto batch = together("Group membership");
 	// Each group is an entry of its own: the modifies in flight together.
 	// Each outcome kept as it comes: one whose request never left (the tab
 	// closing) says so, whatever became of the others.

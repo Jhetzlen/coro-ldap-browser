@@ -188,6 +188,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	connect_table_callbacks();
 	connect_report_callbacks();
 	connect_recycle_callbacks();
+	connect_history_callbacks();
 	ui_->window().on_close_requested([this] { return close_requested(); });
 	reset_form();
 	set_page(profiles_.empty() ? page_form : page_welcome);

@@ -148,7 +148,11 @@ auto session::reset_password(std::string dn, std::string password) -> task<ldap:
 	if (!user) {
 		co_return std::unexpected(std::move(user.error()));
 	}
-	co_return co_await ldap::ad::reset_password(*client_, std::move(*user), password);
+	auto done = co_await ldap::ad::reset_password(*client_, std::move(*user), password);
+	if (done) {
+		record_password(dn);
+	}
+	co_return done;
 }
 
 auto session::change_password(std::string dn, std::string old_password, std::string new_password)
@@ -158,7 +162,11 @@ auto session::change_password(std::string dn, std::string old_password, std::str
 	if (!user) {
 		co_return std::unexpected(std::move(user.error()));
 	}
-	co_return co_await ldap::ad::change_password(*client_, std::move(*user), old_password, new_password);
+	auto done = co_await ldap::ad::change_password(*client_, std::move(*user), old_password, new_password);
+	if (done) {
+		record_password(dn);
+	}
+	co_return done;
 }
 
 void session::use_password(std::string password)

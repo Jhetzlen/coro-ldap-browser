@@ -17,7 +17,8 @@ namespace {
 	constexpr int view_server = 2;
 	constexpr int view_compare = 3;
 	// 4: Reports (app_reports.cpp)
-	constexpr int view_deleted = 5;
+	// 5: Deleted (app_recycle.cpp)
+	constexpr int view_history = 6;
 
 	auto item(const schema_ref &r) -> SchemaItem
 	{
@@ -68,7 +69,7 @@ void app::connect_info_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
 	b.on_view_changed(with_active([this](const auto &t) {
-		t->view = std::clamp(ui_->global<Browser>().get_view(), view_browse, view_deleted);
+		t->view = std::clamp(ui_->global<Browser>().get_view(), view_browse, view_history);
 		load_view(t);
 	}));
 	b.on_schema_kind_changed(with_active([this](const auto &t) {
@@ -167,6 +168,7 @@ void app::push_view(const tab &t)
 	push_server(t);
 	push_compare(t);
 	push_recycle(t);
+	push_history(t);
 }
 
 void app::push_schema_list(tab &t)

@@ -14,6 +14,7 @@ import { Rights, RightsBadge, RightsRefusal } from "rights.slint";
 import { ResultsTable, ResultsTableView, ResultsToolbar } from "results_table.slint";
 import { ReportsPage } from "reports.slint";
 import { DeletedPage } from "recycle_bin.slint";
+import { HistoryPage } from "history.slint";
 import { Header } from "header.slint";
 import { PhotoOverlay } from "photo.slint";
 
@@ -735,6 +736,17 @@ component EntryCard inherits Card {
                             tint: i == 0 ? Theme.accent : Theme.text-secondary;
                             fill: i == 0 ? Theme.accent-soft : Theme.hover;
                         }
+                        if Browser.editing && Browser.can-edit && Browser.has-classes: Chip {
+                            text: "Classes…";
+                            has-icon: true;
+                            icon: Icons.pencil;
+                            tint: Theme.accent;
+                            fill: classes-area.has-hover ? Theme.accent-soft : Theme.hover;
+                            classes-area := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Browser.open-dialog("classes", ""); }
+                            }
+                        }
                         if Rights.shown && !Browser.entry-deleted: RightsBadge { }
                     }
                 }
@@ -1040,6 +1052,9 @@ export component BrowsePage inherits Rectangle {
             vertical-stretch: 1;
         }
         if Browser.view == 5: DeletedPage {
+            vertical-stretch: 1;
+        }
+        if Browser.view == 6: HistoryPage {
             vertical-stretch: 1;
         }
         if Browser.view == 0: HorizontalLayout {
