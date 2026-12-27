@@ -193,9 +193,10 @@ if(BROWSER_BUILD_TESTS)
     add_test(NAME browser_tests COMMAND browser_tests)
     if(WIN32)
         # Slint turns BUILD_SHARED_LIBS on, so Catch2 may be a DLL: next to the test executable.
+        # None in a static build, as above.
+        set(test_dlls "$<TARGET_RUNTIME_DLLS:browser_tests>")
         add_custom_command(TARGET browser_tests POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_RUNTIME_DLLS:browser_tests> $<TARGET_FILE_DIR:browser_tests>
+            COMMAND "$<IF:$<BOOL:${test_dlls}>,${CMAKE_COMMAND};-E;copy_if_different;${test_dlls};$<TARGET_FILE_DIR:browser_tests>,${CMAKE_COMMAND};-E;true>"
             COMMAND_EXPAND_LISTS)
     endif()
 endif()
