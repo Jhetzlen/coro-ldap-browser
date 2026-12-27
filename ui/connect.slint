@@ -425,7 +425,7 @@ export component ConnectPage inherits Rectangle {
                                 options: ["Not encrypted", "StartTLS", "LDAPS", "Local socket"];
                                 controlled: true;
                                 current: Browser.form-security;
-                                changed(i) => { Browser.form-security = i; }
+                                changed(i) => { Browser.form-security = i; Browser.form-server-changed(); }
                             }
                             Hint {
                                 text: Browser.form-security == 0 ? "ldap://: anyone on the network can read what is sent. For tests only."
@@ -455,7 +455,7 @@ export component ConnectPage inherits Rectangle {
                                     TextField {
                                         controlled: true;
                                         value: Browser.form-port;
-                                        edited => { Browser.form-port = self.text; }
+                                        edited => { Browser.form-port = self.text; Browser.form-server-changed(); }
                                         placeholder: Browser.form-security == 2 ? "636" : "389";
                                         invalid: Browser.form-errors.port != "";
                                         accepted => { Browser.form-submit(); }
@@ -497,14 +497,38 @@ export component ConnectPage inherits Rectangle {
 
                         FormSection {
                             title: "AUTHENTICATION";
-                            // The index is the auth method: NTLM 4, GSSAPI 5 (last, absent without GSSAPI).
                             Segmented {
-                                options: Browser.gssapi-available
-                                    ? ["Anonymous", "Password", "Certificate", "SCRAM", "NTLM", Browser.windows ? "Windows" : "Kerberos"]
-                                    : ["Anonymous", "Password", "Certificate", "SCRAM", "NTLM"];
+                                options: Browser.form-auth-names;
                                 controlled: true;
-                                current: Browser.form-auth;
-                                changed(i) => { Browser.form-auth = i; }
+                                current: Browser.form-auth-index;
+                                changed(i) => { Browser.form-auth-picked(i); }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Hint {
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                    color: Browser.form-auth-refused ? Theme.warning : Theme.text-muted;
+                                    text: Browser.form-auth-note != "" ? Browser.form-auth-note
+                                        : Browser.form-auth-refused ? "This server does not list the method chosen."
+                                        : !Browser.form-auth-known ? "Not sure which one? The server can tell, without signing in."
+                                        : Browser.form-auth-all ? "All methods, those this server does not list included."
+                                        : "The methods this server says it accepts.";
+                                }
+                                if Browser.form-auth-known && Browser.form-auth-hidden: Button {
+                                    height: 28px;
+                                    font-size: Theme.text-sm;
+                                    kind: "ghost";
+                                    text: Browser.form-auth-all ? "Show fewer" : "Show all";
+                                    clicked => { Browser.form-auth-all-toggled(); }
+                                }
+                                Button {
+                                    height: 28px;
+                                    font-size: Theme.text-sm;
+                                    text: Browser.form-auth-known ? "Detect again" : "Detect methods";
+                                    enabled: !Browser.form-busy;
+                                    clicked => { Browser.form-auth-detect(); }
+                                }
                             }
                             if Browser.form-errors.auth != "": Text {
                                 text: Browser.form-errors.auth;
@@ -529,7 +553,8 @@ export component ConnectPage inherits Rectangle {
                             }
                             if Browser.form-auth == 1: Field {
                                 label: "Your entry (bind DN)";
-                                hint: "The full DN you sign in as. For DOMAIN\\user or user@domain, choose NTLM.";
+                                hint: Browser.form-auth-hidden && !Browser.form-auth-all ? "The full DN you sign in as."
+                                    : "The full DN you sign in as. For DOMAIN\\user or user@domain, choose NTLM.";
                                 error: Browser.form-errors.bind-dn;
                                 TextField {
                                     controlled: true;

@@ -506,6 +506,30 @@ auto open_connection(connect_params p, std::optional<std::chrono::milliseconds> 
 	co_return std::move(*conn);
 }
 
+auto published_mechanisms(connect_params p) -> task<ldap::result<std::vector<std::string>>>
+{
+	p.auth = auth_method::anonymous;// connects and encrypts, sends no bind
+	p.password.clear();
+	auto conn = co_await open_connection(std::move(p));
+	if (!conn) {
+		co_return std::unexpected(std::move(conn.error()));
+	}
+	auto dse = co_await conn->search(ldap::root_dse({ "supportedSASLMechanisms" }));
+	conn->close();
+	if (!dse) {
+		co_return std::unexpected(std::move(dse.error()));
+	}
+	std::vector<std::string> out;
+	if (!dse->entries.empty()) {
+		if (const auto *values = dse->entries.front().find("supportedSASLMechanisms")) {
+			for (const auto &v : *values) {
+				out.emplace_back(v);
+			}
+		}
+	}
+	co_return out;
+}
+
 auto session::open(connect_params p, std::function<void(std::string)> notice) -> task<ldap::result<session>>
 {
 	auto conn = co_await open_connection(p);

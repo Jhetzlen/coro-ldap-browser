@@ -44,7 +44,7 @@ RHEL 8, Fedora, Arch and later. If it complains about FUSE, add `--appimage-extr
    connection** checks it without saving anything.
 2. Choose how to sign in. For a password, enter your full DN, such as
    `cn=admin,dc=example,dc=org`. For Active Directory you can also use NTLM with your usual
-   login name.
+   login name. Not sure? **Detect methods** asks the server which ones it accepts.
 3. Open the tree on the left, or type a name in the search box.
 
 Press **Edit** on an entry to change its attributes: nothing is sent until you press **Save

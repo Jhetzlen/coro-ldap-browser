@@ -119,6 +119,10 @@ namespace {
 			c.key_file = std::move(value);
 		} else if (key == "base_dn") {
 			c.base_dn = std::move(value);
+		} else if (key == "mechanism") {
+			if (!value.empty()) {
+				c.mechanisms.push_back(std::move(value));
+			}
 		} else if (key == "remember_password") {
 			p.remember_password = flag;
 		} else if (key == "bookmark") {
@@ -217,6 +221,9 @@ auto save_profiles(const std::filesystem::path &file, const std::vector<profile>
 			line("cert_file", c.cert_file);
 			line("key_file", c.key_file);
 			line("base_dn", c.base_dn);
+			for (const auto &m : c.mechanisms) {
+				line("mechanism", m);
+			}
 			line("remember_password", p.remember_password ? "1" : "0");
 			for (const auto &dn : p.bookmarks) {
 				line("bookmark", dn);

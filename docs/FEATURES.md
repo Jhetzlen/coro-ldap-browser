@@ -16,7 +16,11 @@ For a quick overview, see the [README](../README.md).
   plain `ldap://` needs the explicit "Allow cleartext password" opt-in. A new connection
   starts with LDAPS and a password; a server's URL pasted as the host fills in the
   encryption, port and base DN. *Test connection* signs in without opening or saving
-  anything, and lists the server's base DNs to pick from.
+  anything, and lists the server's base DNs to pick from. *Detect methods* asks the server,
+  before any sign-in, which SASL mechanisms it takes (`supportedSASLMechanisms`) and shows
+  only those; the list is kept with the saved connection and brought up to date on
+  connecting. Anonymous, password and certificate sign-in always stay: servers do not list
+  the first two, and often list the last only once a certificate is shown.
 - **Saved connections** in `~/.config/coro-ldap-browser/profiles.conf` (no password).
   "Remember the password" puts it in the system keyring (Secret Service on Linux,
   Credential Manager on Windows); without one, it is not saved anywhere.

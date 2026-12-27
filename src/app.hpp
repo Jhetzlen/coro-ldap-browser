@@ -397,6 +397,10 @@ class app
 	void reset_form();
 	void cancel_form();
 	void test_form();
+	void push_auth_choices();
+	void forget_mechanisms();
+	void learn_mechanisms(std::vector<std::string> mechanisms);
+	void detect_mechanisms();
 	void host_edited();
 	void connected(const std::shared_ptr<tab> &t, const std::vector<std::string> &roots);
 	void select_profile(int index);
@@ -511,6 +515,8 @@ class app
 	// The bulk edit dialog (app_bulk.cpp).
 	std::shared_ptr<bulk_dialog> bulk_{};
 	std::function<void()> closing_{};
+	std::vector<std::string> form_mechanisms_{};// the form's connect_params::mechanisms
+	std::vector<int> form_auths_{};// the auth method of each choice shown
 	// The "unsaved" dialog: whose edits, and what to do once they are settled.
 	std::weak_ptr<tab> guarded_{};
 	std::function<void(const std::shared_ptr<tab> &)> after_guard_{};

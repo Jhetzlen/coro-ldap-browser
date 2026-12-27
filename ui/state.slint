@@ -294,6 +294,18 @@ export global Browser {
     in property <bool> windows;
     callback form-submit();
     callback form-host-edited();// a URL pasted there fills in the rest
+    callback form-server-changed();// port or encryption
+    // The sign-in methods shown: form-auth is the method, form-auth-index its place among them
+    in property <[string]> form-auth-names;
+    in property <int> form-auth-index;
+    in property <bool> form-auth-known;// the server said which it takes
+    in property <bool> form-auth-hidden;// some it does not take
+    in property <bool> form-auth-refused;// the one chosen is not among them
+    in property <bool> form-auth-all;// shown all the same
+    in property <string> form-auth-note;
+    callback form-auth-picked(int);
+    callback form-auth-detect();
+    callback form-auth-all-toggled();
     // "Test connection": signs in, says so, and lists the server's base DNs
     callback form-test();
     in property <string> form-test-note;

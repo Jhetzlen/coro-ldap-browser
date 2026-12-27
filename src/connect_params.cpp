@@ -6,6 +6,7 @@
 #include "jhetz/ldap/dn.hpp"
 #include "jhetz/ldap/url.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <optional>
@@ -49,6 +50,27 @@ auto server_url(const connect_params &p) -> std::string
 	}
 	auto u = ldap::url::server(scheme(p.security), p.host, port);
 	return u ? std::string(u->to_string()) : std::string();
+}
+
+auto auth_offered(auth_method a, const std::vector<std::string> &mechanisms) -> bool
+{
+	const auto lists = [&mechanisms](std::string_view name) {
+		return mechanisms.empty()
+			   || std::ranges::any_of(mechanisms, [name](const std::string &m) { return text::iequals(m, name); });
+	};
+	switch (a) {
+	case auth_method::anonymous:
+	case auth_method::simple:
+	case auth_method::external:
+		return true;
+	case auth_method::scram:
+		return lists("SCRAM-SHA-256");
+	case auth_method::ntlm:
+		return lists("GSS-SPNEGO");
+	case auth_method::gssapi:
+		return lists("GSSAPI");
+	}
+	return true;
 }
 
 auto apply_url(connect_params &p, std::string_view text) -> bool

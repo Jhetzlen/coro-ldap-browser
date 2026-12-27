@@ -94,7 +94,8 @@ TEST_CASE("profiles round-trip and never hold a password")
 			.host = "dc1.corp.example.com",
 			.auth = auth_method::ntlm,
 			.username = "CORP\\jdoe",
-			.channel_binding = ntlm_binding::none },
+			.channel_binding = ntlm_binding::none,
+			.mechanisms = { "GSSAPI", "GSS-SPNEGO" } },
 		},
 		{
 		  .name = "socket\nwith newline",
@@ -132,6 +133,8 @@ TEST_CASE("profiles round-trip and never hold a password")
 	CHECK(loaded[1].params.auth == auth_method::ntlm);
 	CHECK(loaded[1].params.username == "CORP\\jdoe");
 	CHECK(loaded[1].params.channel_binding == ntlm_binding::none);
+	CHECK(loaded[0].params.mechanisms.empty());
+	CHECK(loaded[1].params.mechanisms == std::vector<std::string>{ "GSSAPI", "GSS-SPNEGO" });
 	CHECK(loaded[2].name == "socket\nwith newline");
 	CHECK(loaded[2].params.security == transport::ldapi);
 	CHECK(loaded[2].params.auth == auth_method::external);
@@ -240,4 +243,24 @@ TEST_CASE("the window's settings are kept in a file, unreasonable ones left out"
 	CHECK_FALSE(odd.tree_width);
 	CHECK_FALSE(odd.dark);
 	std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("the sign-in methods offered are those the server lists")
+{
+	for (const auto a : { auth_method::anonymous, auth_method::simple, auth_method::external, auth_method::scram,
+		   auth_method::ntlm, auth_method::gssapi }) {
+		CHECK(auth_offered(a, {}));// not known: all
+	}
+	const std::vector<std::string> ad{ "GSSAPI", "GSS-SPNEGO", "EXTERNAL", "DIGEST-MD5" };
+	CHECK(auth_offered(auth_method::gssapi, ad));
+	CHECK(auth_offered(auth_method::ntlm, ad));
+	CHECK_FALSE(auth_offered(auth_method::scram, ad));
+	const std::vector<std::string> openldap{ "SCRAM-SHA-1", "scram-sha-256" };
+	CHECK(auth_offered(auth_method::scram, openldap));
+	CHECK_FALSE(auth_offered(auth_method::ntlm, openldap));
+	CHECK_FALSE(auth_offered(auth_method::gssapi, openldap));
+	// No SASL mechanisms, or listed only once a certificate is shown.
+	CHECK(auth_offered(auth_method::simple, openldap));
+	CHECK(auth_offered(auth_method::anonymous, openldap));
+	CHECK(auth_offered(auth_method::external, openldap));
 }

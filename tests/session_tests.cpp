@@ -533,3 +533,25 @@ TEST_CASE("a password is never read, only whether there is one")
 		CHECK(x.find("userPassword") == nullptr);
 	}
 }
+
+TEST_CASE("the server's sign-in mechanisms are read without signing in")
+{
+	auto p = admin();
+	p.password = "wrong";// never sent
+	const auto found = runtime().block_on([&] { return published_mechanisms(p); });
+	REQUIRE(found);
+	const auto s = blocking_session::open(admin());
+	REQUIRE(s);
+	// The same with StartTLS and LDAPS: read once encrypted.
+	for (const auto t : { transport::start_tls, transport::ldaps }) {
+		const auto encrypted = runtime().block_on([&] { return published_mechanisms(tls(t)); });
+		REQUIRE(encrypted);
+		CHECK(encrypted->empty() == found->empty());
+	}
+	if (!env("BROWSER_TEST_SCRAM_USER").empty()) {
+		CHECK(auth_offered(auth_method::scram, *found));
+		CHECK(std::ranges::contains(*found, "SCRAM-SHA-256"));
+	}
+	p.port = "1";
+	CHECK_FALSE(runtime().block_on([&] { return published_mechanisms(p); }));
+}

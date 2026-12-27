@@ -267,6 +267,23 @@ namespace {
 					},
 				[&a] { a.window()->global<Browser>().invoke_form_test(); } };
 		}
+		if (o.scene == "form-detect") {
+			// The form filled in, then the server asked for its sign-in methods; or
+			// as if it had listed --search alone.
+			if (!o.search.empty()) {
+				return { [&a, &o] {
+					a.new_connection();
+					auto p = o.params;
+					p.mechanisms = { o.search };
+					a.fill_form(p, o.name);
+				} };
+			}
+			return { [&a, &o] {
+						a.new_connection();
+						a.fill_form(o.params, o.name);
+					},
+				[&a] { a.window()->global<Browser>().invoke_form_auth_detect(); } };
+		}
 		if (o.scene == "form-keys") {
 			// The new-connection form by the keyboard: Tab to the first button after
 			// the sidebar's, the ring shown; what each Tab reaches is drawn in turn.

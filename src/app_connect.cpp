@@ -96,7 +96,23 @@ void app::connect_form_callbacks()
 	b.on_new_connection([this] { new_connection(); });
 	b.on_form_submit([this] { submit(); });
 	b.on_form_test([this] { test_form(); });
-	b.on_form_host_edited([this] { host_edited(); });
+	b.on_form_host_edited([this] {
+		host_edited();
+		forget_mechanisms();
+	});
+	b.on_form_server_changed([this] { forget_mechanisms(); });
+	b.on_form_auth_detect([this] { detect_mechanisms(); });
+	b.on_form_auth_all_toggled([this] {
+		const auto &b = ui_->global<Browser>();
+		b.set_form_auth_all(!b.get_form_auth_all());
+		push_auth_choices();
+	});
+	b.on_form_auth_picked([this](int index) {
+		if (index >= 0 && static_cast<std::size_t>(index) < form_auths_.size()) {
+			ui_->global<Browser>().set_form_auth(form_auths_[static_cast<std::size_t>(index)]);
+			push_auth_choices();
+		}
+	});
 	b.on_form_cancel([this] { cancel_form(); });
 	b.on_profile_opened([this](int i) { open_profile(i); });
 }
@@ -125,19 +141,113 @@ auto app::read_form() const -> connect_params
 		.cert_password = cert_key == file_key ? to_string(b.get_form_cert_password()) : std::string(),
 		.cert_store = cert_key == file_key ? std::string() : cert_key,
 		.base_dn = to_string(b.get_form_base_dn()),
+		.mechanisms = form_mechanisms_,
 	};
+}
+
+// The sign-in methods to choose from: those the server takes, once it said
+// so, or all of them on demand; the one chosen always.
+void app::push_auth_choices()
+{
+	const auto &b = ui_->global<Browser>();
+	const int chosen = b.get_form_auth();
+	const bool all = b.get_form_auth_all();
+	std::vector<slint::SharedString> names;
+	form_auths_.clear();
+	bool hidden = false;
+	for (int i = 0; i <= static_cast<int>(auth_method::gssapi); ++i) {
+		const auto method = static_cast<auth_method>(i);
+		if (method == auth_method::gssapi && !gssapi_available()) {
+			continue;
+		}
+		if (!auth_offered(method, form_mechanisms_)) {
+			hidden = true;
+			if (!all && i != chosen) {
+				continue;
+			}
+		}
+		form_auths_.push_back(i);
+		names.emplace_back(auth_label(method));
+	}
+	const auto at = std::ranges::find(form_auths_, chosen);
+	b.set_form_auth_names(std::make_shared<slint::VectorModel<slint::SharedString>>(std::move(names)));
+	b.set_form_auth_index(at == form_auths_.end() ? 0 : static_cast<int>(at - form_auths_.begin()));
+	b.set_form_auth_known(!form_mechanisms_.empty());
+	b.set_form_auth_hidden(hidden);
+	b.set_form_auth_refused(!auth_offered(static_cast<auth_method>(chosen), form_mechanisms_));
+}
+
+// Another server: what the last one said no longer holds.
+void app::forget_mechanisms()
+{
+	form_mechanisms_.clear();
+	const auto &b = ui_->global<Browser>();
+	b.set_form_auth_all(false);
+	b.set_form_auth_note("");
+	push_auth_choices();
+}
+
+void app::learn_mechanisms(std::vector<std::string> mechanisms)
+{
+	const auto &b = ui_->global<Browser>();
+	form_mechanisms_ = std::move(mechanisms);
+	b.set_form_auth_all(false);
+	b.set_form_auth_note(form_mechanisms_.empty() ? "This server does not say which methods it takes: all are shown." : "");
+	push_auth_choices();
+}
+
+// Asks the server, before any sign-in, which methods it takes.
+void app::detect_mechanisms()
+{
+	const auto &b = ui_->global<Browser>();
+	if (connecting_) {
+		return;
+	}
+	const auto p = read_form();
+	// Only where the server is matters here.
+	const auto errors = validate(p);
+	b.set_form_errors({ .host = slint::SharedString(errors.host), .port = slint::SharedString(errors.port) });
+	b.set_form_details("");
+	b.set_form_message("");
+	b.set_form_auth_note("");
+	if (!errors.host.empty() || !errors.port.empty()) {
+		b.set_form_auth_note("Enter the server's address first.");
+		return;
+	}
+	auto t = std::make_shared<tab>();
+	t->title = connection_title(p, {});
+	connecting_ = t;
+	b.set_form_busy(true);
+	run(
+	  t,
+	  [p](std::unique_ptr<session> &) { return published_mechanisms(p); },
+	  [this](const std::shared_ptr<tab> &t, ldap::result<std::vector<std::string>> found) {
+		  const auto &b = ui_->global<Browser>();
+		  connecting_.reset();
+		  b.set_form_busy(false);
+		  retire(t);
+		  if (!found) {
+			  b.set_form_auth_note(slint::SharedString(std::format("Could not ask the server: {}", explain(found.error()).summary)));
+			  return;
+		  }
+		  learn_mechanisms(std::move(*found));
+	  });
 }
 
 void app::fill_form(const connect_params &p, std::string_view name)
 {
 	const auto &b = ui_->global<Browser>();
 	b.set_form_name(slint::SharedString(name));
+	b.set_form_auth_all(false);
+	b.set_form_auth_note("");
+	form_mechanisms_ = p.mechanisms;
 	b.set_form_test_note("");
 	b.set_form_roots(std::make_shared<slint::VectorModel<slint::SharedString>>());
 	b.set_form_security(static_cast<int>(p.security));
 	b.set_form_host(slint::SharedString(p.host));
 	b.set_form_port(slint::SharedString(p.port));
 	b.set_form_auth(static_cast<int>(p.auth));
+	push_auth_choices();
 	b.set_form_bind_dn(slint::SharedString(p.bind_dn));
 	b.set_form_username(slint::SharedString(p.username));
 	b.set_form_authz_id(slint::SharedString(p.authz_id));
@@ -269,7 +379,7 @@ void app::test_form()
 			  co_return std::unexpected(std::move(opened.error()));
 		  }
 		  s = std::make_unique<session>(std::move(*opened));
-		  co_return opened_session{ .roots = s->roots(), .server = s->kind() };
+		  co_return opened_session{ .roots = s->roots(), .server = s->kind(), .info = s->opened_server_info() };
 	  },
 	  [this, p](const std::shared_ptr<tab> &t, ldap::result<opened_session> opened) {
 		  const auto &b = ui_->global<Browser>();
@@ -294,6 +404,9 @@ void app::test_form()
 		  auto roots = std::make_shared<slint::VectorModel<slint::SharedString>>();
 		  for (const auto &r : opened->roots) {
 			  roots->push_back(slint::SharedString(r));
+		  }
+		  if (opened->info && !opened->info->sasl_mechanisms.empty()) {
+			  learn_mechanisms(opened->info->sasl_mechanisms);
 		  }
 		  b.set_form_test_note(slint::SharedString(note));
 		  b.set_form_roots(roots);
@@ -353,7 +466,7 @@ void app::submit()
 			  .info = s->opened_server_info() };
 	  },
 	  [this, p, name, save, remember, previous](const std::shared_ptr<tab> &t,
-		ldap::result<opened_session> roots) {
+		ldap::result<opened_session> roots) mutable {
 		  const auto &b = ui_->global<Browser>();
 		  connecting_.reset();
 		  const bool from_sidebar = std::exchange(reconnecting_, false);
@@ -380,6 +493,10 @@ void app::submit()
 		  t->server_type = roots->server;
 		  t->password_modify = roots->password_modify;
 		  t->live.available = roots->live_changes;
+		  // A list already kept is brought up to date.
+		  if (!p.mechanisms.empty() && roots->info && !roots->info->sasl_mechanisms.empty()) {
+			  p.mechanisms = roots->info->sasl_mechanisms;
+		  }
 		  t->server = std::move(roots->info);
 		  connected(t, roots->roots);
 		  if (save) {

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace browser {
 
@@ -61,6 +62,8 @@ struct connect_params
 	std::string cert_password{};// PKCS#12 only; never saved
 	std::string cert_store{};
 	std::string base_dn{};// empty: the root DSE's namingContexts
+	// The SASL mechanisms the server said it takes, when asked; empty: not known.
+	std::vector<std::string> mechanisms{};
 };
 
 [[nodiscard]] constexpr auto uses_tls(transport t) noexcept -> bool
@@ -72,6 +75,12 @@ struct connect_params
 {
 	return a == auth_method::simple || a == auth_method::scram || a == auth_method::ntlm;
 }
+
+// Whether to offer `a` given the server's supportedSASLMechanisms: all when
+// they are not known. Anonymous and password sign-in are no SASL mechanisms,
+// and EXTERNAL is often listed only once a client certificate is shown: these
+// are always offered.
+[[nodiscard]] auto auth_offered(auth_method a, const std::vector<std::string> &mechanisms) -> bool;
 
 // "ldap://host:port", "ldaps://...", "ldapi://%2Fpath"; empty if the host or
 // port is not valid.

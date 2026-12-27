@@ -163,6 +163,10 @@ struct regroup_report
 [[nodiscard]] auto open_connection(connect_params p,
   std::optional<std::chrono::milliseconds> connect_timeout = std::nullopt) -> task<ldap::result<ldap::connection>>;
 
+// The SASL mechanisms the server lists (root DSE), asked before any sign-in:
+// no name or password is sent. Empty when it lists none.
+[[nodiscard]] auto published_mechanisms(connect_params p) -> task<ldap::result<std::vector<std::string>>>;
+
 // The entryCSN (or else modifyTimestamp) an update asserts, as read.
 [[nodiscard]] auto change_guard(const entry_data &e) -> std::optional<std::pair<std::string, std::string>>;
 
