@@ -1,6 +1,6 @@
 #!/bin/sh
 # Starts the bundled coro-ldap-browser. The bundled libraries are found by the
-# executable's own rpath; only two things depend on the machine:
+# executable's own rpath; only three things depend on the machine:
 here="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
 
 # 1. The system's trusted CAs. The bundled OpenSSL has no certificates of its own,
@@ -27,6 +27,13 @@ for lib in /usr/lib/x86_64-linux-gnu/libstdc++.so.6 /usr/lib64/libstdc++.so.6 /u
 done
 if [ "${newest:-0}" -lt @GLIBCXX@ ]; then
 	export LD_LIBRARY_PATH="$here/usr/lib/cxx${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
+# 3. Kerberos: the system's library, which knows its ticket caches and plugins, when it is
+# there and loads with the bundled OpenSSL; else the bundled one. The loader itself tells:
+# this lists the libraries without starting the program, as ldd does.
+if LD_TRACE_LOADED_OBJECTS=1 "$here/usr/bin/coro-ldap-browser" 2>&1 | grep -q 'not found'; then
+	export LD_LIBRARY_PATH="$here/usr/lib/krb5${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 
 exec "$here/usr/bin/coro-ldap-browser" "$@"

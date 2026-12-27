@@ -12,7 +12,9 @@
 #   BROWSER_TEST_CA, BROWSER_TEST_CLIENT_CERT, BROWSER_TEST_CLIENT_KEY,
 #   BROWSER_TEST_BIND_DN, BROWSER_TEST_PASSWORD (the rootdn),
 #   BROWSER_TEST_SCRAM_USER, BROWSER_TEST_SCRAM_PASSWORD (uid=jdoe's SASL login),
-#   BROWSER_TEST_LARGE, BROWSER_TEST_LARGE_DN (the generated container below).
+#   BROWSER_TEST_LARGE, BROWSER_TEST_LARGE_DN (the generated container below),
+#   BROWSER_TEST_KRB5_PRINCIPAL, KRB5_CONFIG, KRB5CCNAME: a ticket for jdoe from a
+#   throwaway Kerberos KDC (only when its tools are there: always so with Docker).
 #
 # BROWSER_TEST_LARGE=N (default 2500, 0 for none) generates
 # ou=large,dc=example,dc=org with N entries cn=Person 00001...; the sssvlv
@@ -27,6 +29,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 port="${BROWSER_TEST_PORT:-3389}"
 tls_port=$((port + 1))
+kdc_port=$((port + 2))
 image=coro-ldap-browser-slapd
 name="coro-ldap-browser-slapd-$$"
 
@@ -45,6 +48,9 @@ dir="$(mktemp -d "$(cd "$workdir" && pwd)/slapd.XXXXXX")"
 pid=
 cleanup() {
 	if [[ -n "$native" ]]; then
+		if [[ -s "$dir/kdc.pid" ]]; then
+			kill "$(cat "$dir/kdc.pid")" 2> /dev/null || true
+		fi
 		if [[ -n "$pid" ]]; then
 			kill "$pid" 2> /dev/null || true
 			wait "$pid" 2> /dev/null || true
@@ -103,6 +109,9 @@ TLSCACertificateFile $dir/ca.pem
 TLSCertificateFile $dir/server.pem
 TLSCertificateKeyFile $dir/server.key
 TLSVerifyClient try
+sasl-host localhost
+sasl-realm EXAMPLE.ORG
+authz-regexp "^uid=([^,]+)(,cn=[^,]+)?,cn=gssapi,cn=auth\$" "uid=\$1,ou=people,dc=example,dc=org"
 authz-regexp "^uid=([^,]+)(,cn=[^,]+)?,cn=scram-sha-256,cn=auth\$" "uid=\$1,ou=people,dc=example,dc=org"
 
 database mdb
@@ -130,9 +139,53 @@ access to * by dn.exact="cn=admin,dc=example,dc=org" read by * none
 CONF
 mkdir "$dir/data"
 
+# ---- Kerberos: a KDC for EXAMPLE.ORG, the service ldap/localhost and a ticket for jdoe
+cat > "$dir/krb5.conf" <<CONF
+[libdefaults]
+	default_realm = EXAMPLE.ORG
+	dns_lookup_realm = false
+	dns_lookup_kdc = false
+	dns_canonicalize_hostname = false
+	rdns = false
+	qualify_shortname = ""
+[realms]
+	EXAMPLE.ORG = {
+		kdc = 127.0.0.1:$kdc_port
+	}
+[domain_realm]
+	localhost = EXAMPLE.ORG
+CONF
+cat > "$dir/kdc.conf" <<CONF
+[kdcdefaults]
+	kdc_listen = 127.0.0.1:$kdc_port
+	kdc_tcp_listen = 127.0.0.1:$kdc_port
+[realms]
+	EXAMPLE.ORG = {
+		database_name = $dir/principal
+		key_stash_file = $dir/stash
+		acl_file = $dir/kadm5.acl
+	}
+CONF
+cat > "$dir/start_kdc.sh" <<'KDC'
+# Sourced by the server's shell, before slapd: exports what slapd needs too.
+if command -v krb5kdc > /dev/null && command -v kadmin.local > /dev/null && command -v kinit > /dev/null; then
+	export KRB5_CONFIG="$dir/krb5.conf" KRB5_KDC_PROFILE="$dir/kdc.conf" KRB5RCACHEDIR="$dir"
+	kdb5_util create -s -r EXAMPLE.ORG -P throwaway > /dev/null
+	kadmin.local -p admin@EXAMPLE.ORG -q "addprinc -randkey ldap/localhost" > /dev/null
+	kadmin.local -p admin@EXAMPLE.ORG -q "ktadd -k $dir/ldap.keytab ldap/localhost" > /dev/null
+	kadmin.local -p admin@EXAMPLE.ORG -q "addprinc -pw jdoe-secret jdoe" > /dev/null
+	krb5kdc -P "$dir/kdc.pid"
+	export KRB5_KTNAME="FILE:$dir/ldap.keytab"
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		if echo jdoe-secret | kinit -c "FILE:$dir/ccache" jdoe > /dev/null 2>&1; then break; fi
+		sleep 0.2
+	done
+fi
+KDC
+
 socket="$dir/ldapi"
 socket_url="ldapi://$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$socket")"
-start="conf=$dir/slapd.conf; if [ -e /usr/lib/ldap/sssvlv.la ] || [ -e /usr/lib/ldap/sssvlv.so ]; then conf=$dir/slapd-sssvlv.conf; fi; if [ -e /usr/lib/ldap/back_monitor.la ] || [ -e /usr/lib/ldap/back_monitor.so ]; then sed -i 's/^moduleload back_mdb\$/&\\nmoduleload back_monitor/' \$conf && cat $dir/monitor.conf >> \$conf; fi; slapadd -f \$conf -l $dir/fixture.ldif -q && exec slapd -f \$conf -h 'ldap://127.0.0.1:$port/ ldaps://127.0.0.1:$tls_port/ $socket_url' -d 0"
+start="dir=$dir; . $dir/start_kdc.sh; conf=$dir/slapd.conf; if [ -e /usr/lib/ldap/sssvlv.la ] || [ -e /usr/lib/ldap/sssvlv.so ]; then conf=$dir/slapd-sssvlv.conf; fi; if [ -e /usr/lib/ldap/back_monitor.la ] || [ -e /usr/lib/ldap/back_monitor.so ]; then sed -i 's/^moduleload back_mdb\$/&\\nmoduleload back_monitor/' \$conf && cat $dir/monitor.conf >> \$conf; fi; slapadd -f \$conf -l $dir/fixture.ldif -q && exec slapd -f \$conf -h 'ldap://127.0.0.1:$port/ ldaps://127.0.0.1:$tls_port/ $socket_url' -d 0"
 if [[ -n "$native" ]]; then
 	sh -c "$start" > "$dir/slapd.log" 2>&1 &
 	pid=$!
@@ -166,6 +219,11 @@ export BROWSER_TEST_BIND_DN="cn=admin,dc=example,dc=org"
 export BROWSER_TEST_PASSWORD=secret
 export BROWSER_TEST_SCRAM_USER=jdoe
 export BROWSER_TEST_SCRAM_PASSWORD=jdoe-secret
+if [[ -s "$dir/ccache" ]]; then
+	export BROWSER_TEST_KRB5_PRINCIPAL=jdoe@EXAMPLE.ORG
+	export KRB5_CONFIG="$dir/krb5.conf"
+	export KRB5CCNAME="FILE:$dir/ccache"
+fi
 export BROWSER_TEST_LARGE="$large"
 export BROWSER_TEST_LARGE_DN="$large_dn"
 if [[ $# -eq 0 ]]; then

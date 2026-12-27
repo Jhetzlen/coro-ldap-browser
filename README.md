@@ -49,6 +49,11 @@ RHEL 8, Fedora, Arch and later. If it complains about FUSE, add `--appimage-extr
 Nothing can be changed until you press **Edit**, and your changes are listed for you to check
 before you press **Apply**.
 
+**Signing in with Kerberos:** choose **Windows** (on Windows) or **Kerberos** (on Linux) and enter
+the server's full host name, such as `dc1.corp.example.com`. Windows uses the account you are
+signed in with. On Linux you need a ticket first: a domain login gives you one, or run
+`kinit you@CORP.EXAMPLE.COM`.
+
 ## What you can do
 
 | | |
@@ -76,7 +81,7 @@ OpenLDAP, Active Directory, AD LDS, Samba AD, 389 Directory Server and other LDA
 Some features depend on what the server offers.
 
 - **Connections:** LDAP, StartTLS, LDAPS, local socket
-- **Sign-in:** password, NTLM, SCRAM-SHA-256, client certificate, anonymous, and Kerberos (Windows only)
+- **Sign-in:** password, NTLM, SCRAM-SHA-256, client certificate, anonymous, and Kerberos
 
 ## Your passwords
 

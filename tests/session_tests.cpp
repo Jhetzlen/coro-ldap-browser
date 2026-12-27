@@ -308,6 +308,41 @@ TEST_CASE("session binds with SASL SCRAM-SHA-256")
 	CHECK(explain(refused.error()).summary == "Invalid credentials: check the bind DN and password");
 }
 
+TEST_CASE("session signs in with a Kerberos ticket (SASL GSSAPI)")
+{
+	auto p = server();
+	const auto principal = env("BROWSER_TEST_KRB5_PRINCIPAL");
+	if (!gssapi_available() || principal.empty()) {
+		SKIP("needs a GSSAPI build, and the KDC of run_test_server.sh");
+	}
+	p.auth = auth_method::gssapi;
+	const auto signs_in = [](const connect_params &with) {
+		REQUIRE(validate(with).ok());
+		auto s = blocking_session::open(with);
+		if (!s) {
+			FAIL(explain(s.error()).details);
+		}
+		CHECK(s->read("uid=jdoe,ou=people,dc=example,dc=org"));
+	};
+	SECTION("the default ticket, sealed by Kerberos on plain ldap://") { signs_in(p); }
+	SECTION("the principal named, over TLS with channel binding")
+	{
+		p.username = principal;
+		p.security = transport::ldaps;
+		p.port = env("BROWSER_TEST_TLS_PORT");
+		p.ca_file = env("BROWSER_TEST_CA");
+		signs_in(p);
+	}
+	SECTION("a principal without a ticket is refused, saying so")
+	{
+		p.username = "nobody@EXAMPLE.ORG";
+		auto refused = blocking_session::open(p);
+		REQUIRE_FALSE(refused);
+		INFO(explain(refused.error()).details);
+		CHECK(explain(refused.error()).summary.contains("Kerberos"));
+	}
+}
+
 TEST_CASE("sessions on the one I/O thread progress independently")
 {
 	silent_server hanging;
