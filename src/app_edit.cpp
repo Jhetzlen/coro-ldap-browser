@@ -174,7 +174,7 @@ void app::push_edit(const tab &t)
 	// Not on Active Directory: its "Password" line says when it was last set.
 	b.set_password_state(slint::SharedString(!password || ad_family(t.server_type) ? ""
 											 : t.current.has_password				  ? "A password is set"
-																					  : "No password set, or you may not see it"));
+																					  : "No visible password"));
 	b.set_password_refused(slint::SharedString(password ? route.reason : std::string()));
 }
 
