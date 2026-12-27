@@ -105,4 +105,11 @@ gh attestation verify <the file> --repo Jhetzlen/coro-ldap-browser
 Found a bug, or missing something? [Open an issue](https://github.com/Jhetzlen/coro-ldap-browser/issues).
 To build the app yourself, see **[Development](docs/DEVELOPMENT.md)**.
 
+## License
+
+Copyright © 2026 Julien Hetzlen. Free to use, change and share, commercially too, under the
+[Boost Software License 1.0](LICENSE). The fonts, the icons and the libraries inside the downloads
+keep their own licences: see the `THIRD-PARTY-NOTICES.txt` file on the releases page (Windows) or
+inside the AppImage (Linux).
+
 <a href="https://slint.dev"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/MadeWithSlint-logo-dark.svg"><img src="docs/MadeWithSlint-logo-light.svg" height="64" alt="Made with Slint"></picture></a>
