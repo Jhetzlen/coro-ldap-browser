@@ -150,8 +150,7 @@ auto session::add(std::string_view dn, const std::vector<edit_attribute> &attrib
 	change_record r{ .kind = write_kind::add,
 		.state = done ? change_state::done : change_state::started,
 		.dn = std::string(dn) };
-	std::vector<std::string> everything{ "*" };
-	auto read = co_await read_one(dn, std::move(everything));
+	auto read = co_await read_one(dn, readable());
 	bool whole = false;
 	if (read && *read) {
 		const auto completed = co_await complete_ranges(**read);
@@ -198,7 +197,7 @@ auto session::rename(std::string_view dn, std::string_view new_rdn, bool delete_
 auto session::snapshot(const std::vector<std::string> &dns) -> task<change_record>
 {
 	change_record r{ .kind = write_kind::remove, .state = change_state::started, .dn = dns.empty() ? "" : dns.back() };
-	std::vector<std::string> attributes{ "*" };
+	auto attributes = readable();
 	if (accounts() == account_kind::ppolicy) {
 		attributes.emplace_back("pwdPolicySubentry");
 	}
@@ -224,6 +223,17 @@ auto session::snapshot(const std::vector<std::string> &dns) -> task<change_recor
 			continue;
 		}
 		r.entries.push_back({ .dn = dn, .attributes = restore_attributes(it->second, schema_.get()) });
+	}
+	const bool needs_password = schema_ && std::ranges::any_of(r.entries, [this](const auto &e) {
+		for (const auto &a : e.attributes) {
+			if (text::iequals(a.name, "objectClass")) {
+				return std::ranges::any_of(schema_->allowed(a.values).must, [](const auto &m) { return secret_attribute(m); });
+			}
+		}
+		return false;
+	});
+	if (needs_password) {
+		r.blocked = "it cannot exist without a password, which is never read";
 	}
 	if (unread > 0) {
 		r.blocked = std::format("{} of its {} entries could not be read before the delete", unread, dns.size());
@@ -410,7 +420,7 @@ auto session::undo_one(const change_record &r, undo_report &report) -> task<std:
 	}
 	case write_kind::add: {
 		const auto dn = log_->current_dn(r.dn, r.id);
-		auto now = co_await read_one(dn, { "*" });
+		auto now = co_await read_one(dn, readable());
 		if (!now && now.error().code == ldap::errc::no_such_object) {
 			co_return outcome{};// gone already
 		}

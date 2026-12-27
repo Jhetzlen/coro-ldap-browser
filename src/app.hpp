@@ -115,7 +115,8 @@ class app
 
 	// app_edit.cpp: editing and its dialogs.
 	void connect_edit_callbacks();
-	void toggle_editing(const std::shared_ptr<tab> &t);
+	void set_editing(const std::shared_ptr<tab> &t, bool on);
+	void focus_value(const tab &t, const std::string &attribute);
 	// `then` runs once the changes are applied.
 	void apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then = {});
 	// Runs `proceed` now, or once the user applies or discards t's pending
@@ -139,7 +140,7 @@ class app
 	void use_file(const std::shared_ptr<tab> &t);
 	// Reloads `parent`'s children in the tree, then shows `dn` there.
 	void refresh_and_reveal(const std::shared_ptr<tab> &t, const std::string &parent, const std::string &dn);
-	void narrow_search(tab &t, const std::string &dn);
+	void show_browse(tab &t);
 
 	// app_photo.cpp: the entry's photo (thumbnailPhoto / jpegPhoto), set or removed in edit mode.
 	void connect_photo_callbacks();
@@ -294,6 +295,8 @@ class app
 	void connect_io_callbacks();
 	void prepare_export(const tab &t, const std::string &dn, bool subtree);
 	void run_export(const std::shared_ptr<tab> &t);
+	void export_rest(const std::shared_ptr<tab> &t);
+	void load_rest(const std::shared_ptr<tab> &t, std::stop_token stop, int op);
 	void read_import(const std::shared_ptr<tab> &t);
 	void run_import(const std::shared_ptr<tab> &t, bool dry);
 	// Reloads the loaded tree nodes that hold `dns`, and the entry shown if it is one.

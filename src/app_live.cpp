@@ -200,6 +200,7 @@ void app::start_live(const std::shared_ptr<tab> &t)
 		.base = v.base.empty() && !t->roots.empty() ? t->roots.front() : v.base,
 		.scope = detail::scope_of(v.scope),
 		.filter = v.query_filter,
+		.attributes = t->schema ? t->schema->readable_names(false) : std::vector<std::string>{},
 	};
 	v.base = q.base;
 	if (!v.resume || v.resume->query != q) {
@@ -439,7 +440,7 @@ void app::push_deleted(const tab &t)
 	const auto &b = ui_->global<Browser>();
 	b.set_entry_deleted(t.deleted.has_value());
 	b.set_entry_deleted_note(slint::SharedString(t.deleted ? t.deleted->note : std::string()));
-	b.set_can_restore(t.editing && t.deleted && t.deleted->copy);
+	b.set_can_restore(t.deleted && t.deleted->copy);
 }
 
 void app::restore_entry(const std::shared_ptr<tab> &t)

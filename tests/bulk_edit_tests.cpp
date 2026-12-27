@@ -64,6 +64,7 @@ TEST_CASE("a bulk request says what is missing before anything is read")
 {
 	CHECK(bulk_input_error({ .op = bulk_op::set_attribute }) == "Type the attribute's name");
 	CHECK(bulk_input_error({ .op = bulk_op::set_attribute, .attribute = "bad name!" }).starts_with("Not an attribute"));
+	CHECK(bulk_input_error({ .op = bulk_op::clear_attribute, .attribute = "userPassword" }).starts_with("Passwords change"));
 	CHECK(bulk_input_error({ .op = bulk_op::set_attribute, .attribute = "title" }).starts_with("Type the value"));
 	CHECK(bulk_input_error({ .op = bulk_op::set_attribute, .attribute = "title", .values = { "Engineer" } }).empty());
 	CHECK(bulk_input_error({ .op = bulk_op::clear_attribute, .attribute = " description " }).empty());

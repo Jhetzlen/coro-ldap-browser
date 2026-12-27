@@ -139,6 +139,7 @@ void app::step_history(const std::shared_ptr<tab> &t, int step)
 			return;
 		}
 		(void)t->history.go(step);
+		show_browse(*t);
 		select(t, dn);
 		push_nav(*t);
 	});
@@ -147,6 +148,7 @@ void app::step_history(const std::shared_ptr<tab> &t, int step)
 void app::go_to(const std::shared_ptr<tab> &t, const std::string &dn)
 {
 	leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) {
+		show_browse(*t);
 		// Opened first: shown even if the tree cannot reach it (not loaded on a
 		// page yet, or outside its roots).
 		if (!same_dn(dn, t->selected)) {

@@ -68,6 +68,8 @@ export struct AttrRow {
     summary: string,// what the value means: "3 days ago · …", a certificate's subject…
     details: string,// more lines of it, for the value panel
     link: string,// the DN the value names, opened on click
+    naming: bool,// edit mode: part of the entry's name, changed by a rename
+    adder: bool,// edit mode: the last row, "Add attribute"
 }
 
 // A group or member of the entry's groups view; depth 0 is direct.
@@ -415,7 +417,7 @@ export global Browser {
     // A deleted entry shown from the live feed's last copy: read only
     in property <bool> entry-deleted;
     in property <string> entry-deleted-note;
-    in property <bool> can-restore;// edit mode, and a copy to re-add
+    in property <bool> can-restore;// there is a copy to re-add
     in property <[Choice]> restore-groups;
     callback restore-group-toggled(string);
     callback restore-entry();
@@ -423,6 +425,14 @@ export global Browser {
     // Editing
     in property <bool> editing;
     in property <bool> can-edit;// an entry is selected and loaded
+    // An entry is shown whole: Edit, and what applies at once (rename, delete, groups…).
+    in property <bool> can-act;
+    // A value to scroll to and type in (app::focus_value).
+    in-out property <string> focus-attribute;
+    in property <int> focus-index;
+    in property <length> attribute-scroll-y;
+    in-out property <int> attribute-scroll-serial;
+    callback search-in(string);// the search kept below this entry
     in property <[DiffRow]> pending;
     in property <bool> applying;
     in property <string> edit-error;
@@ -432,7 +442,8 @@ export global Browser {
     in property <bool> has-classes;// auxiliary classes can be added and removed
     in property <[Choice]> class-choices;
     callback class-toggled(string);
-    in property <bool> has-password;
+    in property <bool> has-password;// one can be set here
+    in property <string> password-state;// whether one is; it is never read
     // Why "Set password…" is disabled (no Password Modify, not an AD account); empty: allowed.
     in property <string> password-refused;
     callback edit-toggled();
@@ -444,7 +455,7 @@ export global Browser {
     callback reload-entry();
 
     // Dialogs: "", "new-entry", "rename", "move", "delete", "password", "file", "photo", "add-attribute", "classes",
-    // "unsaved" (pending edits before leaving the entry: Apply / Discard / Cancel), "export", "import",
+    // "unsaved" (pending edits before leaving the entry: Save / Discard / Keep editing), "export", "import",
     // "restore" (a deleted entry re-added from its copy)
     in property <string> dialog;
     in property <string> dialog-error;
@@ -520,6 +531,8 @@ export global Browser {
     in-out property <int> export-format;// LDIF, CSV
     in-out property <string> export-path;
     in property <int> export-results;// search results there are
+    in property <bool> export-more;// results the server has and the list does not show yet
+    in-out property <bool> export-all;// load those first
     callback export-format-changed();
     callback run-export();
     in-out property <string> import-path;
@@ -531,6 +544,8 @@ export global Browser {
     in property <string> import-result;
     in-out property <bool> import-stop-on-error: true;
     callback import-read();
+    callback import-path-changed();
+    in property <int> import-deletes;// records that delete an entry
     callback import-run(bool);// true: a dry run
 
     callback rename-entry();

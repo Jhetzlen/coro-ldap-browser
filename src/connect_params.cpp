@@ -168,4 +168,23 @@ auto connection_title(const connect_params &p, std::string_view name) -> std::st
 	return p.host;
 }
 
+auto identity(const connect_params &p) -> std::string
+{
+	switch (p.auth) {
+	case auth_method::anonymous:
+		return "anonymous";
+	case auth_method::simple:
+		return p.bind_dn;
+	case auth_method::external:
+		return "SASL EXTERNAL";
+	case auth_method::scram:
+		return std::format("{} (SCRAM-SHA-256)", p.username);
+	case auth_method::ntlm:
+		return std::format("{} (NTLM)", p.username);
+	case auth_method::gssapi:
+		return p.username.empty() ? std::string(sso_label) : std::format("{} ({})", p.username, sso_label);
+	}
+	return {};
+}
+
 }// namespace browser

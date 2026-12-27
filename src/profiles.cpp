@@ -1,5 +1,6 @@
 #include "profiles.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <format>
@@ -231,6 +232,19 @@ auto save_profiles(const std::filesystem::path &file, const std::vector<profile>
 		return std::unexpected(std::format("Cannot replace {}: {}", file.string(), ec.message()));
 	}
 	return {};
+}
+
+auto free_name(const std::vector<profile> &saved, const std::string &wanted, const connect_params &p) -> std::string
+{
+	std::string name = wanted;
+	for (int n = 2;; ++n) {
+		const auto taken = std::ranges::find(saved, name, &profile::name);
+		if (taken == saved.end()
+			|| (server_url(taken->params) == server_url(p) && identity(taken->params) == identity(p))) {
+			return name;
+		}
+		name = std::format("{} ({})", wanted, n);
+	}
 }
 
 }// namespace browser

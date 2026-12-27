@@ -102,6 +102,14 @@ component TreeItem inherits Rectangle {
                     activated => { Browser.open-dialog("new-entry", root.node.dn); }
                 }
                 MenuItem {
+                    title: "Search in here";
+                    activated => { Browser.search-in(root.node.dn); }
+                }
+                MenuItem {
+                    title: "Copy DN";
+                    activated => { Clipboard.copy(root.node.dn); }
+                }
+                MenuItem {
                     title: "Rename…";
                     activated => { Browser.open-dialog("rename", root.node.dn); }
                 }
@@ -394,7 +402,14 @@ component NavigatorPane inherits Card {
             if Browser.results.length == 0: EmptyState {
                 icon: Icons.search;
                 title: Browser.searched ? "No results" : "Search the directory";
-                hint: Browser.searched ? "Nothing matches. Try fewer words, \"Contains\", a wider scope, or an LDAP filter." : "Type two letters or more in the search box: results come as you type.";
+                hint: Browser.searched && Browser.scope-label != "" ? "Nothing matches in " + Browser.scope-label + "." : Browser.searched ? "Nothing matches. Try fewer words, \"Contains\", a wider scope, or an LDAP filter." : "Type two letters or more in the search box: results come as you type.";
+            }
+            if Browser.results.length == 0 && Browser.searched && Browser.scope-label != "": Button {
+                x: (parent.width - self.width) / 2;
+                y: parent.height / 2 + 84px;
+                width: self.min-width;
+                text: "Search the whole directory";
+                clicked => { Browser.scope-cleared(); }
             }
         }
         if Browser.left-tab == 2: LivePane {
@@ -542,6 +557,7 @@ component AttributeItem inherits Rectangle {
             size: 24px;
             opacity: area.has-hover || root.selected ? 1 : 0;
             icon: Icons.copy;
+            tooltip: "Copy the value";
             clicked => { Clipboard.copy(root.item.full); }
         }
     }
@@ -628,7 +644,7 @@ component GroupItem inherits Rectangle {
             tint: Theme.danger;
             fill: Theme.danger-soft;
         }
-        if Browser.editing && Browser.can-edit: MemberRemove {
+        if Browser.can-act: MemberRemove {
             item: root.item;
         }
     }
@@ -648,7 +664,7 @@ component EntryCard inherits Card {
     changed shown-view => { root.value-index = -1; }
     property <bool> show-base64;
     // The Members / Member of view; in edit mode too, where it changes memberships.
-    property <bool> show-groups: Browser.entry-view == 1 && !(Browser.editing && Browser.entry-deleted);
+    property <bool> show-groups: Browser.entry-view == 1 && !Browser.entry-deleted;
     drop-shadow-blur: 0px;
     if Browser.selected-dn == "": EmptyState {
         icon: Icons.entry;
@@ -715,6 +731,7 @@ component EntryCard inherits Card {
                     IconButton {
                         size: 22px;
                         icon: Icons.copy;
+                        tooltip: "Copy the DN";
                         clicked => { Clipboard.copy(Browser.selected-dn); }
                     }
                     if !Browser.entry-deleted: StarButton { }
@@ -759,11 +776,22 @@ component EntryCard inherits Card {
             }
             if !Browser.editing && !Browser.entry-deleted: Button {
                 y: 0px;
-                text: "Show in tree";
+                text: root.narrow ? "" : "Show in tree";
                 kind: "secondary";
                 has-icon: true;
                 icon: Icons.network;
+                tooltip: root.narrow ? "Show in tree" : "";
                 clicked => { Browser.reveal(Browser.selected-dn); }
+            }
+            if !Browser.editing && Browser.can-act: Button {
+                y: 0px;
+                text: "Edit";
+                kind: "primary";
+                has-icon: true;
+                icon: Icons.pencil;
+                tooltip: "Ctrl+E";
+                enabled: !Browser.entry-loading;
+                clicked => { Browser.edit-toggled(); }
             }
         }
         if Browser.entry-deleted: Rectangle {
@@ -782,7 +810,7 @@ component EntryCard inherits Card {
                     tint: Theme.danger;
                 }
                 Text {
-                    text: Browser.entry-deleted-note + (Browser.editing ? "" : ". Read only: press Edit to restore it.");
+                    text: Browser.entry-deleted-note;
                     font-size: Theme.text-sm;
                     color: Theme.text;
                     wrap: word-wrap;
@@ -801,12 +829,12 @@ component EntryCard inherits Card {
                 }
             }
         }
-        if Browser.editing && Browser.can-edit: EditActions {
+        if Browser.can-act: EditActions {
             icon-only: root.narrow;
         }
-        if Browser.editing && Browser.can-edit && Browser.has-password && Browser.password-refused != "": PasswordRefusal { }
-        if Browser.editing && Browser.can-edit && (Rights.delete-refused != "" || Rights.rename-refused != ""): RightsRefusal { }
-        if Browser.editing && Browser.can-edit && Account.applies && !Browser.entry-deleted: AccountActions {
+        if Browser.can-act && Browser.has-password && Browser.password-refused != "": PasswordRefusal { }
+        if Browser.can-act && (Rights.delete-refused != "" || Rights.rename-refused != ""): RightsRefusal { }
+        if Browser.can-act && Account.applies && !Browser.entry-deleted: AccountActions {
             narrow: root.narrow;
         }
         Rectangle {
@@ -852,6 +880,16 @@ component EntryCard inherits Card {
                 color: Theme.text-muted;
                 vertical-alignment: center;
             }
+            if Browser.editing && Browser.can-edit && !root.show-groups: Button {
+                y: (parent.height - self.height) / 2;
+                height: 32px;
+                font-size: Theme.text-sm;
+                text: "Add attribute";
+                has-icon: true;
+                icon: Icons.plus;
+                enabled: !Browser.applying;
+                clicked => { Browser.open-dialog("add-attribute", ""); }
+            }
             if !root.show-groups: TextField {
                 // 240px when there is room, down to 120px in a narrow card.
                 min-width: 120px;
@@ -863,6 +901,7 @@ component EntryCard inherits Card {
                 has-icon: true;
                 icon: Icons.search;
                 placeholder: "Filter attributes";
+                clearable: true;
                 controlled: true;
                 value: Browser.attribute-filter;
                 edited => {
@@ -874,14 +913,33 @@ component EntryCard inherits Card {
         }
         Rectangle {
             vertical-stretch: 1;
+            // A value just added comes into view, once the list has its new rows.
+            property <int> scroll-serial: Browser.attribute-scroll-serial;
+            property <int> scrolled: 0;
+            changed scroll-serial => { scroll-soon.running = true; }
+            scroll-soon := Timer {
+                interval: 30ms;
+                running: false;
+                triggered => {
+                    self.running = false;
+                    parent.scrolled += 1;
+                }
+            }
             if Browser.editing && !Browser.entry-deleted && !root.show-groups: ListView {
+                property <int> serial: parent.scrolled;
+                changed serial => {
+                    let top = Browser.attribute-scroll-y;
+                    if top < -self.content-y || top + 38px > -self.content-y + self.visible-height {
+                        self.content-y = min(0px, self.visible-height / 2 - top);
+                    }
+                }
                 for row in Browser.attributes: AttributeEditor {
                     item: row;
                 }
             }
             if root.show-groups: VerticalLayout {
                 spacing: 6px;
-                if Browser.editing && Browser.can-edit: MembershipBar { }
+                if Browser.can-act: MembershipBar { }
                 if Browser.groups-note != "": Chip {
                     text: Browser.groups-note;
                     tint: Theme.warning;
@@ -914,7 +972,7 @@ component EntryCard inherits Card {
             if !root.show-groups && Browser.attributes.length == 0 && !Browser.entry-loading: EmptyState {
                 icon: Icons.search;
                 title: Browser.attribute-filter != "" ? "No matching attribute" : "No attributes";
-                hint: Browser.attribute-filter != "" ? "No attribute name contains \"\{Browser.attribute-filter}\"." : "";
+                hint: Browser.attribute-filter != "" ? "No attribute name or value contains \"\{Browser.attribute-filter}\"." : "";
             }
         }
         if Browser.editing && Browser.can-edit: PendingPanel { }

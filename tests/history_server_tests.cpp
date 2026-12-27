@@ -191,7 +191,12 @@ TEST_CASE("undo a delete: the subtree, its password and its groups come back")
 	REQUIRE(after);
 	CHECK(*after->user.find("jpegPhoto") == *before->user.find("jpegPhoto"));
 	CHECK(values(*s, group, "member").size() == 2);
-	CHECK(blocking_session::open(as(dn, "secret-bob")));
+	// Never its password: not in the record, nor set again.
+	CHECK(to_text(*record).find("secret-bob") == std::string::npos);
+	CHECK(to_text(*record).find("userPassword") == std::string::npos);
+	CHECK(before->has_password);
+	CHECK_FALSE(after->has_password);
+	CHECK_FALSE(blocking_session::open(as(dn, "secret-bob")));
 }
 
 TEST_CASE("undo renames, moves and creations")

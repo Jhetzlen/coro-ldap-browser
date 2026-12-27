@@ -24,6 +24,11 @@ struct profile
 // $XDG_CONFIG_HOME/coro-ldap-browser/profiles.conf, or under ~/.config.
 [[nodiscard]] auto default_profiles_path() -> std::filesystem::path;
 
+// The name to save a new connection under: `wanted`, numbered when a saved
+// connection to another server or as someone else has it.
+[[nodiscard]] auto free_name(const std::vector<profile> &saved, const std::string &wanted, const connect_params &p)
+  -> std::string;
+
 // Empty for a missing file; unknown keys are ignored.
 [[nodiscard]] auto load_profiles(const std::filesystem::path &file) -> std::vector<profile>;
 // Writes the file (mode 0600) and its directory.

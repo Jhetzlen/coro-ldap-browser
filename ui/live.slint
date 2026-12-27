@@ -247,12 +247,14 @@ export component LivePane inherits VerticalLayout {
         IconButton {
             size: 26px;
             icon: Browser.live-paused ? Icons.play : Icons.pause;
+            tooltip: Browser.live-paused ? "Resume" : "Pause";
             active: Browser.live-paused;
             clicked => { Browser.live-pause-toggled(); }
         }
         IconButton {
             size: 26px;
             icon: Icons.trash;
+            tooltip: "Clear the list, copies of deleted entries included";
             clicked => { Browser.live-clear(); }
         }
     }

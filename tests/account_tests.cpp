@@ -330,9 +330,24 @@ TEST_CASE("on Active Directory, any error's Win32 code in ldap::ad::explain()'s 
 	const auto refused = ad_error(ldap::errc::unwilling_to_perform, "0000052D: SvcErr: DSID-031A1254, problem 5003");
 	CHECK(explain(refused, true).summary.starts_with("The new password does not meet the password policy"));
 	CHECK(explain(refused, true).summary.contains("(server: 0000052D"));
-	CHECK(explain(refused).summary.starts_with("The server is busy or unwilling to answer"));// not AD: as before
+	CHECK(explain(refused).summary.starts_with("The server refuses to do this, or is busy"));// not AD: as before
 	const auto denied = ad_error(ldap::errc::insufficient_access_rights, "00000005: SecErr: DSID-03152E29");
 	CHECK(explain(denied, true).summary.starts_with("Your bind identity is not allowed to do this"));
 	const auto other = ad_error(ldap::errc::constraint_violation, "00002082: AtrErr");
 	CHECK(explain(other, true).summary == explain(other).summary);
+}
+
+TEST_CASE("Active Directory says why it refused a sign-in")
+{
+	const auto refused = [](const char *data) {
+		ldap::error e;
+		e.code = ldap::errc::invalid_credentials;
+		e.diagnostic_message = std::string("80090308: LdapErr: DSID-0C09041C, comment: AcceptSecurityContext error, data ")
+							   + data + ", v4563";
+		return explain(e).summary;
+	};
+	CHECK(refused("533") == "This account is disabled");
+	CHECK(refused("775").starts_with("This account is locked out"));
+	CHECK(refused("532").contains("expired"));
+	CHECK(refused("52e").starts_with("Wrong user or password"));
 }

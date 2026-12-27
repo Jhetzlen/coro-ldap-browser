@@ -64,7 +64,8 @@ void app::push_attributes(tab &t)
 				r.full = slint::SharedString(r.binary ? std::string() : v);
 				r.first = i == 0;
 				r.index = static_cast<int>(i);
-				r.editable = e.editable(a.name);
+				r.naming = e.names_entry(a.name, v);
+				r.editable = e.editable(a.name) && !r.naming;
 				r.locked = e.locked(a.name);
 				r.required = e.required(a.name);
 				r.single = e.single_value(a.name);
@@ -74,6 +75,11 @@ void app::push_attributes(tab &t)
 							|| std::ranges::none_of(*before, [&v](const auto &x) { return std::string_view(x) == v; });
 				rows.push_back(std::move(r));
 			}
+		}
+		if (t.attribute_filter.empty()) {
+			AttrRow add{};
+			add.adder = true;// the list's last row: "Add attribute"
+			rows.push_back(std::move(add));
 		}
 		replace(*t.attribute_model, std::move(rows));
 		return;
@@ -117,6 +123,7 @@ void app::push_edit(const tab &t)
 	}
 	const auto &b = ui_->global<Browser>();
 	b.set_editing(t.editing);
+	b.set_can_act(t.has_current && !t.deleted && !t.selected.empty());
 	b.set_can_edit(t.editing && t.edit.has_value() && !t.selected.empty());
 	b.set_applying(t.applying);
 	b.set_conflict(t.conflict);
@@ -154,7 +161,7 @@ void app::push_edit(const tab &t)
 	  classes ? std::vector<std::string>(classes->begin(), classes->end()) : std::vector<std::string>{};
 	const auto route = choose_password_route(t.server_type, t.password_modify, names, t.account && t.account->encrypted);
 	// Offered where a password belongs: an AD account, else an entry with or allowing userPassword.
-	bool password = t.has_current && t.current.user.find("userPassword") != nullptr;
+	bool password = t.has_current && t.current.has_password;
 	if (!password && t.has_current && t.schema) {
 		const auto allowed = t.schema->allowed(names);
 		password = std::ranges::any_of(allowed.may, [](const auto &n) { return iequals(n, "userpassword"); })
@@ -164,6 +171,10 @@ void app::push_edit(const tab &t)
 		password = t.has_current && (password || route.route == password_route::unicode_pwd);
 	}
 	b.set_has_password(password);
+	// Not on Active Directory: its "Password" line says when it was last set.
+	b.set_password_state(slint::SharedString(!password || ad_family(t.server_type) ? ""
+											 : t.current.has_password				  ? "A password is set"
+																					  : "No password set, or you may not see it"));
 	b.set_password_refused(slint::SharedString(password ? route.reason : std::string()));
 }
 
@@ -172,10 +183,12 @@ void app::connect_edit_callbacks()
 	const auto &b = ui_->global<Browser>();
 	b.on_edit_toggled(with_active([this](const auto &t) {
 		if (t->editing) {
-			leave_entry(t, [this](const std::shared_ptr<tab> &t) { toggle_editing(t); });
+			leave_entry(t, [this](const std::shared_ptr<tab> &t) { set_editing(t, false); });
 			return;
 		}
-		toggle_editing(t);
+		if (!t->deleted) {
+			set_editing(t, true);
+		}
 	}));
 	b.on_guard_apply([this] {
 		const auto t = guarded_.lock();
@@ -215,6 +228,17 @@ void app::connect_edit_callbacks()
 	  with_active([this](const auto &t, const slint::SharedString &name, int index, const slint::SharedString &text) {
 		  if (t->edit) {
 			  t->edit_error = t->edit->set_value(to_string(name), static_cast<std::size_t>(index), to_string(text));
+			  // The row keeps what was typed: the list builds its fields anew when
+			  // scrolled or shown again.
+			  for (std::size_t i = 0; i < t->attribute_model->row_count(); ++i) {
+				  auto row = *t->attribute_model->row_data(i);
+				  if (!row.header && row.index == index && row.name == name) {
+					  row.full = text;
+					  row.changed = true;
+					  t->attribute_model->set_row_data(i, row);
+					  break;
+				  }
+			  }
 			  push_edit(*t);
 		  }
 	  }));
@@ -230,9 +254,14 @@ void app::connect_edit_callbacks()
 			t->edit_error = t->edit->add_value(to_string(name));
 			push_attributes(*t);
 			push_edit(*t);
+			focus_value(*t, to_string(name));
 		}
 	}));
-	b.on_apply(with_active([this](const auto &t) { apply_edit(t); }));
+	b.on_apply(with_active([this](const auto &t) {
+		if (t->editing) {
+			apply_edit(t);
+		}
+	}));
 	b.on_discard(with_active([this](const auto &t) {
 		if (t->edit) {
 			t->edit->discard();
@@ -287,8 +316,12 @@ void app::connect_edit_callbacks()
 		if (t->edit) {
 			t->edit_error = t->edit->add_value(to_string(name));
 			close_dialog();
+			// A filter would hide the new field.
+			t->attribute_filter.clear();
+			ui_->global<Browser>().set_attribute_filter("");
 			push_attributes(*t);
 			push_edit(*t);
+			focus_value(*t, to_string(name));
 		}
 	}));
 	b.on_file_path_changed([this] { preview_file(); });
@@ -330,9 +363,41 @@ void app::connect_edit_callbacks()
 	b.on_set_password(with_active([this](const auto &t) { set_password(t); }));
 }
 
-void app::toggle_editing(const std::shared_ptr<tab> &t)
+// The attribute's last value scrolled to and focused, ready to type in.
+void app::focus_value(const tab &t, const std::string &attribute)
 {
-	t->editing = !t->editing;
+	if (active().get() != &t) {
+		return;
+	}
+	// AttributeEditor's row heights (editing.slint).
+	constexpr float header_height = 40;
+	constexpr float value_height = 38;
+	float y = 0;
+	float found = -1;
+	int index = 0;
+	slint::SharedString name;
+	for (std::size_t i = 0; i < t.attribute_model->row_count(); ++i) {
+		const auto row = *t.attribute_model->row_data(i);
+		if (!row.header && !row.adder && iequals(std::string_view(row.name), attribute)) {
+			found = y;
+			index = row.index;
+			name = row.name;
+		}
+		y += row.header ? header_height : value_height;
+	}
+	if (found < 0) {
+		return;
+	}
+	const auto &b = ui_->global<Browser>();
+	b.set_focus_index(index);
+	b.set_focus_attribute(name);
+	b.set_attribute_scroll_y(found);
+	b.set_attribute_scroll_serial(b.get_attribute_scroll_serial() + 1);
+}
+
+void app::set_editing(const std::shared_ptr<tab> &t, bool on)
+{
+	t->editing = on;
 	t->edit.reset();
 	if (t->editing && t->has_current) {
 		t->edit.emplace(t->current.user, t->schema);
@@ -395,6 +460,8 @@ void app::apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then)
 	if (changes.empty()) {
 		if (then) {
 			then();
+		} else {
+			set_editing(t, false);
 		}
 		return;
 	}
@@ -415,7 +482,7 @@ void app::apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then)
 				  const auto &b = ui_->global<Browser>();
 				  b.set_dialog_busy(false);
 				  b.set_dialog_error(slint::SharedString(
-					t->conflict ? std::string("Someone else changed this entry: Cancel, check it with your changes on top, then apply")
+					t->conflict ? std::string("Someone else changed this entry: keep editing, check it with your changes on top, then save")
 								: t->edit_error));
 			  }
 			  if (t->conflict) {
@@ -424,10 +491,16 @@ void app::apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then)
 			  return;
 		  }
 		  t->conflict = false;
-		  if (t->edit) {
+		  if (same_dn(t->selected, dn)) {
+			  t->editing = false;// saved: back to reading
+			  t->edit.reset();
+		  } else if (t->edit) {
 			  t->edit->committed();
 		  }
-		  set_status(*t, "Changes applied");
+		  set_status(*t, "Changes saved");
+		  if (shown(*t)) {
+			  ui_->global<Browser>().set_toast("Changes saved");
+		  }
 		  push_edit(*t);
 		  if (same_dn(t->selected, dn)) {
 			  select(t, t->selected);
@@ -457,7 +530,7 @@ void app::reload_entry(const std::shared_ptr<tab> &t)
 		  }
 		  t->current = std::move(*e);
 		  t->edit->rebase(t->current.user);
-		  // Shown until the next Apply: the entry is not what the user first saw.
+		  // Shown until the next save: the entry is not what the user first saw.
 		  t->conflict = true;
 		  t->edit_error.clear();
 		  push_attributes(*t);

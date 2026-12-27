@@ -87,6 +87,43 @@ auto directory_schema::attribute_names() const -> std::vector<std::string>
 	return out;
 }
 
+auto secret_attribute(std::string_view name) -> bool
+{
+	static constexpr std::string_view secrets[] = {
+		"userpassword",
+		"unicodepwd",
+		"authpassword",
+		"dbcspwd",
+		"sambantpassword",
+		"sambalmpassword",
+		"krbprincipalkey",
+		"pwdhistory",// the hashes of the previous ones
+		"passwordhistory",
+		"ntpwdhistory",
+		"lmpwdhistory",
+		"supplementalcredentials",
+	};
+	const auto type = text::ascii_lower(name.substr(0, std::min(name.find(';'), name.size())));
+	return std::ranges::find(secrets, type) != std::end(secrets);
+}
+
+void drop_secrets(ldap::entry &e)
+{
+	std::erase_if(e.attributes, [](const auto &a) { return secret_attribute(a.type.text()); });
+}
+
+auto directory_schema::readable_names(bool operational) const -> std::vector<std::string>
+{
+	std::vector<std::string> out;
+	for (const auto &a : schema_.attributes()) {
+		if ((a.usage != ldap::attribute_usage::user_applications) == operational
+			&& std::ranges::none_of(a.names, [](const auto &n) { return secret_attribute(n); })) {
+			out.push_back(a.names.empty() ? a.oid : a.names.front());
+		}
+	}
+	return out;
+}
+
 auto directory_schema::allowed(std::span<const std::string> object_classes) const -> allowed_attributes
 {
 	allowed_attributes out;

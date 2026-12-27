@@ -1,5 +1,7 @@
 #include "model.hpp"
 
+#include "directory_schema.hpp"
+
 #include "text.hpp"
 
 #include "jhetz/ldap/dn.hpp"
@@ -396,7 +398,7 @@ auto filter_rows(const std::vector<attribute_row> &rows, std::string_view needle
 {
 	std::vector<attribute_row> out;
 	for (const auto &r : rows) {
-		if (text::contains_ci(r.name, needle)) {
+		if (text::contains_ci(r.name, needle) || (!r.binary && !secret_attribute(r.name) && text::contains_ci(r.full, needle))) {
 			out.push_back(r);
 		}
 	}

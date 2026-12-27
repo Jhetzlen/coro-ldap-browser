@@ -497,6 +497,15 @@ namespace {
 				}
 			});
 		}
+		if (o.scene == "attribute-added") {
+			// --select in edit mode, --search added: its empty field in view and focused.
+			steps.emplace_back([browser] { browser().invoke_edit_toggled(); });
+			steps.emplace_back([browser, &o] {
+				browser().invoke_open_dialog("add-attribute", "");
+				browser().invoke_attribute_added(slint::SharedString(o.search));
+			});
+			steps.insert(steps.end(), 4, [] {});// some frames more
+		}
 		if (o.scene == "new-entry") {
 			steps.emplace_back([browser] {
 				browser().invoke_open_dialog("new-entry", "");
@@ -586,6 +595,10 @@ auto run_scene(browser::app &a, const scene_options &o) -> int
 	timer.start(slint::TimerMode::Repeated, std::chrono::milliseconds(50), [&] {
 		if (!a.idle() || std::chrono::steady_clock::now() < scene_resume_at) {
 			return;
+		}
+		if (o.scene == "attribute-added") {
+			// Drawn as it goes, as on a screen: a list scrolls only once laid out.
+			(void)the_window->render();
 		}
 		if (next < steps.size()) {
 			steps[next++]();

@@ -37,7 +37,7 @@ namespace {
 	auto may_be_account(const entry_data &entry) -> bool
 	{
 		const auto &user = entry.user;
-		return has_ppolicy_account(user, entry.operational) || user.find("userAccountControl") != nullptr || user.find("sAMAccountName") != nullptr
+		return entry.has_password || has_ppolicy_account(user, entry.operational) || user.find("userAccountControl") != nullptr || user.find("sAMAccountName") != nullptr
 			   || is_account_class(classes_of(user));
 	}
 

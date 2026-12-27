@@ -107,4 +107,14 @@ struct form_errors
 // Whether coro-ldap was built with SASL GSSAPI.
 [[nodiscard]] auto gssapi_available() noexcept -> bool;
 
+// SASL GSSAPI: on Windows, SSPI's Kerberos with the Windows sign-in.
+#ifdef _WIN32
+constexpr std::string_view sso_label = "Windows";
+#else
+constexpr std::string_view sso_label = "Kerberos";
+#endif
+
+// Who the connection binds as, for the header and the sidebar.
+[[nodiscard]] auto identity(const connect_params &p) -> std::string;
+
 }// namespace browser

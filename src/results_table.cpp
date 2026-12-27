@@ -1,5 +1,6 @@
 #include "results_table.hpp"
 
+#include "directory_schema.hpp"
 #include "ldif.hpp"
 #include "text.hpp"
 #include "values.hpp"
@@ -260,6 +261,9 @@ auto column_choices(std::span<const std::string> shown,
 		std::ranges::sort(names,
 		  [](const std::string &a, const std::string &b) { return text::ascii_lower(a) < text::ascii_lower(b); });
 		for (const auto &n : names) {
+			if (secret_attribute(n)) {
+				continue;
+			}
 			offer(n, hint(n), false);
 		}
 	}
@@ -272,7 +276,7 @@ auto column_choices(std::span<const std::string> shown,
 
 auto valid_column_name(std::string_view name) -> bool
 {
-	if (name.empty() || name.size() > 128) {
+	if (name.empty() || name.size() > 128 || secret_attribute(name)) {
 		return false;
 	}
 	const bool oid = std::isdigit(static_cast<unsigned char>(name.front())) != 0;

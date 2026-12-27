@@ -1,5 +1,6 @@
 #include "bulk_edit.hpp"
 
+#include "directory_schema.hpp"
 #include "model.hpp"
 #include "results_table.hpp"
 #include "text.hpp"
@@ -196,6 +197,9 @@ auto bulk_input_error(const bulk_request &r) -> std::string
 	case bulk_op::clear_attribute:
 		if (text::trim(r.attribute).empty()) {
 			return "Type the attribute's name";
+		}
+		if (secret_attribute(text::trim(r.attribute))) {
+			return "Passwords change one account at a time, with \"Set password…\"";
 		}
 		if (!valid_column_name(text::trim(r.attribute))) {
 			return "Not an attribute name: letters, digits and '-', or an OID";

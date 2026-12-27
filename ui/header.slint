@@ -3,7 +3,7 @@
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Button, Checkbox, Chip, Icon, IconButton, Segmented, TextField } from "widgets.slint";
 import { Browser, ConnectionInfo } from "state.slint";
-import { HistoryButtons, BookmarksButton } from "nav.slint";
+import { Nav, HistoryButtons, BookmarksButton } from "nav.slint";
 import { SavedSearches, SavedSearchBar } from "saved_searches.slint";
 
 component SecurityBadge inherits Chip {
@@ -43,7 +43,7 @@ component ServerBadge inherits Chip {
     }
 }
 
-// The header's Export, Import and New entry, behind one button below 1400px.
+// The header's Export, Import and New entry, behind one button in a compact header.
 component HeaderMenuItem inherits Rectangle {
     in property <image> icon;
     in property <string> text;
@@ -78,6 +78,7 @@ component MoreActions inherits Rectangle {
     IconButton {
         size: 32px;
         icon: Icons.more;
+        tooltip: "Export, import, new entry";
         clicked => { popup.show(); }
     }
     popup := PopupWindow {
@@ -182,8 +183,7 @@ export component Header inherits Rectangle {
     in property <ConnectionInfo> info;
     // From the window's width: Export, Import and New entry behind one button,
     // the TLS badge as its icon (plain LDAP keeps "Not encrypted", its way to
-    // encrypt), no Editing chip and tighter tabs (compact), then Edit and the
-    // plain badge as icons, no server badge, the view tabs as a menu, tighter
+    // encrypt) and tighter tabs (compact), then the plain badge as an icon, no server badge, the view tabs as a menu, tighter
     // spacing (narrow), so the header never overflows.
     in property <bool> compact;
     in property <bool> narrow;
@@ -276,15 +276,6 @@ export component Header inherits Rectangle {
                 current: Browser.view;
                 changed(i) => { Browser.view = i; Browser.view-changed(); }
             }
-            // Compact: the accent bar and the Done button say it.
-            if Browser.editing && !root.compact: Chip {
-                y: (parent.height - self.height) / 2;
-                text: "Editing";
-                has-icon: true;
-                icon: Icons.pencil;
-                tint: Theme.accent;
-                fill: Theme.accent-soft;
-            }
             if Browser.view == 0: HistoryButtons {
                 y: (parent.height - self.height) / 2;
             }
@@ -295,6 +286,7 @@ export component Header inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 size: 32px;
                 icon: Icons.refresh;
+                tooltip: "Refresh (F5)";
                 clicked => { Browser.refresh(); }
             }
             if Browser.view == 0 && !root.compact: Button {
@@ -324,20 +316,13 @@ export component Header inherits Rectangle {
             if Browser.view == 0 && root.compact: MoreActions {
                 y: (parent.height - self.height) / 2;
             }
-            if Browser.view == 0: Button {
-                y: (parent.height - self.height) / 2;
-                text: root.narrow ? "" : Browser.editing ? "Done" : "Edit";
-                kind: Browser.editing ? "primary" : "secondary";
-                has-icon: true;
-                icon: Browser.editing ? Icons.check : Icons.pencil;
-                clicked => { Browser.edit-toggled(); }
-            }
             Button {
                 y: (parent.height - self.height) / 2;
                 text: root.compact ? "" : "Disconnect";
                 kind: "ghost";
                 has-icon: true;
                 icon: Icons.logout;
+                tooltip: root.compact ? "Disconnect" : "";
                 clicked => { Browser.disconnect-requested(Browser.active); }
             }
         }
@@ -352,6 +337,9 @@ export component Header inherits Rectangle {
                 value: Browser.search-text;
                 chip: Browser.scope-label != "" ? "in: " + Browser.scope-label : "";
                 chip-max-width: root.narrow ? 120px : 220px;
+                clearable: true;
+                property <int> focus-serial: Nav.search-serial;
+                changed focus-serial => { self.focus-input(); }
                 placeholder: "Search any field: a name, a mail, a phone number… or an LDAP filter like (mail=*@example.org)";
                 edited => {
                     Browser.search-text = self.text;
@@ -404,7 +392,7 @@ export component Header inherits Rectangle {
             Segmented {
                 y: (parent.height - self.height) / 2;
                 item-height: 28px;
-                options: ["Base", "One level", "Subtree"];
+                options: root.narrow ? ["Entry", "Children", "All below"] : ["This entry", "Direct children", "Everything below"];
                 item-padding: root.narrow ? 12px : 24px;
                 controlled: true;
                 current: Browser.search-scope;

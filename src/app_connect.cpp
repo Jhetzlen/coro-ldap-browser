@@ -12,10 +12,8 @@ namespace browser {
 namespace {
 
 	using detail::assign;
-	using detail::identity;
 	using detail::page_form;
 	using detail::page_welcome;
-	using detail::sso_label;
 	using detail::to_string;
 
 #ifdef _WIN32
@@ -231,12 +229,18 @@ void app::submit()
 		return;
 	}
 	b.set_form_message("");
-	const std::string name = to_string(b.get_form_name());
+	std::string name = to_string(b.get_form_name());
 	const bool save = b.get_form_save();
 	const int index = b.get_profile_index();
 	const std::string previous =
 	  index >= 0 && static_cast<std::size_t>(index) < profiles_.size() ? profiles_[static_cast<std::size_t>(index)].name : std::string();
 	const bool remember = save && b.get_form_remember_password() && needs_password(p.auth);
+
+	if (previous.empty()) {
+		// A new connection never takes a saved one's place, whose settings,
+		// password and bookmarks would be lost; the same one again is that one.
+		name = free_name(profiles_, connection_title(p, name), p);
+	}
 
 	auto t = std::make_shared<tab>();
 	t->title = connection_title(p, name);
@@ -279,6 +283,9 @@ void app::submit()
 			  b.set_form_details(slint::SharedString(why.details));
 			  retire(t);
 			  refresh_tabs();
+			  if (!from_sidebar && ui_->global<Browser>().get_page() != page_form) {
+				  b.set_toast(slint::SharedString(std::format("Could not connect to {}: {}", t->title, why.summary)));
+			  }
 			  if (from_sidebar) {
 				  // The form, filled in, says why; Connect tries again.
 				  if (const auto a = active()) {

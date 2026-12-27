@@ -21,6 +21,11 @@ struct allowed_attributes
 	std::vector<std::string> may{};// without the MUST ones
 };
 
+// Passwords and their hashes, never asked of the server: session reads every
+// other attribute by name, and drops these should they come anyway.
+[[nodiscard]] auto secret_attribute(std::string_view name) -> bool;
+void drop_secrets(ldap::entry &e);
+
 class directory_schema
 {
   public:
@@ -39,6 +44,8 @@ class directory_schema
 	[[nodiscard]] auto canonical(std::string_view name) const -> std::string;
 	// Every attribute type's first NAME, as defined (obsolete ones left out).
 	[[nodiscard]] auto attribute_names() const -> std::vector<std::string>;
+	// What "*" (or "+", when operational) stands for, by name, the passwords left out.
+	[[nodiscard]] auto readable_names(bool operational) const -> std::vector<std::string>;
 
 	// Through SUP chains; `object_classes` as an entry lists them (auxiliary
 	// ones included), with each class's DIT content rule: its AUX classes

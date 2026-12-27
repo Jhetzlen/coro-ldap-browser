@@ -226,7 +226,7 @@ TEST_CASE("session errors read as one sentence")
 	p.password = "wrong";
 	auto refused = blocking_session::open(p);
 	REQUIRE_FALSE(refused);
-	CHECK(explain(refused.error()).summary == "Invalid credentials: check the bind DN and password");
+	CHECK(explain(refused.error()).summary == "Wrong user or password (the server does not say which)");
 
 	silent_server closed;
 	p = server();
@@ -235,7 +235,7 @@ TEST_CASE("session errors read as one sentence")
 	closed.close();
 	auto nobody = blocking_session::open(p);
 	REQUIRE_FALSE(nobody);
-	CHECK(explain(nobody.error()).summary == "Connection refused: no LDAP server listens at that address");
+	CHECK(explain(nobody.error()).summary == "Connection refused: nothing listens at that address and port. LDAP uses 389, LDAPS 636");
 }
 
 TEST_CASE("session refuses a cleartext password unless allowed")
@@ -305,7 +305,7 @@ TEST_CASE("session binds with SASL SCRAM-SHA-256")
 	p.password = "wrong";
 	auto refused = blocking_session::open(p);
 	REQUIRE_FALSE(refused);
-	CHECK(explain(refused.error()).summary == "Invalid credentials: check the bind DN and password");
+	CHECK(explain(refused.error()).summary == "Wrong user or password (the server does not say which)");
 }
 
 TEST_CASE("session signs in with a Kerberos ticket (SASL GSSAPI)")
@@ -383,7 +383,7 @@ TEST_CASE("sessions on the one I/O thread progress independently")
 	auto slow_result = slow_done.get_future();
 	CHECK(good_done.get_future().get() == 10);
 	CHECK(on_io_thread.get_future().get());
-	CHECK(bad_done.get_future().get() == "Invalid credentials: check the bind DN and password");
+	CHECK(bad_done.get_future().get() == "Wrong user or password (the server does not say which)");
 	CHECK(slow_result.wait_for(std::chrono::milliseconds(200)) == std::future_status::timeout);
 	hanging.close();
 	REQUIRE(slow_result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
@@ -500,4 +500,36 @@ TEST_CASE("a limited result's note counts what the caller shows")
 	CHECK(hits.note_for(12) == "Showing the first 12 results — refine your search");
 	const search_hits partial{ .note = "2 search references not followed" };
 	CHECK(partial.note_for(5) == "2 search references not followed");
+}
+
+TEST_CASE("a password is never read, only whether there is one")
+{
+	auto s = blocking_session::open(admin());
+	REQUIRE(s);
+	const std::string dn = "uid=jdoe,ou=people,dc=example,dc=org";
+	const auto e = s->read(dn);
+	REQUIRE(e);
+	CHECK(e->has_password);
+	CHECK(e->user.find("userPassword") == nullptr);
+	CHECK(e->operational.find("userPassword") == nullptr);
+	// Not even asked for: what is requested instead of "*" and "+" leaves it out.
+	REQUIRE(s->schema());
+	const auto asked = s->schema()->readable_names(false);
+	CHECK(asked.size() > 50);
+	CHECK(std::ranges::find(asked, "userPassword") == asked.end());
+	// The rest is all there, by name as by "*" and "+".
+	CHECK(e->user.find("mail") != nullptr);
+	CHECK(e->user.find("jpegPhoto") != nullptr);
+	CHECK(e->user.find("objectClass") != nullptr);
+	CHECK(e->operational.find("entryUUID") != nullptr);
+	const auto unit = s->read("ou=people,dc=example,dc=org");
+	REQUIRE(unit);
+	CHECK_FALSE(unit->has_password);
+
+	const auto exported = s->entries("ou=people,dc=example,dc=org", ldap::search_scope::whole_subtree);
+	REQUIRE(exported);
+	CHECK(exported->size() > 5);
+	for (const auto &x : *exported) {
+		CHECK(x.find("userPassword") == nullptr);
+	}
 }

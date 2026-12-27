@@ -93,6 +93,11 @@ class entry_edit
 	[[nodiscard]] auto remove_class(std::string_view name) -> std::string;
 	// A required attribute without a value once the classes changed, as a
 	// sentence; empty if none.
+	// The value is part of the entry's name: only a rename changes it.
+	[[nodiscard]] auto names_entry(std::string_view attribute, std::string_view value) const -> bool
+	{
+		return in_rdn(attribute, value);
+	}
 	[[nodiscard]] auto missing() const -> std::string;
 
 	[[nodiscard]] auto editable(std::string_view attribute) const -> bool;

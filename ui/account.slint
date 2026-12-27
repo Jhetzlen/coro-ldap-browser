@@ -63,10 +63,14 @@ export component AccountChips inherits HorizontalLayout {
     }
 }
 
-// Edit mode's account actions; the password goes through "Set password…".
+// The account's actions; the password goes through "Set password…".
 export component AccountActions inherits HorizontalLayout {
     // A narrow entry card: the checkbox's text cut short.
     in property <bool> narrow;
+    // Asked about before it is done: 1 disable or lock, 2 password change at next logon.
+    property <int> asking;
+    property <string> entry: Browser.selected-dn;
+    changed entry => { self.asking = 0; }
     spacing: 4px;
     alignment: start;
     Text {
@@ -76,7 +80,7 @@ export component AccountActions inherits HorizontalLayout {
         color: Theme.text-secondary;
         vertical-alignment: center;
     }
-    if Account.can-unlock: Button {
+    if root.asking == 0 && Account.can-unlock: Button {
         height: 30px;
         kind: "ghost";
         font-size: Theme.text-sm;
@@ -86,17 +90,17 @@ export component AccountActions inherits HorizontalLayout {
         enabled: !Account.busy;
         clicked => { Account.unlock(); }
     }
-    if Account.locks && !Account.locked: Button {
+    if root.asking == 0 && Account.locks && !Account.locked && Account.lock-refused == "": Button {
         height: 30px;
         kind: "danger";
         font-size: Theme.text-sm;
-        text: "Lock";
+        text: "Lock…";
         has-icon: true;
         icon: Icons.lock;
-        enabled: !Account.busy && Account.lock-refused == "";
-        clicked => { Account.set-disabled(true); }
+        enabled: !Account.busy;
+        clicked => { root.asking = 1; }
     }
-    if Account.locks && !Account.locked && Account.lock-refused != "": Text {
+    if root.asking == 0 && Account.locks && !Account.locked && Account.lock-refused != "": Text {
         text: "Can't lock: " + Account.lock-refused;
         font-size: Theme.text-sm;
         color: Theme.text-secondary;
@@ -104,23 +108,66 @@ export component AccountActions inherits HorizontalLayout {
         overflow: elide;
         min-width: 0px;
     }
-    if !Account.locks: Button {
+    if root.asking == 0 && !Account.locks: Button {
         height: 30px;
         kind: Account.disabled ? "ghost" : "danger";
         font-size: Theme.text-sm;
-        text: Account.disabled ? "Enable" : "Disable";
+        text: Account.disabled ? "Enable" : "Disable…";
         has-icon: true;
         icon: Account.disabled ? Icons.check : Icons.close;
         enabled: !Account.busy;
-        clicked => { Account.set-disabled(!Account.disabled); }
+        clicked => {
+            if Account.disabled {
+                Account.set-disabled(false);
+            } else {
+                root.asking = 1;
+            }
+        }
     }
-    if !Account.computer && Account.can-must-change: Checkbox {
-        y: (parent.height - self.height) / 2;
-        text: root.narrow ? "Must change password" : "User must change password at next logon";
-        controlled: true;
-        checked: Account.must-change;
+    if root.asking == 0 && !Account.computer && Account.can-must-change: Button {
+        height: 30px;
+        kind: "ghost";
+        font-size: Theme.text-sm;
+        text: Account.must-change ? (root.narrow ? "Keep the password" : "Don't require a new password")
+            : root.narrow ? "Require new password…" : "Require a new password at next logon…";
         enabled: !Account.busy;
-        toggled => { Account.must-change = !self.checked; Account.set-must-change(self.checked); }
+        clicked => {
+            if Account.must-change {
+                Account.set-must-change(false);
+            } else {
+                root.asking = 2;
+            }
+        }
+    }
+    if root.asking != 0: Text {
+        text: root.asking == 2 ? "Ask for a new password at the next logon?" : Account.locks ? "Lock this account? It can't sign in until unlocked." : "Disable this account? It can't sign in until enabled.";
+        font-size: Theme.text-sm;
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+        min-width: 0px;
+    }
+    if root.asking != 0: Button {
+        height: 30px;
+        kind: "ghost";
+        font-size: Theme.text-sm;
+        text: "No";
+        clicked => { root.asking = 0; }
+    }
+    if root.asking != 0: Button {
+        height: 30px;
+        kind: root.asking == 1 ? "destructive" : "primary";
+        font-size: Theme.text-sm;
+        text: root.asking == 2 ? "Require it" : Account.locks ? "Lock" : "Disable";
+        enabled: !Account.busy;
+        clicked => {
+            if root.asking == 2 {
+                Account.set-must-change(true);
+            } else {
+                Account.set-disabled(true);
+            }
+            root.asking = 0;
+        }
     }
     if Account.busy: LoadingDot {
         y: (parent.height - self.height) / 2;

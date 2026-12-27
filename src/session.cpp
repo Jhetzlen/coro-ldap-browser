@@ -377,7 +377,12 @@ auto session::read_one(ldap::connection &conn,
 		.base = dn, .scope = ldap::search_scope::base_object, .controls = std::move(controls)
 	};
 	for (const auto &a : attributes) {
-		request.attributes.emplace_back(a);
+		if (!secret_attribute(a)) {
+			request.attributes.emplace_back(a);
+		}
+	}
+	if (request.attributes.empty()) {
+		request.attributes.emplace_back("1.1");// none at all would mean every one
 	}
 	auto found = co_await conn.search(std::move(request));
 	if (!found) {
@@ -389,7 +394,38 @@ auto session::read_one(ldap::connection &conn,
 	if (found->entries.empty()) {
 		co_return std::optional<ldap::entry>{};
 	}
+	drop_secrets(found->entries.front());
 	co_return std::optional<ldap::entry>(std::move(found->entries.front()));
+}
+
+auto session::readable(bool operational) const -> std::vector<std::string>
+{
+	// Active Directory never sends a password, and would compute costly
+	// attributes asked for by name.
+	if (!active_directory() && schema_) {
+		if (auto names = schema_->readable_names(operational); !names.empty()) {
+			return names;
+		}
+	}
+	return { operational ? "+" : "*" };
+}
+
+auto session::has_password(std::string dn) -> task<ldap::result<bool>>
+{
+	auto base = parse_dn(dn);
+	if (!base) {
+		co_return std::unexpected(std::move(base.error()));
+	}
+	co_return co_await on_lease(true, [&base](ldap::connection &conn) -> task<ldap::result<bool>> {
+		auto found = co_await conn.search(ldap::search_params{ .base = *base,
+		  .scope = ldap::search_scope::base_object,
+		  .attributes = { "userPassword" },
+		  .types_only = true });
+		if (!found) {
+			co_return std::unexpected(std::move(found.error()));
+		}
+		co_return !found->entries.empty() && found->entries.front().find("userPassword") != nullptr;
+	});
 }
 
 auto session::read_one(const ldap::dn &dn, std::vector<std::string> attributes, ldap::search_controls controls)
@@ -685,8 +721,8 @@ auto session::read(std::string_view dn) -> task<ldap::result<entry_data>>
 	}
 	// The user and the operational attributes at once, each with its
 	// ranged values completed.
-	const auto half = [this, &base, dn](std::string which) -> task<ldap::result<ldap::entry>> {
-		auto found = co_await read_one(*base, { std::move(which) });
+	const auto half = [this, &base, dn](bool operational) -> task<ldap::result<ldap::entry>> {
+		auto found = co_await read_one(*base, readable(operational));
 		if (!found) {
 			co_return std::unexpected(std::move(found.error()));
 		}
@@ -698,7 +734,8 @@ auto session::read(std::string_view dn) -> task<ldap::result<entry_data>>
 		}
 		co_return std::move(**found);
 	};
-	auto [ec, user, operational] = co_await boost::capy::when_all(settle(half("*")), settle(half("+")));
+	auto [ec, user, operational, password] =
+	  co_await boost::capy::when_all(settle(half(false)), settle(half(true)), settle(has_password(std::string(dn))));
 	if (ec) {
 		co_return ldap::fail(ec, "reading the entry");
 	}
@@ -707,7 +744,10 @@ auto session::read(std::string_view dn) -> task<ldap::result<entry_data>>
 			co_return std::unexpected(std::move(r->error()));
 		}
 	}
-	co_return entry_data{ .user = std::move(*user), .operational = std::move(*operational) };
+	const auto *set_at = operational->find("pwdChangedTime");
+	co_return entry_data{ .user = std::move(*user),
+		.operational = std::move(*operational),
+		.has_password = (password && *password) || (set_at != nullptr && !set_at->empty()) };
 }
 
 auto session::complete_ranges(ldap::entry &e) -> task<ldap::result<void>>
@@ -784,7 +824,9 @@ auto session::run_search(std::string_view base,
 		}
 	}
 	for (const auto &c : columns) {
-		attributes.emplace_back(c);
+		if (!secret_attribute(c)) {
+			attributes.emplace_back(c);
+		}
 	}
 	const ldap::search_params params{
 		.base = std::move(*b),
@@ -1080,7 +1122,10 @@ auto session::entries(std::string_view base, ldap::search_scope scope) -> task<l
 	if (!b) {
 		co_return std::unexpected(std::move(b.error()));
 	}
-	const ldap::search_params request{ .base = std::move(*b), .scope = scope, .attributes = { "*" } };
+	ldap::search_params request{ .base = std::move(*b), .scope = scope };
+	for (const auto &a : readable()) {
+		request.attributes.emplace_back(a);
+	}
 	auto found = co_await find_paged(request, tree_page_size);
 	if (!found) {
 		co_return std::unexpected(std::move(found.error()));
@@ -1090,6 +1135,7 @@ auto session::entries(std::string_view base, ldap::search_scope scope) -> task<l
 	}
 	std::vector<std::pair<std::size_t, ldap::entry>> depth;
 	for (auto &e : found->entries) {
+		drop_secrets(e);
 		if (auto done = co_await complete_ranges(e); !done) {
 			co_return std::unexpected(std::move(done.error()));
 		}
@@ -1109,12 +1155,14 @@ auto session::entries_page(std::string_view base,
 	if (!b) {
 		co_return std::unexpected(std::move(b.error()));
 	}
-	const ldap::search_params params{
+	ldap::search_params params{
 		.base = std::move(*b),
 		.scope = scope,
-		.attributes = { "*" },
 		.size_limit = support_.paged ? 0 : page_size,
 	};
+	for (const auto &a : readable()) {
+		params.attributes.emplace_back(a);
+	}
 	auto page = co_await in_paged_slot([&] {
 		return on_lease(true, [&](ldap::connection &conn) { return page_from(conn, params, page_size, from, stop); });
 	});
@@ -1124,6 +1172,7 @@ auto session::entries_page(std::string_view base,
 	entry_page out{ .limited = limit_code(page->found.result_code) };
 	out.entries.reserve(page->found.entries.size());
 	for (auto &e : page->found.entries) {
+		drop_secrets(e);
 		if (auto done = co_await complete_ranges(e); !done) {
 			co_return std::unexpected(std::move(done.error()));
 		}
@@ -1139,7 +1188,7 @@ auto session::entries_page(std::string_view base,
 auto session::entries(std::span<const std::string> dns) -> task<ldap::result<std::vector<ldap::entry>>>
 {
 	std::unordered_map<std::string, ldap::error> failed;
-	auto read = co_await read_entries(std::vector<std::string>(dns.begin(), dns.end()), { "*" }, &failed);
+	auto read = co_await read_entries(std::vector<std::string>(dns.begin(), dns.end()), readable(), &failed);
 	if (!read) {
 		co_return std::unexpected(std::move(read.error()));
 	}
@@ -1223,6 +1272,45 @@ auto session::ping() -> task<ldap::result<void>>
 	});
 }
 
+namespace {
+
+	// Active Directory's reason for refusing a sign-in: "… AcceptSecurityContext
+	// error, data 532, v4563". Empty for a plain wrong password, or none given.
+	auto sign_in_refusal(std::string_view diagnostic) -> std::string_view
+	{
+		constexpr std::string_view marker = "AcceptSecurityContext error, data ";
+		const auto at = diagnostic.find(marker);
+		if (at == std::string_view::npos) {
+			return {};
+		}
+		auto code = diagnostic.substr(at + marker.size());
+		code = code.substr(0, code.find(','));
+		if (code == "530") {
+			return "This account may not sign in at this time of day";
+		}
+		if (code == "531") {
+			return "This account may not sign in from this computer";
+		}
+		if (code == "532") {
+			return "This account's password has expired: change it first, from Windows for instance";
+		}
+		if (code == "533") {
+			return "This account is disabled";
+		}
+		if (code == "701") {
+			return "This account has expired";
+		}
+		if (code == "773") {
+			return "This account's password must be changed before it can sign in";
+		}
+		if (code == "775") {
+			return "This account is locked out: too many wrong passwords";
+		}
+		return {};
+	}
+
+}// namespace
+
 auto explain(const ldap::error &e, bool active_directory) -> friendly_error
 {
 	friendly_error out{ .details = std::string(e.message()) };
@@ -1240,9 +1328,14 @@ auto explain(const ldap::error &e, bool active_directory) -> friendly_error
 			out.summary = with_diagnostic(sentence(text));
 			return out;
 		}
+		if (const auto why = sign_in_refusal(e.diagnostic_message);
+			!why.empty() && e.code == ldap::errc::invalid_credentials) {
+			out.summary = why;
+			return out;
+		}
 		switch (static_cast<ldap::errc>(e.code.value())) {
 		case ldap::errc::invalid_credentials:
-			out.summary = "Invalid credentials: check the bind DN and password";
+			out.summary = "Wrong user or password (the server does not say which)";
 			break;
 		case ldap::errc::no_such_object:
 			out.summary = e.matched_dn.empty()
@@ -1300,7 +1393,7 @@ auto explain(const ldap::error &e, bool active_directory) -> friendly_error
 		case ldap::errc::busy:
 		case ldap::errc::unavailable:
 		case ldap::errc::unwilling_to_perform:
-			out.summary = with_diagnostic("The server is busy or unwilling to answer");
+			out.summary = with_diagnostic("The server refuses to do this, or is busy");
 			break;
 		default:
 			out.summary = with_diagnostic(std::format("The server answered: {}", e.code.message()));
@@ -1323,9 +1416,9 @@ auto explain(const ldap::error &e, bool active_directory) -> friendly_error
 		out.summary = "Kerberos sign-in failed: get a ticket first (kinit), and use the server's full host name";
 #endif
 	} else if (e.code == std::errc::connection_refused) {
-		out.summary = "Connection refused: no LDAP server listens at that address";
+		out.summary = "Connection refused: nothing listens at that address and port. LDAP uses 389, LDAPS 636";
 	} else if (e.code == ldap::cond::tls_failure) {
-		out.summary = "TLS failure: the certificate was not trusted or the handshake failed";
+		out.summary = "TLS failure: either this port does not speak TLS (LDAPS uses 636, StartTLS 389), or the server's certificate is not trusted: add its CA under Advanced";
 	} else if (e.code == ldap::cond::timeout) {
 		out.summary = "The server did not answer in time";
 	} else if (e.code == ldap::cond::connection_lost) {

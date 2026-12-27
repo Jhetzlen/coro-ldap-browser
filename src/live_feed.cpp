@@ -207,11 +207,16 @@ auto live_feed::core::syncrepl(ldap::connection &c, int &attempt) -> task<outcom
 		.base = std::move(*base),
 		.scope = q.scope,
 		.filter = std::move(*filter),
-		.attributes = { "*" },
 		.controls = { ldap::sync_request{ .mode = ldap::sync_mode::refresh_and_persist, .cookie = t.cookie() } },
 		.timeout = ldap::no_timeout,
 		.intermediate_responses = true,
 	};
+	for (const auto &a : q.attributes) {
+		params.attributes.emplace_back(a);
+	}
+	if (params.attributes.empty()) {
+		params.attributes.emplace_back("*");
+	}
 	report({
 	  .state = feed_state::loading,
 	  .message = t.size() > 0 ? "Catching up on the changes missed…" : "Loading the entries…",

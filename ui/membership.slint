@@ -84,6 +84,7 @@ export component MemberRemove inherits HorizontalLayout {
     if root.item.depth == 0: IconButton {
         size: 26px;
         icon: Icons.close;
+        tooltip: "Remove…";
         tint: Theme.danger;
         clicked => { Membership.remove-clicked(root.item.dn, root.item.title); }
     }

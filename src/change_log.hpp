@@ -80,9 +80,6 @@ struct change_record
 	std::vector<lost_membership> memberships{};// remove: the groups that listed them
 };
 
-// Set through their own operations, and write-only or hashed by the server: never recorded.
-[[nodiscard]] auto secret_attribute(std::string_view name) -> bool;
-
 // What `changes` do to the entry. `before`: its values of the attributes
 // changed, as read just before; null when unknown, which only matters for
 // what the request does not say itself (a replace, an attribute deleted

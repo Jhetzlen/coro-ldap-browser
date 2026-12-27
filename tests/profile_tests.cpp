@@ -166,3 +166,20 @@ TEST_CASE("the system secret store, opt-in")
 	REQUIRE(store->erase(id));
 	CHECK(store->load(id).value() == std::nullopt);
 }
+
+TEST_CASE("a new connection never takes the name of another saved one")
+{
+	connect_params p;
+	p.host = "ldap.example.org";
+	p.auth = auth_method::simple;
+	p.bind_dn = "cn=admin,dc=example,dc=org";
+	std::vector<profile> saved{ { .name = "Corp", .params = p } };
+	CHECK(free_name(saved, "Corp", p) == "Corp");// the same one again
+	auto other = p;
+	other.bind_dn = "cn=reader,dc=example,dc=org";
+	CHECK(free_name(saved, "Corp", other) == "Corp (2)");
+	saved.push_back({ .name = "Corp (2)", .params = other });
+	other.host = "ldap2.example.org";
+	CHECK(free_name(saved, "Corp", other) == "Corp (3)");
+	CHECK(free_name(saved, "Lab", other) == "Lab");
+}

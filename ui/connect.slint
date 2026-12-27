@@ -114,6 +114,7 @@ component ProfileTile inherits Rectangle {
         if area.has-hover: IconButton {
             y: (parent.height - self.height) / 2;
             icon: Icons.trash;
+            tooltip: "Forget this connection";
             clicked => { root.deleted(); }
         }
         Icon {
@@ -303,6 +304,17 @@ export component ConnectPage inherits Rectangle {
         : root.tls ? "trusted CAs, client certificate" : "authorization identity";
     background: Theme.background;
 
+    // Why connecting failed is below the fields: brought into view.
+    property <string> failure: Browser.form-details;
+    changed failure => { show-failure.running = self.failure != ""; }
+    show-failure := Timer {
+        interval: 60ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            scroll.content-y = min(0px, scroll.visible-height - scroll.content-height);
+        }
+    }
     scroll := ScrollView {
         VerticalLayout {
             width: scroll.visible-width;
@@ -656,6 +668,7 @@ export component ConnectPage inherits Rectangle {
                                 kind: "danger";
                                 has-icon: true;
                                 icon: Icons.trash;
+            tooltip: "Forget this connection";
                                 clicked => { root.deleting = true; }
                             }
                             if Browser.form-busy: HorizontalLayout {

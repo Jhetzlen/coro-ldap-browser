@@ -437,7 +437,7 @@ void app::show_query_results(const std::shared_ptr<tab> &t,
 	t->note = hits->note_for(hits->entries.size());
 	t->results.next = hits->next;
 	set_status(*t,
-	  hits->entries.empty() ? std::string("No results") : std::format("{} entries found", hits->entries.size()));
+	  hits->entries.empty() ? std::string("No results") : std::format("{} found", hits->entries.size() == 1 ? std::string("1 entry") : std::format("{} entries", hits->entries.size())));
 	push_results(*t, hits->entries, false);
 	filter_results(t, hits->entries, false);
 }

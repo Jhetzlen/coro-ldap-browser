@@ -1,6 +1,7 @@
 // Getting around a connection: back and forward through the entries visited,
 // bookmarks (the entry header's star, the header's list, the sidebar's
 // section) and the Ctrl+K palette. The glue is in src/app_nav.cpp.
+import { Browser } from "state.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
 import { Chip, Icon, IconButton, SectionTitle, TextField } from "widgets.slint";
 
@@ -33,6 +34,7 @@ export global Nav {
 
     // The palette
     in-out property <bool> palette-open;
+    in-out property <int> search-serial;// Ctrl+F: the search box takes the focus
     in-out property <string> query;
     in property <[PaletteRow]> matches;
     in-out property <int> cursor;
@@ -64,10 +66,43 @@ export component NavKeys inherits FocusScope {
             self.focus();
         }
     }
+    // Back to the window once a dialog closes, but not from a field just added.
+    property <string> dialog: Browser.dialog;
+    changed dialog => {
+        if self.dialog == "" && !Browser.editing {
+            self.focus();
+        }
+    }
     capture-key-pressed(event) => {
         if event.modifiers.control && !event.modifiers.alt && (event.text == "k" || event.text == "K") {
             Nav.palette-requested();
             return accept;
+        }
+        if Browser.page == 2 {
+            if event.modifiers.control && !event.modifiers.alt && (event.text == "f" || event.text == "F") {
+                if Browser.view != 0 {
+                    Browser.view = 0;
+                    Browser.view-changed();
+                }
+                Nav.search-serial += 1;
+                return accept;
+            }
+            if event.modifiers.control && !event.modifiers.alt && (event.text == "s" || event.text == "S") && Browser.editing {
+                Browser.apply();
+                return accept;
+            }
+            if event.modifiers.control && !event.modifiers.alt && (event.text == "e" || event.text == "E") && Browser.view == 0 && Browser.can-act && !Browser.editing && !Browser.entry-loading {
+                Browser.edit-toggled();
+                return accept;
+            }
+            if event.text == Key.Escape && Browser.editing && Browser.view == 0 && !Browser.applying && !Nav.palette-open {
+                Browser.edit-toggled();
+                return accept;
+            }
+            if event.text == Key.F5 {
+                Browser.refresh();
+                return accept;
+            }
         }
         if event.modifiers.alt && !event.modifiers.control && !event.modifiers.shift {
             if event.text == Key.LeftArrow {
