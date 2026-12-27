@@ -265,15 +265,7 @@ void app::connect_edit_callbacks()
 			apply_edit(t);
 		}
 	}));
-	b.on_discard(with_active([this](const auto &t) {
-		if (t->edit) {
-			t->edit->discard();
-			t->edit_error.clear();
-			t->conflict = false;
-			push_attributes(*t);
-			push_edit(*t);
-		}
-	}));
+
 	b.on_conflict_resolved(with_active([this](const auto &t, const slint::SharedString &attribute, int choice) {
 		if (t->edit) {
 			t->edit->resolve(to_string(attribute), static_cast<conflict_choice>(std::clamp(choice, 0, 2)));
@@ -297,7 +289,6 @@ void app::connect_edit_callbacks()
 		push_attributes(*t);
 		push_edit(*t);
 	}));
-	b.on_reload_entry(with_active([this](const auto &t) { reload_entry(t); }));
 	b.on_open_dialog(with_active([this](const auto &t, const slint::SharedString &kind, const slint::SharedString &dn) {
 		open_dialog(t, to_string(kind), to_string(dn));
 	}));

@@ -289,7 +289,6 @@ export global Browser {
     in property <bool> form-busy;
     in property <string> form-message;
     in property <string> form-details;
-    in property <bool> gssapi-available;
     // GSSAPI is then SSPI's Kerberos with the Windows sign-in: shown as "Windows".
     in property <bool> windows;
     callback form-submit();
@@ -471,8 +470,6 @@ export global Browser {
     callback value-removed(string, int);
     callback value-added(string);
     callback apply();
-    callback discard();
-    callback reload-entry();
 
     // Dialogs: "", "new-entry", "rename", "move", "delete", "password", "file", "photo", "add-attribute", "classes",
     // "unsaved" (pending edits before leaving the entry: Save / Discard / Keep editing), "export", "import",
@@ -578,7 +575,6 @@ export global Browser {
     in property <[LiveRow]> live-events;
     in property <int> live-state;
     in property <string> live-message;
-    in property <string> live-details;
     in property <string> live-mode;
     in property <[int]> live-counts: [0, 0, 0, 0];
     in property <[bool]> live-shown: [true, true, true, true];

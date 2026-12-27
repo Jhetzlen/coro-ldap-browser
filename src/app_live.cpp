@@ -158,7 +158,6 @@ void app::push_live(const tab &t, bool fields)
 	b.set_live_events(v.model);
 	b.set_live_state(state_index(v));
 	b.set_live_message(slint::SharedString(v.status.message));
-	b.set_live_details(slint::SharedString(v.status.details));
 	b.set_live_mode(slint::SharedString(v.status.mode));
 	b.set_live_counts(std::make_shared<slint::VectorModel<int>>(std::vector<int>(v.counts.begin(), v.counts.end())));
 	b.set_live_shown(

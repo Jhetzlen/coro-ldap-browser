@@ -1,6 +1,8 @@
 // IFileOpenDialog and IFileSaveDialog.
 #include "file_dialog.hpp"
 
+#include "win_text.hpp"
+
 #include <windows.h>
 // After windows.h.
 #include <shobjidl.h>
@@ -17,26 +19,6 @@ namespace {
 		void operator()(IUnknown *p) const noexcept { p->Release(); }
 	};
 	template<class T> using com_ptr = std::unique_ptr<T, release>;
-
-	auto wide(const std::string &text) -> std::wstring
-	{
-		const int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-		std::wstring out(static_cast<std::size_t>(n), L'\0');
-		MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n);
-		return out;
-	}
-
-	auto utf8(const wchar_t *text) -> std::string
-	{
-		const int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
-		if (n <= 1) {
-			return {};
-		}
-		std::string out(static_cast<std::size_t>(n), '\0');
-		WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), n, nullptr, nullptr);
-		out.pop_back();// the terminator
-		return out;
-	}
 
 	auto failure(HRESULT hr) -> std::unexpected<std::string>
 	{
@@ -60,15 +42,15 @@ namespace {
 		options |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
 		options |= r.save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST;
 		dialog->SetOptions(options);
-		dialog->SetTitle(wide(r.title).c_str());
+		dialog->SetTitle(to_wide(r.title).c_str());
 
 		std::vector<std::pair<std::wstring, std::wstring>> texts;
 		for (const auto &f : r.filters) {
 			std::wstring patterns;
 			for (const auto &e : f.extensions) {
-				patterns += (patterns.empty() ? L"*." : L";*.") + wide(e);
+				patterns += (patterns.empty() ? L"*." : L";*.") + to_wide(e);
 			}
-			texts.emplace_back(wide(f.name), std::move(patterns));
+			texts.emplace_back(to_wide(f.name), std::move(patterns));
 		}
 		texts.emplace_back(L"All files", L"*.*");
 		std::vector<COMDLG_FILTERSPEC> specs;
@@ -78,12 +60,12 @@ namespace {
 		}
 		dialog->SetFileTypes(static_cast<UINT>(specs.size()), specs.data());
 		if (r.save && !r.filters.empty() && !r.filters.front().extensions.empty()) {
-			dialog->SetDefaultExtension(wide(r.filters.front().extensions.front()).c_str());
+			dialog->SetDefaultExtension(to_wide(r.filters.front().extensions.front()).c_str());
 		}
 		const auto at = start_of(r.start);
 		if (!at.folder.empty()) {
 			// Its own separators only: the shell refuses "/".
-			const auto folder = std::filesystem::path(wide(at.folder)).make_preferred();
+			const auto folder = std::filesystem::path(to_wide(at.folder)).make_preferred();
 			IShellItem *item = nullptr;
 			if (SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(), nullptr, IID_PPV_ARGS(&item)))) {
 				const com_ptr<IShellItem> owned(item);
@@ -91,7 +73,7 @@ namespace {
 			}
 		}
 		if (r.save && !at.name.empty()) {
-			dialog->SetFileName(wide(at.name).c_str());
+			dialog->SetFileName(to_wide(at.name).c_str());
 		}
 
 		hr = dialog->Show(reinterpret_cast<HWND>(r.owner));
@@ -110,7 +92,7 @@ namespace {
 		if (hr = chosen->GetDisplayName(SIGDN_FILESYSPATH, &path); FAILED(hr)) {
 			return failure(hr);
 		}
-		auto out = utf8(path);
+		auto out = to_utf8(path);
 		CoTaskMemFree(path);
 		return out;
 	}

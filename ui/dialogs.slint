@@ -929,7 +929,7 @@ component ImportDialog inherits VerticalLayout {
             content-height: problem-text.preferred-height;
             problem-text := Text {
                 width: parent.width;
-                text: "Left out:\n" + Browser.import-problems;
+                text: Browser.import-problems;
                 font-size: Theme.text-sm;
                 color: Theme.text;
                 wrap: word-wrap;

@@ -59,6 +59,10 @@ struct ldif_document
 
 // The bytes an "attr:< URL" names; nullopt if they cannot be read.
 using ldif_url_loader = std::function<std::optional<std::string>(std::string_view url)>;
+// The local path of a file:// URL, percent-decoded. None for another scheme,
+// or for a host ("file://server/x", "file:////server/x"): Windows would sign
+// in to it with the user's own account.
+[[nodiscard]] auto file_url_path(std::string_view url) -> std::optional<std::string>;
 
 // Every record that parses; the others in `problems`. Without a loader, URL
 // values are problems.
@@ -85,7 +89,7 @@ inline constexpr std::string_view ldif_version = "version: 1\n";
 // RFC 4180, UTF-8 with a byte order mark: a dn column, then `columns` in
 // order; values of one attribute on separate lines of a cell, binary ones
 // base64. A cell with a comma, quote, line break or leading or trailing
-// space is quoted.
+// space is quoted; one a spreadsheet would run as a formula gets a "'" first.
 [[nodiscard]] auto to_csv(std::span<const ldap::entry> entries, std::span<const std::string> columns) -> std::string;
 // As above with each attribute as a column, in the order first seen.
 [[nodiscard]] auto to_csv(std::span<const ldap::entry> entries) -> std::string;

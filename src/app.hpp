@@ -33,6 +33,13 @@
 
 namespace browser {
 
+// How app::run() runs a job; see there.
+struct job_options
+{
+	bool read = false;
+	std::stop_token stop{};
+};
+
 class app
 {
   public:
@@ -82,11 +89,6 @@ class app
 	// end and holds back the ones after it. `stop`, once requested, skips the
 	// job if it has not started, abandons its requests if it has, and drops
 	// its done(): for work nobody wants any more (another entry selected).
-	struct job_options
-	{
-		bool read = false;
-		std::stop_token stop{};
-	};
 	template<class Work, class Done>
 	void run(const std::shared_ptr<tab> &t, Work work, Done done, job_options options = {});
 	// Runs work(secret store) on the secrets worker, then done(its result)
@@ -419,7 +421,7 @@ class app
 	void open_profile(int index);
 	void delete_profile(int index);
 	void save_profile(
-	  const std::shared_ptr<tab> &t, const std::string &previous, const connect_params &p, std::string name, bool remember);
+	  const std::shared_ptr<tab> &t, const std::string &previous, const connect_params &p, const std::string &name, bool remember);
 	// Saves `p` as `name` in place of the saved connection named `previous`
 	// (a rename), else of the one named `name`, else as a new one; the
 	// password goes to the secret store when remembered and given.

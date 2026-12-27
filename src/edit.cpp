@@ -522,6 +522,45 @@ auto entry_edit::remove_value(std::string_view attribute, std::size_t index) -> 
 	return {};
 }
 
+namespace {
+
+	struct attribute_delta
+	{
+		std::string name{};
+		std::vector<std::string> before{};
+		std::vector<std::string> after{};
+		std::vector<std::string> removed{};
+		std::vector<std::string> added{};
+	};
+
+	// Every attribute of either list, those unchanged included.
+	auto deltas(const std::vector<edit_attribute> &original, const std::vector<edit_attribute> &current)
+	  -> std::vector<attribute_delta>
+	{
+		const auto values_of = [](const std::vector<edit_attribute> &list, std::string_view name) {
+			const auto a =
+			  std::ranges::find_if(list, [name](const edit_attribute &x) { return text::iequals(x.name, name); });
+			return a == list.end() ? std::vector<std::string>{} : non_empty(a->values);
+		};
+		std::vector<attribute_delta> out;
+		for (const auto *list : { &original, &current }) {
+			for (const auto &a : *list) {
+				if (std::ranges::any_of(out, [&a](const auto &d) { return text::iequals(d.name, a.name); })) {
+					continue;
+				}
+				attribute_delta d{ .name = a.name,
+					.before = values_of(original, a.name),
+					.after = values_of(current, a.name) };
+				d.removed = minus(d.before, d.after);
+				d.added = minus(d.after, d.before);
+				out.push_back(std::move(d));
+			}
+		}
+		return out;
+	}
+
+}// namespace
+
 auto entry_edit::changes() const -> std::vector<ldap::modify_change>
 {
 	std::vector<ldap::modify_change> out;
@@ -529,27 +568,7 @@ auto entry_edit::changes() const -> std::vector<ldap::modify_change>
 	if (!classes_added.empty()) {
 		out.push_back(ldap::mod::add("objectClass", classes_added));
 	}
-	std::vector<std::string> names;
-	for (const auto *list : { &original_, &current_ }) {
-		for (const auto &a : *list) {
-			if (std::ranges::none_of(names, [&a](const std::string &n) { return text::iequals(n, a.name); })) {
-				names.push_back(a.name);
-			}
-		}
-	}
-	const auto values_of = [](const std::vector<edit_attribute> &list, const std::string &name) {
-		for (const auto &a : list) {
-			if (text::iequals(a.name, name)) {
-				return non_empty(a.values);
-			}
-		}
-		return std::vector<std::string>{};
-	};
-	for (const auto &name : names) {
-		const auto before = values_of(original_, name);
-		const auto after = values_of(current_, name);
-		const auto removed = minus(before, after);
-		const auto added = minus(after, before);
+	for (const auto &[name, before, after, removed, added] : deltas(original_, current_)) {
 		if (removed.empty() && added.empty()) {
 			continue;
 		}
@@ -584,27 +603,7 @@ auto entry_edit::diff() const -> std::vector<diff_line>
 	for (const auto &c : classes_removed) {
 		out.push_back({ .kind = '-', .attribute = "objectClass", .text = c });
 	}
-	std::vector<std::string> names;
-	for (const auto *list : { &original_, &current_ }) {
-		for (const auto &a : *list) {
-			if (std::ranges::none_of(names, [&a](const std::string &n) { return text::iequals(n, a.name); })) {
-				names.push_back(a.name);
-			}
-		}
-	}
-	const auto values_of = [](const std::vector<edit_attribute> &list, std::string_view name) {
-		for (const auto &a : list) {
-			if (text::iequals(a.name, name)) {
-				return non_empty(a.values);
-			}
-		}
-		return std::vector<std::string>{};
-	};
-	for (const auto &name : names) {
-		const auto before = values_of(original_, name);
-		const auto after = values_of(current_, name);
-		const auto removed = minus(before, after);
-		const auto added = minus(after, before);
+	for (const auto &[name, before, after, removed, added] : deltas(original_, current_)) {
 		if (removed.size() == 1 && added.size() == 1 && before.size() == 1 && after.size() == 1) {
 			out.push_back({ .kind = '~',
 			  .attribute = name,

@@ -767,11 +767,12 @@ void app::reveal(std::string dn)
 	if (!t) {
 		return;
 	}
+	const bool here = same_dn(dn, t->selected);
 	const auto go = [this, dn = std::move(dn)](const std::shared_ptr<tab> &t) {
 		t->reveal_target = dn;
 		continue_reveal(t);
 	};
-	if (same_dn(dn, t->selected)) {
+	if (here) {
 		go(t);
 		return;
 	}
