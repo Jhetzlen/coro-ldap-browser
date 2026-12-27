@@ -127,13 +127,19 @@ if(BROWSER_BUILD_GUI)
     if(WIN32 AND TARGET slint_cpp AND NOT BUILD_SHARED_LIBS)
         target_link_libraries(slint_cpp INTERFACE imm32)
     endif()
+    # A static Slint on Linux: the same for its use of fontconfig.
+    if(UNIX AND NOT APPLE AND TARGET slint_cpp AND NOT BUILD_SHARED_LIBS)
+        pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
+        target_link_libraries(slint_cpp INTERFACE PkgConfig::FONTCONFIG)
+    endif()
     add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_connect.cpp src/app_reconnect.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_info.cpp src/app_compare.cpp src/app_filter.cpp src/app_membership.cpp src/app_account.cpp src/app_demo.cpp src/app_nav.cpp src/app_rights.cpp src/app_table.cpp src/app_reports.cpp src/app_recycle.cpp src/app_bulk.cpp src/app_photo.cpp src/screenshot.cpp src/win_shell.cpp)
     target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
     target_compile_options(coro-ldap-browser PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
     # Icons and fonts inside the executable: Slint's default loads them at run time from
     # their absolute paths in this source tree, which do not exist on another machine.
     set_property(TARGET coro-ldap-browser PROPERTY SLINT_EMBED_RESOURCES embed-files)
-    slint_target_sources(coro-ldap-browser ui/app.slint)
+    # Several C++ files: in one, the generated code takes GCC some 10 minutes and 9 GB.
+    slint_target_sources(coro-ldap-browser ui/app.slint COMPILATION_UNITS 4)
     if(WIN32)
         # UTF-8 process code page: non-ASCII DNs on the command line, non-ASCII file paths.
         target_sources(coro-ldap-browser PRIVATE src/coro-ldap-browser.manifest)
@@ -187,9 +193,10 @@ if(BROWSER_BUILD_TESTS)
     add_test(NAME browser_tests COMMAND browser_tests)
     if(WIN32)
         # Slint turns BUILD_SHARED_LIBS on, so Catch2 may be a DLL: next to the test executable.
+        # None in a static build, as above.
+        set(test_dlls "$<TARGET_RUNTIME_DLLS:browser_tests>")
         add_custom_command(TARGET browser_tests POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_RUNTIME_DLLS:browser_tests> $<TARGET_FILE_DIR:browser_tests>
+            COMMAND "$<IF:$<BOOL:${test_dlls}>,${CMAKE_COMMAND};-E;copy_if_different;${test_dlls};$<TARGET_FILE_DIR:browser_tests>,${CMAKE_COMMAND};-E;true>"
             COMMAND_EXPAND_LISTS)
     endif()
 endif()

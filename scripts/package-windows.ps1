@@ -94,7 +94,8 @@ if (-not $env:VCToolsRedistDir -or -not (Get-Command cl.exe -ErrorAction Silentl
     $envDump = & cmd.exe /d /s /c "`"$vcvars`" >nul 2>&1 && set"
     if ($LASTEXITCODE -ne 0) { throw "vcvars64.bat failed" }
     foreach ($line in $envDump) {
-        if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2]) }
+        # A VCPKG_ROOT given by the caller wins over Visual Studio's own vcpkg.
+        if ($line -match '^([^=]+)=(.*)$' -and -not ($Matches[1] -eq 'VCPKG_ROOT' -and $env:VCPKG_ROOT)) { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2]) }
     }
 }
 if (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = Join-Path $VsInstallDir 'VC/vcpkg' }
@@ -275,6 +276,16 @@ if ($Flavor -eq 'dlls') {
     $bad = Get-Imports $exe | Where-Object { -not (Test-SystemDll $_) -or $_ -match '^api-ms-win-crt-' -or $_ -match $debugCrt }
     if ($bad) { throw "the static executable still imports: $($bad -join ', ')" }
 }
+
+# --- licences of what the package contains ------------------------------------------------
+if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+    throw 'python not found: scripts/third-party-notices.py collects the licence texts the package must carry'
+}
+Write-Step 'Licences of the bundled software'
+$share = Join-Path $vcpkgInstalled "$triplet/share"
+& python (Join-Path $PSScriptRoot 'third-party-notices.py') (Join-Path $stage 'THIRD-PARTY-NOTICES.txt') $BuildDir `
+    "ICU=$share/icu/copyright" "OpenSSL=$share/openssl/copyright"
+if ($LASTEXITCODE -ne 0) { throw 'third-party-notices.py failed' }
 
 # --- Authenticode signing, before the smoke test and the zip -------------------------------
 if ($Sign) {

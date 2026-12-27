@@ -6,3 +6,6 @@ build/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# The Linux package toolchain (scripts/package-linux.sh)
+.pixi/

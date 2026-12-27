@@ -1,0 +1,30 @@
+# The toolchain and libraries of the Linux package (scripts/package-linux.sh), pinned by
+# pixi.lock. conda-forge has GCC 16 with an old glibc sysroot: the package runs on
+# distributions much older than the ones that ship GCC 16.
+[workspace]
+name = "coro-ldap-browser-linux"
+channels = ["conda-forge"]
+platforms = [{ name = "linux-64-glibc228", subdir = "linux-64", glibc = "2.28" }]
+
+[dependencies]
+gxx_linux-64 = "16.2.*"
+sysroot_linux-64 = "2.28.*"
+rust = "1.99.*"
+cmake = ">=3.25,<5"
+ninja = "*"
+pkg-config = "*"
+git = "*"
+python = "3.13.*"
+# Linked, and bundled in the AppImage. OpenSSL 3.5 is the LTS.
+icu = "78.*"
+openssl = "3.5.*"
+libsecret = "*"
+fontconfig = "*"
+# Headers and .pc files the ones above ask for.
+zlib = "*"
+glib = "*"
+freetype = "*"
+expat = "*"
+# Making the AppImage.
+patchelf = "*"
+squashfs-tools = "*"

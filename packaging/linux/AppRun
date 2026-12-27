@@ -1,0 +1,32 @@
+#!/bin/sh
+# Starts the bundled coro-ldap-browser. The bundled libraries are found by the
+# executable's own rpath; only two things depend on the machine:
+here="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+
+# 1. The system's trusted CAs. The bundled OpenSSL has no certificates of its own,
+# and each distribution keeps them somewhere else.
+if [ -z "${SSL_CERT_FILE:-}" ] && [ -z "${SSL_CERT_DIR:-}" ]; then
+	for ca in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt \
+		/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do
+		if [ -r "$ca" ]; then
+			export SSL_CERT_FILE="$ca"
+			break
+		fi
+	done
+fi
+
+# 2. The C++ runtime: the system's when it is at least as new as the bundled one (its
+# graphics drivers may need it), else the bundled one. @GLIBCXX@ is the bundled
+# version's N in GLIBCXX_3.4.N, filled in by scripts/package-linux.sh.
+newest=0
+for lib in /usr/lib/x86_64-linux-gnu/libstdc++.so.6 /usr/lib64/libstdc++.so.6 /usr/lib/libstdc++.so.6; do
+	if [ -r "$lib" ]; then
+		newest="$(grep -ao 'GLIBCXX_3\.4\.[0-9]*' "$lib" | sed 's/.*\.//' | sort -n | tail -n 1)"
+		break
+	fi
+done
+if [ "${newest:-0}" -lt @GLIBCXX@ ]; then
+	export LD_LIBRARY_PATH="$here/usr/lib/cxx${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
+exec "$here/usr/bin/coro-ldap-browser" "$@"
