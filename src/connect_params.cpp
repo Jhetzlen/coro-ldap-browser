@@ -1,6 +1,7 @@
 #include "connect_params.hpp"
 
 #include "cert_store.hpp"
+#include "text.hpp"
 
 #include "jhetz/ldap/dn.hpp"
 #include "jhetz/ldap/url.hpp"
@@ -48,6 +49,35 @@ auto server_url(const connect_params &p) -> std::string
 	}
 	auto u = ldap::url::server(scheme(p.security), p.host, port);
 	return u ? std::string(u->to_string()) : std::string();
+}
+
+auto apply_url(connect_params &p, std::string_view text) -> bool
+{
+	text = text::trim(text);
+	if (!text.contains("://")) {
+		return false;
+	}
+	const auto u = ldap::url::parse(text);
+	if (!u || u->host().empty()) {
+		return false;
+	}
+	switch (u->scheme()) {
+	case ldap::url_scheme::ldap:
+		p.security = p.security == transport::start_tls ? transport::start_tls : transport::plain;
+		break;
+	case ldap::url_scheme::ldaps:
+		p.security = transport::ldaps;
+		break;
+	case ldap::url_scheme::ldapi:
+		p.security = transport::ldapi;
+		break;
+	}
+	p.host = std::string(u->host());
+	p.port = u->port() ? std::to_string(*u->port()) : std::string();
+	if (u->base_dn() && !u->base_dn()->empty()) {
+		p.base_dn = std::string(u->base_dn()->to_string());
+	}
+	return true;
 }
 
 auto connection_options(const connect_params &p) -> ldap::connection_options

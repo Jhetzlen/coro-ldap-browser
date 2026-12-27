@@ -29,6 +29,7 @@ export global Nav {
     callback back();
     callback forward();
     callback bookmark-toggled();
+    callback bookmark-add(string);// from a row's menu
     callback bookmark-opened(string);
     callback bookmark-removed(string);
 
@@ -74,6 +75,13 @@ export component NavKeys inherits FocusScope {
         }
     }
     capture-key-pressed(event) => {
+        // Tab can leave a dialog for what is behind it: nothing there reacts.
+        if Browser.dialog != "" && event.text != Key.Tab && event.text != Key.Backtab {
+            if event.text == Key.Escape && !Browser.dialog-busy && Browser.import-state != 2 {
+                Browser.dialog-closed();
+            }
+            return accept;
+        }
         if event.modifiers.control && !event.modifiers.alt && (event.text == "k" || event.text == "K") {
             Nav.palette-requested();
             return accept;

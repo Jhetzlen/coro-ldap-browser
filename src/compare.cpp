@@ -7,6 +7,7 @@
 #include "jhetz/ldap/matching.hpp"
 
 #include <algorithm>
+#include <format>
 #include <utility>
 
 namespace browser {
@@ -231,6 +232,54 @@ auto subtree_compare::find(compare_side side, std::string_view key) const -> con
 	}
 	const auto &where = side == compare_side::left ? it->second.left : it->second.right;
 	return where ? &*where : nullptr;
+}
+
+auto matching_base(std::string_view base, const std::vector<std::string> &roots) -> std::string
+{
+	if (roots.empty() || std::ranges::any_of(roots, [base](const std::string &r) { return dn_within(base, r); })) {
+		return std::string(base);
+	}
+	return roots.front();
+}
+
+auto compare_report(const subtree_compare &result,
+  const std::vector<compare_row> &rows,
+  const std::array<bool, diff_kinds> &shown) -> std::string
+{
+	std::string out;
+	const auto lines = [&out](char sign, const std::string &name, const std::vector<std::string> &values) {
+		for (const auto &v : values) {
+			out += std::format("  {} {}: {}\n", sign, name, format_value(name, v).text);
+		}
+	};
+	for (const auto &r : rows) {
+		if (!shown[static_cast<std::size_t>(r.kind)]) {
+			continue;
+		}
+		const auto *left = result.find(compare_side::left, r.key);
+		const auto *right = result.find(compare_side::right, r.key);
+		switch (r.kind) {
+		case diff_kind::only_left:
+			out += std::format("Only on the left: {}\n", r.left_dn);
+			break;
+		case diff_kind::only_right:
+			out += std::format("Only on the right: {}\n", r.right_dn);
+			break;
+		case diff_kind::same:
+			out += std::format("Same: {}\n", r.left_dn);
+			break;
+		case diff_kind::different:
+			out += std::format("Different: {}\n", r.left_dn);
+			if (left != nullptr && right != nullptr) {
+				for (const auto &d : compare_attributes(*left, *right)) {
+					lines('-', d.name, d.left);
+					lines('+', d.name, d.right);
+				}
+			}
+			break;
+		}
+	}
+	return out;
 }
 
 }// namespace browser

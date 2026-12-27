@@ -38,6 +38,17 @@ void app::connect_nav_callbacks()
 		save_bookmarks(*t);
 		ui_->global<Browser>().set_toast(pinned ? "Bookmarked" : "Bookmark removed");
 	}));
+	nav.on_bookmark_add(with_browsing([this](const auto &t, const slint::SharedString &text) {
+		const std::string dn = to_string(text);
+		auto &pinned = bookmarks_of(*t);
+		if (std::ranges::any_of(pinned, [&dn](const std::string &b) { return same_dn(b, dn); })) {
+			ui_->global<Browser>().set_toast("Already bookmarked");
+			return;
+		}
+		(void)toggle_bookmark(pinned, dn);
+		save_bookmarks(*t);
+		ui_->global<Browser>().set_toast("Bookmarked");
+	}));
 	nav.on_bookmark_opened(
 	  with_browsing([this](const auto &t, const slint::SharedString &dn) { go_to(t, to_string(dn)); }));
 	nav.on_bookmark_removed(with_browsing([this](const auto &t, const slint::SharedString &dn) {

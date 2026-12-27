@@ -46,10 +46,14 @@ void app::connect_table_callbacks()
 	rt.on_view_toggled(with_active([this](const auto &t) {
 		t->table.table = ui_->global<ResultsTable>().get_view() == 1;
 		t->table.picker_open = false;
+		t->result_cursor = -1;
+		ui_->global<Browser>().set_result_cursor(-1);
 		save_table_settings(*t);
 		push_table(*t);
 	}));
 	rt.on_sort_clicked(with_active([this](const auto &t, int column) {
+		t->result_cursor = -1;
+		ui_->global<Browser>().set_result_cursor(-1);
 		auto &v = t->table;
 		if (v.sort == column) {
 			if (v.ascending) {

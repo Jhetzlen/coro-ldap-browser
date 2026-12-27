@@ -77,6 +77,11 @@ struct connect_params
 // port is not valid.
 [[nodiscard]] auto server_url(const connect_params &p) -> std::string;
 
+// A server's URL pasted where the host goes ("ldaps://dc1.example.com:636/dc=example,dc=com"):
+// its transport, host, port and base DN taken over; false, nothing changed, when `text` is none.
+// ldap:// keeps StartTLS if it was chosen.
+auto apply_url(connect_params &p, std::string_view text) -> bool;
+
 [[nodiscard]] auto connection_options(const connect_params &p) -> ldap::connection_options;
 
 // Inline messages for the connect form, one per field; all empty when it can

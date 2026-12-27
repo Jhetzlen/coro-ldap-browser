@@ -4,7 +4,8 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
 import { Button, Chip, Icon, IconButton, Segmented, TextField } from "widgets.slint";
-import { Browser, Choice } from "state.slint";
+import { Browser, Choice, Clipboard } from "state.slint";
+import { Nav } from "nav.slint";
 import { BulkEdit } from "bulk_edit.slint";
 
 // A column after Name: sort 0 none, 1 ascending, 2 descending.
@@ -40,6 +41,61 @@ export global ResultsTable {
     callback picker-opened();
     callback picker-filter-changed();
     callback column-toggled(string);
+
+    // The keyboard's row, Browser.result-cursor: a place in the list as shown,
+    // so in the table's sorted order there.
+    public pure function count() -> int {
+        root.view == 1 ? root.rows.length : Browser.results.length
+    }
+    public function step(by: int) {
+        if root.count() > 0 {
+            Browser.result-cursor = Math.clamp(Browser.result-cursor + by, 0, root.count() - 1);
+        }
+    }
+    // Opens the entry of the keyboard's row; false when there is none.
+    public function open-cursor() -> bool {
+        if Browser.result-cursor < 0 || Browser.result-cursor >= root.count() {
+            return false;
+        }
+        Browser.select-result(root.view == 1 ? root.rows[Browser.result-cursor].dn : Browser.results[Browser.result-cursor].dn);
+        return true;
+    }
+}
+
+// The right-click menu of a result, in the list and in the table.
+export component ResultMenu inherits ContextMenuArea {
+    in property <string> dn;
+    in property <string> name;
+    Menu {
+        MenuItem {
+            title: "Open";
+            activated => { Browser.select-result(root.dn); }
+        }
+        MenuItem {
+            title: "Show in tree";
+            activated => { Browser.reveal(root.dn); }
+        }
+        MenuItem {
+            title: "Copy DN";
+            activated => { Clipboard.copy(root.dn); }
+        }
+        MenuItem {
+            title: "Copy name";
+            activated => { Clipboard.copy(root.name); }
+        }
+        MenuItem {
+            title: "Add bookmark";
+            activated => { Nav.bookmark-add(root.dn); }
+        }
+        MenuItem {
+            title: "Compare…";
+            activated => { Browser.compare-from(root.dn); }
+        }
+        MenuItem {
+            title: "Export…";
+            activated => { Browser.open-dialog("export", root.dn); }
+        }
+    }
 }
 
 component SortMark inherits Rectangle {
@@ -285,6 +341,7 @@ component ColumnPicker inherits Rectangle {
 }
 
 export component ResultsTableView inherits Rectangle {
+    callback picked();// a row clicked
     property <length> name-width: Math.max(150px, Math.min(220px, root.width * 0.4));
     // At least 120px a column: more than fit scroll sideways (header and rows together).
     property <length> column-width: ResultsTable.columns.length == 0 ? 0px
@@ -320,15 +377,32 @@ export component ResultsTableView inherits Rectangle {
         list := ListView {
             vertical-stretch: 1;
             viewport-width: root.table-width;
-            for row in ResultsTable.rows: Rectangle {
+            property <int> cursor: Browser.result-cursor;
+            changed cursor => {
+                let top = self.cursor * 30px;
+                if self.cursor >= 0 && top < -self.content-y {
+                    self.content-y = -top;
+                } else if self.cursor >= 0 && top + 30px > -self.content-y + self.visible-height {
+                    self.content-y = self.visible-height - top - 30px;
+                }
+            }
+            for row[i] in ResultsTable.rows: Rectangle {
                 property <bool> selected: row.dn == Browser.selected-dn;
-                property <bool> cursor: Browser.result-cursor >= 0 && Browser.result-cursor < Browser.results.length
-                    && Browser.results[Browser.result-cursor].dn == row.dn;
+                property <bool> cursor: i == Browser.result-cursor;
                 height: 30px;
                 border-radius: Theme.radius-sm;
                 background: self.selected ? Theme.accent-soft : self.cursor || area.has-hover ? Theme.hover : transparent;
+                ResultMenu {
+                    z: 1;// above the row's TouchArea, which would take the right click
+                    dn: row.dn;
+                    name: row.title;
+                }
                 area := TouchArea {
-                    clicked => { Browser.select-result(row.dn); }
+                    clicked => {
+                        Browser.result-cursor = i;
+                        root.picked();
+                        Browser.select-result(row.dn);
+                    }
                     double-clicked => { Browser.reveal(row.dn); }
                 }
                 HorizontalLayout {

@@ -4,6 +4,7 @@ import { Theme, Icons } from "theme.slint";
 import { Avatar, Button, Checkbox, Chip, Icon, IconButton, Segmented, TextField } from "widgets.slint";
 import { Browser, ConnectionInfo } from "state.slint";
 import { Nav, HistoryButtons, BookmarksButton } from "nav.slint";
+import { ResultsTable } from "results_table.slint";
 import { SavedSearches, SavedSearchBar } from "saved_searches.slint";
 
 component SecurityBadge inherits Chip {
@@ -349,9 +350,7 @@ export component Header inherits Rectangle {
                 }
                 accepted => {
                     debounce.running = false;
-                    if Browser.left-tab == 1 && Browser.result-cursor >= 0 && Browser.result-cursor < Browser.results.length {
-                        Browser.select-result(Browser.results[Browser.result-cursor].dn);
-                    } else {
+                    if Browser.left-tab != 1 || !ResultsTable.open-cursor() {
                         Browser.run-search(false);
                     }
                 }
@@ -361,12 +360,12 @@ export component Header inherits Rectangle {
                 key-pressed(event) => {
                     if event.text == Key.DownArrow && Browser.results.length > 0 {
                         Browser.left-tab = 1;
-                        Browser.result-cursor = Math.min(Browser.result-cursor + 1, Browser.results.length - 1);
+                        ResultsTable.step(1);
                         return accept;
                     }
                     if event.text == Key.UpArrow && Browser.results.length > 0 {
                         Browser.left-tab = 1;
-                        Browser.result-cursor = Math.max(Browser.result-cursor - 1, 0);
+                        ResultsTable.step(-1);
                         return accept;
                     }
                     reject

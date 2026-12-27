@@ -29,6 +29,31 @@ export component SectionTitle inherits Text {
     color: Theme.text-muted;
 }
 
+// Reached with Tab, pressed with Space or Enter: under a widget's TouchArea,
+// which keeps the clicks. A click does not focus it, so the ring is for the
+// keyboard alone.
+component KeyPress inherits FocusScope {
+    in property <length> radius: Theme.radius-md;
+    callback pressed();
+    focus-on-click: false;
+    key-pressed(event) => {
+        if (event.text == " " || event.text == Key.Return) && !event.modifiers.control && !event.modifiers.alt {
+            root.pressed();
+            return accept;
+        }
+        reject
+    }
+    if root.has-focus: Rectangle {
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 4px;
+        border-radius: root.radius + 2px;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
+}
+
 // kind: "primary", "secondary", "ghost", "danger"
 export component Button inherits Rectangle {
     in property <string> text;
@@ -56,6 +81,14 @@ export component Button inherits Rectangle {
     drop-shadow-offset-y: 1px;
     drop-shadow-color: Theme.accent.with-alpha(0.25);
     animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.text != "" ? root.text : root.tooltip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    KeyPress {
+        enabled: root.enabled;
+        pressed => { root.clicked(); }
+    }
     area := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
@@ -98,6 +131,15 @@ export component IconButton inherits Rectangle {
     opacity: root.enabled ? 1 : 0.4;
     background: area.pressed ? Theme.pressed : area.has-hover || active ? Theme.hover : transparent;
     animate background { duration: 100ms; }
+    accessible-role: button;
+    accessible-label: root.tooltip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    KeyPress {
+        radius: Theme.radius-sm;
+        enabled: root.enabled;
+        pressed => { root.clicked(); }
+    }
     area := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? pointer : default;
@@ -220,6 +262,7 @@ export component TextField inherits Rectangle {
                 color: Theme.text;
                 selection-background-color: Theme.accent-soft;
                 selection-foreground-color: Theme.text;
+                accessible-label: root.placeholder;
                 input-type: root.password && !root.revealed ? InputType.password : InputType.text;
                 accepted => { root.accepted(); }
                 edited => { root.edited(); }
@@ -292,15 +335,30 @@ export component Checkbox inherits Rectangle {
     height: 24px;
     min-width: row.preferred-width;
     opacity: enabled ? 1 : 0.5;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.toggle(); }
+    function toggle() {
+        if !root.enabled {
+            return;
+        }
+        if !root.controlled {
+            root.checked = !root.checked;
+        }
+        root.toggled();
+    }
+    KeyPress {
+        radius: Theme.radius-sm;
+        enabled: root.enabled;
+        pressed => { root.toggle(); }
+    }
     area := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => {
-            if !root.controlled {
-                root.checked = !root.checked;
-            }
-            root.toggled();
-        }
+        clicked => { root.toggle(); }
     }
     row := HorizontalLayout {
         spacing: 8px;
@@ -347,6 +405,43 @@ export component Segmented inherits Rectangle {
     background: Theme.sunken;
     border-width: 1px;
     border-color: Theme.border;
+    function pick(i: int) {
+        if i < 0 || i >= root.options.length {
+            return;
+        }
+        if !root.controlled {
+            root.current = i;
+        }
+        root.changed(i);
+    }
+    accessible-role: tab-list;
+    // Tab reaches the whole; the arrow keys go through its options.
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.modifiers.control || event.modifiers.alt {
+                return reject;
+            }
+            if event.text == Key.LeftArrow {
+                root.pick(root.current - 1);
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                root.pick(root.current + 1);
+                return accept;
+            }
+            reject
+        }
+    }
+    if keys.has-focus: Rectangle {
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 4px;
+        border-radius: root.border-radius + 2px;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
     row := HorizontalLayout {
         padding: 3px;
         spacing: 2px;
@@ -359,14 +454,14 @@ export component Segmented inherits Rectangle {
             drop-shadow-offset-y: 1px;
             drop-shadow-color: #0000001f;
             animate background { duration: 120ms; }
+            accessible-role: tab;
+            accessible-label: option;
+            accessible-item-selectable: true;
+            accessible-item-selected: i == root.current;
+            accessible-action-default => { root.pick(i); }
             touch := TouchArea {
                 mouse-cursor: pointer;
-                clicked => {
-                    if !root.controlled {
-                        root.current = i;
-                    }
-                    root.changed(i);
-                }
+                clicked => { root.pick(i); }
             }
             label := Text {
                 text: option;
@@ -535,6 +630,15 @@ export component ToggleChip inherits Rectangle {
     border-width: 1px;
     border-color: shown ? tint.with-alpha(0.35) : Theme.border-strong;
     animate background { duration: 120ms; }
+    accessible-role: checkbox;
+    accessible-label: root.label + " " + root.count;
+    accessible-checkable: true;
+    accessible-checked: root.shown;
+    accessible-action-default => { root.toggled(); }
+    KeyPress {
+        radius: 12px;
+        pressed => { root.toggled(); }
+    }
     area := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.toggled(); }
@@ -648,9 +752,23 @@ export component Dropdown inherits Rectangle {
     background: Theme.surface;
     border-width: 1px;
     border-color: invalid ? Theme.danger : area.has-hover ? Theme.border-strong.darker(0.05) : Theme.border-strong;
+    property <int> cursor: -1;// the popup's row under the keyboard
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.label;
+    accessible-action-default => { popup.show(); }
+    KeyPress {
+        pressed => {
+            root.cursor = -1;
+            popup.show();
+        }
+    }
     area := TouchArea {
         mouse-cursor: pointer;
-        clicked => { popup.show(); }
+        clicked => {
+            root.cursor = -1;
+            popup.show();
+        }
     }
     HorizontalLayout {
         padding-left: 11px;
@@ -686,6 +804,30 @@ export component Dropdown inherits Rectangle {
         y: root.height + 4px;
         width: root.width;
         close-policy: close-on-click-outside;
+        popup-keys := FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.DownArrow {
+                    root.cursor = Math.min(root.cursor + 1, root.items.length - 1);
+                    return accept;
+                }
+                if event.text == Key.UpArrow {
+                    root.cursor = Math.max(root.cursor - 1, 0);
+                    return accept;
+                }
+                if event.text == Key.Escape {
+                    popup.close();
+                    return accept;
+                }
+                if event.text == Key.Return && root.cursor >= 0 && root.cursor < root.items.length {
+                    if root.items[root.cursor].enabled {
+                        root.picked(root.items[root.cursor].key);
+                        popup.close();
+                    }
+                    return accept;
+                }
+                reject
+            }
         Rectangle {
             border-radius: Theme.radius-md;
             background: Theme.surface;
@@ -702,10 +844,10 @@ export component Dropdown inherits Rectangle {
                     list := VerticalLayout {
                         width: scroll.visible-width;
                         spacing: 1px;
-                        for c in root.items: Rectangle {
+                        for c[i] in root.items: Rectangle {
                             height: c.detail != "" ? 42px : 30px;
                             border-radius: Theme.radius-sm;
-                            background: c.key == root.selected ? Theme.accent-soft : item-area.has-hover && c.enabled ? Theme.hover : transparent;
+                            background: c.key == root.selected ? Theme.accent-soft : (item-area.has-hover || i == root.cursor) && c.enabled ? Theme.hover : transparent;
                             item-area := TouchArea {
                                 mouse-cursor: c.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
                                 clicked => {
@@ -739,6 +881,7 @@ export component Dropdown inherits Rectangle {
                     }
                 }
             }
+        }
         }
     }
 }

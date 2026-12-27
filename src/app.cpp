@@ -1080,6 +1080,9 @@ auto app::close_requested() -> slint::CloseRequestResponse
 		});
 		return slint::CloseRequestResponse::KeepWindowShown;
 	}
+	if (closing_) {
+		closing_();
+	}
 	return slint::CloseRequestResponse::HideWindow;
 }
 

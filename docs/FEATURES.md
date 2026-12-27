@@ -13,10 +13,21 @@ For a quick overview, see the [README](../README.md).
   credentials), SASL SCRAM-SHA-256, and SASL GSSAPI when coro-ldap is built with
   `JHETZ_LDAP_WITH_GSSAPI`. TLS: verify or not, CA file, client certificate and key.
   The form shows only the fields that apply and checks them inline; a password on
-  plain `ldap://` needs the explicit "Allow cleartext password" opt-in.
+  plain `ldap://` needs the explicit "Allow cleartext password" opt-in. A new connection
+  starts with LDAPS and a password; a server's URL pasted as the host fills in the
+  encryption, port and base DN. *Test connection* signs in without opening or saving
+  anything, and lists the server's base DNs to pick from.
 - **Saved connections** in `~/.config/coro-ldap-browser/profiles.conf` (no password).
   "Remember the password" puts it in the system keyring (Secret Service on Linux,
   Credential Manager on Windows); without one, it is not saved anywhere.
+- **The window** comes back as it was closed: size, maximized or not, the split between
+  the tree and the entry, and the theme once toggled (`window.conf`, beside the saved
+  connections).
+- **By the keyboard**: Tab goes through the buttons, checkboxes and lists, with a ring
+  around the one reached; Space or Enter presses it, ←→ change a row of options. They
+  carry their names for screen readers. While a dialog is open, nothing behind it reacts.
+- **Right-click** menus on tree nodes, results, attribute values and group members: open,
+  show in the tree, copy the DN, name or value, bookmark, compare, export.
 - **Connections side by side**: each has its own session; all of them share one
   I/O thread, where their calls are coroutines, so a slow server never holds up
   another one or the window. Closing one (its × in the sidebar) disconnects it;
@@ -39,7 +50,8 @@ For a quick overview, see the [README](../README.md).
   200 entries a page and 10 s ("Showing the first N results — refine your search"),
   "Load more results" for the next page (Simple Paged Results).
   Results show the attribute that matched and the value with the match highlighted
-  (ICU case folding); ↑↓ move, Enter or a click opens, double-click shows it in the tree.
+  (ICU case folding); ↑↓ (from the search box or the results) and Page Up / Down move in
+  the order shown, the table's sort included, Enter or a click opens, double-click shows it in the tree.
   **Filter tree** (a toggle by the search box, on by default): while a search is shown,
   the Directory tab holds only the results, highlighted, and the path from their root
   down to each, expanded; "Load more results" adds the next page there too. It is built
@@ -241,15 +253,20 @@ For a quick overview, see the [README](../README.md).
   Directory or AD LDS by capability, Samba AD by its vendorName, OpenLDAP, 389 Directory
   Server), which the rest of the browser also goes by (anr search, DirSync, passwords).
 - **Compare** (header, "Compare", or right-click a tree node): an entry, a level or a
-  subtree of this connection against another open one (prod vs staging) or the same one.
+  subtree of this connection against another open one (prod vs staging; picked when there is one) or the same one.
   Entries are matched by their DN below each side's base and values by their equality
   rule (LDAPprep case folding, DNs normalized); attributes can be ignored. Different,
   only-left, only-right and same entries as filters, each with its attributes side by
   side (− left, + right) and "Show" to open it in its tree. Both sides are read in pages
-  of 500, up to 10 000 entries each, with a note when the cap cut the compare short.
+  of 500, up to 10 000 entries each, with a note when the cap cut the compare short. *Copy as text* copies the entries listed
+  with their differing values.
 - **Errors** in a dismissible banner, one sentence ("Invalid credentials: check the
   bind DN and password") with the library's full message behind "Details".
 - Full UTF-8 in DNs, values and filters.
+- **Bulk edit** (above the results): set or clear an attribute (names suggested from the
+  schema), add to or remove from a group (searched by name), enable or disable Active
+  Directory and AD LDS accounts, for the results chosen or the whole search. Each entry's
+  before and after is shown first, exportable as LDIF; Cancel stops between requests.
 - **History and undo**: every write (edits, bulk edits, imports, memberships, account
   changes, renames, moves, creations, deletes) is recorded per server in
   `~/.config/coro-ldap-browser/history/` (mode 0600; `%APPDATA%` on Windows), with the

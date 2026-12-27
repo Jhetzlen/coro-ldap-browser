@@ -11,7 +11,7 @@ import { MemberRemove, MembershipBar } from "membership.slint";
 import { Account, AccountChips, AccountActions } from "account.slint";
 import { Nav, StarButton } from "nav.slint";
 import { Rights, RightsBadge, RightsRefusal } from "rights.slint";
-import { ResultsTable, ResultsTableView, ResultsToolbar } from "results_table.slint";
+import { ResultMenu, ResultsTable, ResultsTableView, ResultsToolbar } from "results_table.slint";
 import { ReportsPage } from "reports.slint";
 import { DeletedPage } from "recycle_bin.slint";
 import { HistoryPage } from "history.slint";
@@ -96,6 +96,7 @@ component TreeItem inherits Rectangle {
     }
     if !root.node.more: Rectangle {
         ContextMenuArea {
+            z: 1;// above the row's TouchArea, which would take the right click
             Menu {
                 MenuItem {
                     title: "New entry here…";
@@ -108,6 +109,14 @@ component TreeItem inherits Rectangle {
                 MenuItem {
                     title: "Copy DN";
                     activated => { Clipboard.copy(root.node.dn); }
+                }
+                MenuItem {
+                    title: "Add bookmark";
+                    activated => { Nav.bookmark-add(root.node.dn); }
+                }
+                MenuItem {
+                    title: "Refresh";
+                    activated => { Browser.refresh(); }
                 }
                 MenuItem {
                     title: "Rename…";
@@ -188,13 +197,22 @@ component ResultItem inherits Rectangle {
     in property <ResultRow> item;
     in property <bool> selected;
     in property <bool> cursor;
+    callback picked();
     height: 66px;
     border-radius: Theme.radius-sm;
     background: selected ? Theme.accent-soft : cursor || area.has-hover ? Theme.hover : transparent;
     border-width: cursor ? 1px : 0px;
     border-color: Theme.accent.with-alpha(0.5);
+    ResultMenu {
+        z: 1;// above the row's TouchArea, which would take the right click
+        dn: root.item.dn;
+        name: root.item.title;
+    }
     area := TouchArea {
-        clicked => { Browser.select-result(root.item.dn); }
+        clicked => {
+            root.picked();
+            Browser.select-result(root.item.dn);
+        }
         double-clicked => { Browser.reveal(root.item.dn); }
         pointer-event(event) => { Nav.pointer(event); }
     }
@@ -364,26 +382,69 @@ component NavigatorPane inherits Card {
                 hint: Browser.tree-filtered ? "Nothing in the tree matches the search. Turn \"Filter tree\" off to see it all." : "This server shows nothing here.";
             }
         }
-        if Browser.left-tab == 1: Rectangle {
+        // The arrow keys go through the results, Enter opens one.
+        if Browser.left-tab == 1: result-keys := FocusScope {
             vertical-stretch: 1;
+            key-pressed(event) => {
+                if event.text == Key.UpArrow {
+                    ResultsTable.step(-1);
+                    return accept;
+                }
+                if event.text == Key.DownArrow {
+                    ResultsTable.step(1);
+                    return accept;
+                }
+                if event.text == Key.PageUp {
+                    ResultsTable.step(-10);
+                    return accept;
+                }
+                if event.text == Key.PageDown {
+                    ResultsTable.step(10);
+                    return accept;
+                }
+                if event.text == Key.Return && ResultsTable.open-cursor() {
+                    return accept;
+                }
+                reject
+            }
             VerticalLayout {
                 spacing: 6px;
                 if Browser.searched || ResultsTable.report != "": ResultsToolbar {
                     narrow: root.width < 400px;
                 }
-                if Browser.search-note != "": Chip {
-                    text: Browser.search-note;
-                    tint: Theme.warning;
-                    fill: Theme.warning-soft;
-                    has-icon: true;
-                    icon: Icons.info;
+                if Browser.search-note != "": Rectangle {
+                    min-width: 0px;
+                    height: 22px;
+                    clip: true;
+                    Chip {
+                        x: 0px;
+                        text: Browser.search-note;
+                        tint: Theme.warning;
+                        fill: Theme.warning-soft;
+                        has-icon: true;
+                        icon: Icons.info;
+                    }
                 }
                 if ResultsTable.view == 1 && Browser.results.length > 0: ResultsTableView {
                     vertical-stretch: 1;
+                    picked => { result-keys.focus(); }
                 }
                 if ResultsTable.view == 0 || Browser.results.length == 0: ListView {
+                    property <int> cursor: Browser.result-cursor;
+                    changed cursor => {
+                        let top = self.cursor * 66px;
+                        if self.cursor >= 0 && top < -self.content-y {
+                            self.content-y = -top;
+                        } else if self.cursor >= 0 && top + 66px > -self.content-y + self.visible-height {
+                            self.content-y = self.visible-height - top - 66px;
+                        }
+                    }
                     for row[i] in Browser.results: ResultItem {
                         item: row;
+                        picked => {
+                            Browser.result-cursor = i;
+                            result-keys.focus();
+                        }
                         selected: row.dn == Browser.selected-dn;
                         cursor: i == Browser.result-cursor;
                     }
@@ -452,6 +513,28 @@ component AttributeItem inherits Rectangle {
     height: item.header ? 40px : 30px;
     background: !item.header && (selected || area.has-hover) ? Theme.hover : transparent;
     border-radius: Theme.radius-sm;
+    if !root.item.header: ContextMenuArea {
+        z: 1;// above the row's TouchArea, which would take the right click
+        Menu {
+            MenuItem {
+                title: root.item.binary ? "Copy value (base64)" : "Copy value";
+                activated => { Clipboard.copy(root.item.full); }
+            }
+            MenuItem {
+                title: "Copy as " + root.item.name + (root.item.binary ? ":: value" : ": value");
+                activated => { Clipboard.copy(root.item.name + (root.item.binary ? ":: " : ": ") + root.item.full); }
+            }
+            MenuItem {
+                title: "Copy attribute name";
+                activated => { Clipboard.copy(root.item.name); }
+            }
+            MenuItem {
+                title: "Open the entry it names";
+                enabled: root.item.link != "";
+                activated => { Browser.open-dn(root.item.link); }
+            }
+        }
+    }
     area := TouchArea {
         mouse-cursor: root.item.header && root.item.name != "Operational" ? MouseCursor.default : MouseCursor.pointer;
         pointer-event(event) => { Nav.pointer(event); }
@@ -570,6 +653,31 @@ component GroupItem inherits Rectangle {
     height: 48px;
     border-radius: Theme.radius-sm;
     background: selected ? Theme.accent-soft : area.has-hover && root.item.dn != "" ? Theme.hover : transparent;
+    if root.item.dn != "": ContextMenuArea {
+        z: 1;// above the row's TouchArea, which would take the right click
+        Menu {
+            MenuItem {
+                title: "Open";
+                activated => { Browser.open-dn(root.item.dn); }
+            }
+            MenuItem {
+                title: "Show in tree";
+                activated => { Browser.reveal(root.item.dn); }
+            }
+            MenuItem {
+                title: "Copy DN";
+                activated => { Clipboard.copy(root.item.dn); }
+            }
+            MenuItem {
+                title: "Copy name";
+                activated => { Clipboard.copy(root.item.title); }
+            }
+            MenuItem {
+                title: "Add bookmark";
+                activated => { Nav.bookmark-add(root.item.dn); }
+            }
+        }
+    }
     area := TouchArea {
         mouse-cursor: root.item.dn != "" ? MouseCursor.pointer : MouseCursor.default;
         pointer-event(event) => { Nav.pointer(event); }
@@ -651,8 +759,16 @@ component GroupItem inherits Rectangle {
 }
 
 component EntryCard inherits Card {
-    // A narrow window: edit mode's actions as icons.
-    in property <bool> narrow;
+    in property <bool> narrow;// a narrow window
+    // Little room, in a narrow window or beside the results table: buttons as
+    // icons. Set here, not bound: it would loop through the minimum width.
+    property <bool> tight;
+    function fit() {
+        self.tight = root.narrow || root.width < 600px;
+    }
+    init => { root.fit(); }
+    changed width => { root.fit(); }
+    changed narrow => { root.fit(); }
     property <int> value-index: -1;
     // The value panel shows a row by its index: closed when the rows change
     // under it (another entry, a section folded or opened, another view).
@@ -776,20 +892,20 @@ component EntryCard inherits Card {
             }
             if !Browser.editing && !Browser.entry-deleted: Button {
                 y: 0px;
-                text: root.narrow ? "" : "Show in tree";
+                text: root.tight ? "" : "Show in tree";
                 kind: "secondary";
                 has-icon: true;
                 icon: Icons.network;
-                tooltip: root.narrow ? "Show in tree" : "";
+                tooltip: root.tight ? "Show in tree" : "";
                 clicked => { Browser.reveal(Browser.selected-dn); }
             }
             if !Browser.editing && Browser.can-act: Button {
                 y: 0px;
-                text: "Edit";
+                text: root.tight ? "" : "Edit";
                 kind: "primary";
                 has-icon: true;
                 icon: Icons.pencil;
-                tooltip: "Ctrl+E";
+                tooltip: "Edit (Ctrl+E)";
                 enabled: !Browser.entry-loading;
                 clicked => { Browser.edit-toggled(); }
             }
@@ -830,12 +946,12 @@ component EntryCard inherits Card {
             }
         }
         if Browser.can-act: EditActions {
-            icon-only: root.narrow;
+            icon-only: root.tight;
         }
         if Browser.can-act && Browser.has-password && Browser.password-refused != "": PasswordRefusal { }
         if Browser.can-act && (Rights.delete-refused != "" || Rights.rename-refused != ""): RightsRefusal { }
         if Browser.can-act && Account.applies && Account.has-actions && !Browser.entry-deleted: AccountActions {
-            narrow: root.narrow;
+            narrow: root.tight;
         }
         Rectangle {
             height: 1px;
@@ -1076,7 +1192,16 @@ component EntryCard inherits Card {
 export component BrowsePage inherits Rectangle {
     in property <bool> compact;
     in property <bool> narrow;
-    property <length> tree-width: 340px;
+    // The split is kept between starts; a smaller window gives it less.
+    property <length> table-width: 620px;// the results table's, less in a small window
+    function fit-split() {
+        root.table-width = Math.clamp(root.width - 480px, 340px, 620px);
+        if root.width > 700px && Browser.tree-width > root.width - 420px {
+            Browser.tree-width = root.width - 420px;
+        }
+    }
+    init => { root.fit-split(); }
+    changed width => { root.fit-split(); }
     background: Theme.background;
     VerticalLayout {
         Header {
@@ -1121,10 +1246,10 @@ export component BrowsePage inherits Rectangle {
             padding-top: 14px;
             NavigatorPane {
                 // Narrow windows: at most 260px, so the entry keeps its room.
-                width: root.narrow ? Math.min(root.tree-width, 260px)
-                    : Browser.left-tab == 2 ? Math.max(root.tree-width, 480px)
-                    : Browser.left-tab == 1 && ResultsTable.view == 1 ? Math.max(root.tree-width, 620px)
-                    : root.tree-width;
+                width: root.narrow ? Math.min(Browser.tree-width, 260px)
+                    : Browser.left-tab == 2 ? Math.max(Browser.tree-width, 480px)
+                    : Browser.left-tab == 1 && ResultsTable.view == 1 ? Math.max(Browser.tree-width, root.table-width)
+                    : Browser.tree-width;
             }
             // Splitter
             Rectangle {
@@ -1138,7 +1263,7 @@ export component BrowsePage inherits Rectangle {
                 splitter := TouchArea {
                     mouse-cursor: col-resize;
                     moved => {
-                        root.tree-width = Math.clamp(root.tree-width + self.mouse-x - self.pressed-x, 240px, root.width - 420px);
+                        Browser.tree-width = Math.clamp(Browser.tree-width + self.mouse-x - self.pressed-x, 240px, root.width - 420px);
                     }
                 }
             }

@@ -252,6 +252,30 @@ namespace {
 				a.fill_form(o.params, o.name);
 			} };
 		}
+		const auto press = [&a](std::string_view text) {
+			a.window()->window().dispatch_key_press_event(slint::SharedString(text));
+			a.window()->window().dispatch_key_release_event(slint::SharedString(text));
+		};
+		constexpr std::string_view tab_key = "\t";
+		constexpr std::string_view enter_key = "\n";
+		constexpr std::string_view down_key = "\uF701";
+		if (o.scene == "form-test") {
+			// The form filled in, then "Test connection".
+			return { [&a, &o] {
+						a.new_connection();
+						a.fill_form(o.params, o.name);
+					},
+				[&a] { a.window()->global<Browser>().invoke_form_test(); } };
+		}
+		if (o.scene == "form-keys") {
+			// The new-connection form by the keyboard: Tab to the first button after
+			// the sidebar's, the ring shown; what each Tab reaches is drawn in turn.
+			std::vector<step> tabs{ [&a] { a.new_connection(); } };
+			for (int i = 0; i < o.tabs; ++i) {
+				tabs.emplace_back([press, tab_key] { press(tab_key); });
+			}
+			return tabs;
+		}
 		std::vector<step> steps{
 			[&a, &o] {
 				a.fill_form(o.params, o.name);
@@ -327,6 +351,71 @@ namespace {
 					saved.invoke_confirmed();
 				}
 			});
+		}
+		if (o.scene == "results-keys") {
+			// The table sorted by its first column, the search box focused, Down
+			// twice and Enter: the second row as sorted is opened.
+			steps.emplace_back([&a, &o] {
+				a.set_search_text(o.search);
+				a.search();
+			});
+			steps.emplace_back([&a] {
+				const auto &table = a.window()->global<ResultsTable>();
+				table.set_view(1);
+				table.invoke_view_toggled();
+				table.invoke_sort_clicked(-1);
+				table.invoke_sort_clicked(-1);// descending
+				const auto &nav = a.window()->global<Nav>();
+				nav.set_search_serial(nav.get_search_serial() + 1);
+			});
+			steps.emplace_back([press, down_key] {
+				press(down_key);
+				press(down_key);
+			});
+			steps.emplace_back([&a, press, enter_key] {
+				press(enter_key);
+				const auto rows = a.window()->global<ResultsTable>().get_rows();
+				std::cerr << "second row: " << std::string_view(rows->row_data(1)->dn) << '\n';
+			});
+			steps.emplace_back([&a] {
+				std::cerr << "opened: " << std::string_view(a.window()->global<Browser>().get_selected_dn()) << '\n';
+			});
+		}
+		if (o.scene == "bulk-group" || o.scene == "bulk-attribute") {
+			// The bulk edit of a search's results: a group looked up by name, or
+			// an attribute's name begun (--select).
+			steps.front() = [&a, &o] {
+				a.fill_form(o.params, o.name);
+				a.submit();
+			};
+			steps.back() = [&a] { a.set_search_text("martin"); a.search(); };
+			steps.emplace_back([&a] { a.window()->global<BulkEdit>().invoke_opened(); });
+			steps.emplace_back([&a, &o] {
+				const auto &bulk = a.window()->global<BulkEdit>();
+				if (o.scene == "bulk-group") {
+					bulk.set_op(2);
+					bulk.set_group(slint::SharedString(o.search));
+					bulk.invoke_group_edited();
+				} else {
+					bulk.set_attribute(slint::SharedString(o.search));
+					bulk.invoke_attribute_edited();
+				}
+			});
+		}
+		if (o.scene == "compare") {
+			// A second connection open: the compare page picks it, then compares.
+			steps.emplace_back([&a, &o] {
+				a.new_connection();
+				a.fill_form(o.params, "Second");
+				a.submit();
+			});
+			steps.emplace_back([&a, browser] {
+				a.activate(0);
+				browser().set_view(3);
+				browser().invoke_view_changed();
+				std::cerr << "right: " << browser().get_compare_right() << '\n';
+			});
+			steps.emplace_back([browser] { browser().invoke_compare_start(); });
 		}
 		if (o.scene == "reports" || o.scene == "report") {
 			// The Reports page; "report": then the one whose title has --search, with its default days.
@@ -596,7 +685,7 @@ auto run_scene(browser::app &a, const scene_options &o) -> int
 		if (!a.idle() || std::chrono::steady_clock::now() < scene_resume_at) {
 			return;
 		}
-		if (o.scene == "attribute-added") {
+		if (o.scene == "attribute-added" || o.scene.ends_with("-keys")) {
 			// Drawn as it goes, as on a screen: a list scrolls only once laid out.
 			(void)the_window->render();
 		}

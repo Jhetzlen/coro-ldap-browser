@@ -8,6 +8,7 @@
 
 #include "jhetz/ldap/entry.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -120,5 +121,15 @@ class subtree_compare
 	std::size_t right_count_ = 0;
 	std::map<std::string, slot, std::less<>> by_key_{};
 };
+
+// The base to compare `base` with on a server holding `roots`: the same DN
+// when one of them holds it, else the first.
+[[nodiscard]] auto matching_base(std::string_view base, const std::vector<std::string> &roots) -> std::string;
+
+// The entries of the kinds in `shown`, each with its differing attributes'
+// values ("- " only on the left, "+ " only on the right), as text to paste.
+[[nodiscard]] auto compare_report(const subtree_compare &result,
+  const std::vector<compare_row> &rows,
+  const std::array<bool, diff_kinds> &shown) -> std::string;
 
 }// namespace browser

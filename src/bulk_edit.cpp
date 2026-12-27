@@ -212,10 +212,10 @@ auto bulk_input_error(const bulk_request &r) -> std::string
 	case bulk_op::add_to_group:
 	case bulk_op::remove_from_group:
 		if (text::trim(r.group).empty()) {
-			return "Type the group's DN";
+			return "Pick a group: type part of its name";
 		}
 		if (!ldap::dn::parse(text::trim(r.group))) {
-			return "Not a DN: the group's distinguished name, e.g. cn=Admins,ou=Groups,dc=example,dc=com";
+			return "Pick the group from the list, or type its full DN";
 		}
 		return {};
 	case bulk_op::enable:

@@ -133,6 +133,32 @@ TEST_CASE("a subtree compare lists entries only on one side or different, parent
 	CHECK(c.find(compare_side::right, rows[2].key) != nullptr);
 }
 
+TEST_CASE("the differences as text, of the kinds shown")
+{
+	subtree_compare c;
+	(void)c.add(compare_side::left,
+	  { compared(entry("ou=p,dc=l", {}), "ou=p,dc=l"),
+		compared(entry("cn=a,ou=p,dc=l", {}), "ou=p,dc=l"),
+		compared(entry("cn=b,ou=p,dc=l", { { "description", { "old" } } }), "ou=p,dc=l") });
+	(void)c.add(compare_side::right,
+	  { compared(entry("ou=p,dc=r", {}), "ou=p,dc=r"),
+		compared(entry("cn=b,ou=p,dc=r", { { "description", { "new" } } }), "ou=p,dc=r") });
+	const auto rows = c.rows();
+	CHECK(compare_report(c, rows, { true, true, true, false })
+		  == "Only on the left: cn=a,ou=p,dc=l\n"
+			 "Different: cn=b,ou=p,dc=l\n"
+			 "  - description: old\n"
+			 "  + description: new\n");
+	CHECK(compare_report(c, rows, { false, false, false, true }) == "Same: ou=p,dc=l\n");
+}
+
+TEST_CASE("the other side starts at the same DN when that server holds it")
+{
+	CHECK(matching_base("ou=p,dc=a", { "dc=b", "dc=a" }) == "ou=p,dc=a");
+	CHECK(matching_base("ou=p,dc=a", { "dc=b" }) == "dc=b");
+	CHECK(matching_base("ou=p,dc=a", {}) == "ou=p,dc=a");
+}
+
 TEST_CASE("session pages a subtree for a compare")
 {
 	connect_params p{ .host = env("BROWSER_TEST_HOST"),

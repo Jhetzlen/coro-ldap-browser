@@ -1,6 +1,7 @@
 #include "connect_params.hpp"
 #include "profiles.hpp"
 #include "secret_store.hpp"
+#include "window_settings.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -182,4 +183,61 @@ TEST_CASE("a new connection never takes the name of another saved one")
 	other.host = "ldap2.example.org";
 	CHECK(free_name(saved, "Corp", other) == "Corp (3)");
 	CHECK(free_name(saved, "Lab", other) == "Lab");
+}
+
+TEST_CASE("a server's URL pasted as the host fills in the form")
+{
+	connect_params p{ .security = transport::ldaps };
+	CHECK_FALSE(apply_url(p, "ldap.example.org"));
+	CHECK_FALSE(apply_url(p, "https://ldap.example.org"));
+	CHECK(p.host.empty());
+
+	CHECK(apply_url(p, " ldap://dc1.example.com:3389/dc=example,dc=com "));
+	CHECK(p.security == transport::plain);
+	CHECK(p.host == "dc1.example.com");
+	CHECK(p.port == "3389");
+	CHECK(p.base_dn == "dc=example,dc=com");
+
+	// No port, no base: the default port, the base kept.
+	CHECK(apply_url(p, "ldaps://dc2.example.com"));
+	CHECK(p.security == transport::ldaps);
+	CHECK(p.port.empty());
+	CHECK(p.base_dn == "dc=example,dc=com");
+
+	p.security = transport::start_tls;
+	CHECK(apply_url(p, "ldap://dc2.example.com"));
+	CHECK(p.security == transport::start_tls);
+
+	CHECK(apply_url(p, "ldapi://%2Frun%2Fslapd%2Fldapi"));
+	CHECK(p.security == transport::ldapi);
+	CHECK(p.host == "/run/slapd/ldapi");
+}
+
+TEST_CASE("the window's settings are kept in a file, unreasonable ones left out")
+{
+	const auto dir = std::filesystem::temp_directory_path() / "coro-ldap-browser-window-test";
+	std::filesystem::remove_all(dir);
+	const auto file = window_settings_path(dir / "profiles.conf");
+	CHECK(file == dir / "window.conf");
+
+	const auto none = load_window_settings(file);
+	CHECK_FALSE(none.width);
+	CHECK_FALSE(none.dark);
+
+	CHECK(save_window_settings(
+	  file, { .width = 1500, .height = 900, .tree_width = 420, .maximized = true, .dark = true }));
+	const auto back = load_window_settings(file);
+	CHECK(back.width == 1500);
+	CHECK(back.height == 900);
+	CHECK(back.tree_width == 420);
+	CHECK(back.maximized);
+	CHECK(back.dark == true);
+
+	std::ofstream(file) << "width=12\nheight=many\ntree_width=99999\ntheme=pink\n";
+	const auto odd = load_window_settings(file);
+	CHECK_FALSE(odd.width);
+	CHECK_FALSE(odd.height);
+	CHECK_FALSE(odd.tree_width);
+	CHECK_FALSE(odd.dark);
+	std::filesystem::remove_all(dir);
 }

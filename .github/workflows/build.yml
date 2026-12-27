@@ -46,16 +46,18 @@ jobs:
           locked: true
           # The licence texts are in the package cache, which a cached environment lacks.
           cache: false
-      # Slint's Rust dependencies. Not for a release, which is built from scratch.
+      # Slint's Rust dependencies, as downloaded: unpacked sources come back from the cache
+      # incomplete, and cargo does not notice. Not for a release, which is built from scratch.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref_type != 'tag'
         id: rust-cache
         with:
           path: |
-            ~/.cargo/registry
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
             build/pkg-linux/cargo
-          key: rust-linux-${{ hashFiles('CMakeLists.txt', 'packaging/linux/**') }}
-          restore-keys: rust-linux-
+          key: rust2-linux-${{ hashFiles('CMakeLists.txt', 'packaging/linux/**') }}
+          restore-keys: rust2-linux-
       - name: Build, test and package
         run: scripts/package-linux.sh --test
       # Even after a failure, so that the next run is faster.
@@ -63,7 +65,8 @@ jobs:
         if: always() && github.ref_type != 'tag' && steps.rust-cache.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-primary-key
         with:
           path: |
-            ~/.cargo/registry
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
             build/pkg-linux/cargo
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
       - name: Start it on other distributions
@@ -116,16 +119,18 @@ jobs:
         with:
           path: .vcpkg-cache
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
-      # Slint's Rust dependencies. Not for a release, which is built from scratch.
+      # Slint's Rust dependencies, as downloaded: unpacked sources come back from the cache
+      # incomplete, and cargo does not notice. Not for a release, which is built from scratch.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref_type != 'tag'
         id: rust-cache
         with:
           path: |
-            ~/.cargo/registry
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
             build/pkg-static/cargo
-          key: rust-windows-${{ hashFiles('CMakeLists.txt', 'packaging/windows/**') }}
-          restore-keys: rust-windows-
+          key: rust2-windows-${{ hashFiles('CMakeLists.txt', 'packaging/windows/**') }}
+          restore-keys: rust2-windows-
       - name: Build, test and package
         shell: pwsh
         env:
@@ -146,7 +151,8 @@ jobs:
         if: always() && github.ref_type != 'tag' && steps.rust-cache.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-primary-key
         with:
           path: |
-            ~/.cargo/registry
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
             build/pkg-static/cargo
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
       - name: Name the files

@@ -40,7 +40,8 @@ RHEL 8, Fedora, Arch and later. If it complains about FUSE, add `--appimage-extr
 
 ## First steps
 
-1. Click **New connection** and enter your server's address.
+1. Click **New connection** and enter your server's address (or paste its `ldaps://` URL). **Test
+   connection** checks it without saving anything.
 2. Choose how to sign in. For a password, enter your full DN, such as
    `cn=admin,dc=example,dc=org`. For Active Directory you can also use NTLM with your usual
    login name.

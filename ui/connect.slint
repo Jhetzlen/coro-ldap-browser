@@ -307,6 +307,8 @@ export component ConnectPage inherits Rectangle {
     // Why connecting failed is below the fields: brought into view.
     property <string> failure: Browser.form-details;
     changed failure => { show-failure.running = self.failure != ""; }
+    property <string> tested: Browser.form-test-note;
+    changed tested => { show-failure.running = self.tested != ""; }
     show-failure := Timer {
         interval: 60ms;
         running: false;
@@ -420,10 +422,16 @@ export component ConnectPage inherits Rectangle {
                         FormSection {
                             title: "SERVER";
                             Segmented {
-                                options: ["LDAP", "LDAP + StartTLS", "LDAPS", "Local socket"];
+                                options: ["Not encrypted", "StartTLS", "LDAPS", "Local socket"];
                                 controlled: true;
                                 current: Browser.form-security;
                                 changed(i) => { Browser.form-security = i; }
+                            }
+                            Hint {
+                                text: Browser.form-security == 0 ? "ldap://: anyone on the network can read what is sent. For tests only."
+                                    : Browser.form-security == 1 ? "ldap://, then encrypted before you sign in. Usually port 389."
+                                    : Browser.form-security == 2 ? "ldaps://: encrypted from the start. Usually port 636."
+                                    : "A server on this computer, through its socket file.";
                             }
                             HorizontalLayout {
                                 spacing: 12px;
@@ -434,8 +442,8 @@ export component ConnectPage inherits Rectangle {
                                     TextField {
                                         controlled: true;
                                         value: Browser.form-host;
-                                        edited => { Browser.form-host = self.text; }
-                                        placeholder: root.ldapi ? "/run/slapd/ldapi" : "ldap.example.org";
+                                        edited => { Browser.form-host = self.text; Browser.form-host-edited(); }
+                                        placeholder: root.ldapi ? "/run/slapd/ldapi" : "ldap.example.org, or paste a ldaps:// address";
                                         invalid: Browser.form-errors.host != "";
                                         accepted => { Browser.form-submit(); }
                                     }
@@ -455,8 +463,8 @@ export component ConnectPage inherits Rectangle {
                                 }
                             }
                             Field {
-                                label: "Base DN";
-                                hint: "Leave empty to start from the server's naming contexts.";
+                                label: "Start from (base DN, optional)";
+                                hint: Browser.form-roots.length > 0 ? "Pick one below, or leave empty to see them all." : "Leave empty to see everything. \"Test connection\" lists what the server holds.";
                                 error: Browser.form-errors.base-dn;
                                 TextField {
                                     controlled: true;
@@ -466,6 +474,17 @@ export component ConnectPage inherits Rectangle {
                                     placeholder: "dc=example,dc=org";
                                     invalid: Browser.form-errors.base-dn != "";
                                     accepted => { Browser.form-submit(); }
+                                }
+                            }
+                            for r in Browser.form-roots: HorizontalLayout {
+                                alignment: start;
+                                Button {
+                                    height: 28px;
+                                    font-size: Theme.text-sm;
+                                    text: r;
+                                    has-icon: Browser.form-base-dn == r;
+                                    icon: Icons.check;
+                                    clicked => { Browser.form-base-dn = r; }
                                 }
                             }
                             if root.tls: Checkbox {
@@ -509,7 +528,8 @@ export component ConnectPage inherits Rectangle {
                                 title: "Client certificate";
                             }
                             if Browser.form-auth == 1: Field {
-                                label: "Bind DN";
+                                label: "Your entry (bind DN)";
+                                hint: "The full DN you sign in as. For DOMAIN\\user or user@domain, choose NTLM.";
                                 error: Browser.form-errors.bind-dn;
                                 TextField {
                                     controlled: true;
@@ -631,6 +651,27 @@ export component ConnectPage inherits Rectangle {
                             dismissible: false;
                         }
 
+                        if Browser.form-test-note != "": Rectangle {
+                            border-radius: Theme.radius-md;
+                            background: Theme.success-soft;
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                Icon {
+                                    y: (parent.height - self.height) / 2;
+                                    source: Icons.check;
+                                    tint: Theme.success;
+                                }
+                                Text {
+                                    text: Browser.form-test-note;
+                                    font-size: Theme.text-md;
+                                    color: Theme.text;
+                                    wrap: word-wrap;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+
                         if root.deleting: Rectangle {
                             border-radius: Theme.radius-md;
                             background: Theme.danger-soft;
@@ -696,6 +737,13 @@ export component ConnectPage inherits Rectangle {
                                 kind: "secondary";
                                 enabled: !Browser.form-busy;
                                 clicked => { Browser.profile-saved(); }
+                            }
+                            Button {
+                                text: "Test connection";
+                                kind: "secondary";
+                                enabled: !Browser.form-busy;
+                                tooltip: "Signs in without opening or saving anything";
+                                clicked => { Browser.form-test(); }
                             }
                             Button {
                                 text: "Connect";

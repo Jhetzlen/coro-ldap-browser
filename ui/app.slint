@@ -232,6 +232,7 @@ component Sidebar inherits Rectangle {
                 mouse-cursor: pointer;
                 clicked => {
                     Theme.dark = !Theme.dark;
+                    Theme.chosen = true;
                     Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
                 }
             }

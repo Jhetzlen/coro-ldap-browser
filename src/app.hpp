@@ -50,6 +50,7 @@ class app
 
 	void fill_form(const connect_params &p, std::string_view name);
 	void new_connection();
+	auto check_form(const connect_params &p) -> bool;// the fields' messages; whether all are fine
 	void submit();
 	void activate(std::size_t index);
 	// typed: from the search box's debounce, ignored under two letters.
@@ -65,6 +66,8 @@ class app
 	void show_rights_demo(std::string_view tip);
 	// The window's close button: asks first about pending edits.
 	[[nodiscard]] auto close_requested() -> slint::CloseRequestResponse;
+	// Called as the window closes, while it still has its size.
+	void on_closing(std::function<void()> f) { closing_ = std::move(f); }
 
   private:
 	struct backend;
@@ -165,6 +168,8 @@ class app
 	void connect_bulk_callbacks();
 	void open_bulk(const std::shared_ptr<tab> &t);
 	void push_bulk_choices();
+	void suggest_bulk_attributes(const tab &t);
+	void search_bulk_group(const std::shared_ptr<tab> &t);
 	// Reads the entries chosen (and the rest of the search if asked), then previews the plan.
 	void review_bulk(const std::shared_ptr<tab> &t);
 	void export_bulk();
@@ -316,6 +321,7 @@ class app
 	void stash_compare(tab &t);
 	// The bases from the entry selected, the first time.
 	void init_compare(tab &t);
+	void default_compare_side(tab &t);
 	void start_compare(const std::shared_ptr<tab> &t);
 	void stop_compare(tab &t, std::string error = {});
 	void fetch_compare(const std::shared_ptr<tab> &owner,
@@ -390,6 +396,8 @@ class app
 	[[nodiscard]] auto read_form() const -> connect_params;
 	void reset_form();
 	void cancel_form();
+	void test_form();
+	void host_edited();
 	void connected(const std::shared_ptr<tab> &t, const std::vector<std::string> &roots);
 	void select_profile(int index);
 	// The form filled in as saved connection `index` (with `params`, its
@@ -502,6 +510,7 @@ class app
 	} membership_;
 	// The bulk edit dialog (app_bulk.cpp).
 	std::shared_ptr<bulk_dialog> bulk_{};
+	std::function<void()> closing_{};
 	// The "unsaved" dialog: whose edits, and what to do once they are settled.
 	std::weak_ptr<tab> guarded_{};
 	std::function<void(const std::shared_ptr<tab> &)> after_guard_{};

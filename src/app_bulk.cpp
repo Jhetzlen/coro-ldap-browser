@@ -4,9 +4,12 @@
 // requests and shows each entry's outcome. What to send is bulk_edit.hpp's.
 #include "app_detail.hpp"
 #include "file_io.hpp"
+#include "results_table.hpp"
 #include "text.hpp"
 
+#include <algorithm>
 #include <format>
+#include <ranges>
 #include <set>
 #include <utility>
 
@@ -19,6 +22,7 @@ struct app::bulk_dialog
 	std::vector<int> kinds{};
 	std::vector<bool> chosen{};
 	std::optional<bulk_plan> plan{};
+	int group_query = 0;// one per search for a group
 	int generation = 0;// one per dialog opened, or preview asked: older answers are dropped
 };
 
@@ -79,6 +83,20 @@ void app::connect_bulk_callbacks()
 		std::fill(bulk_->chosen.begin(), bulk_->chosen.end(), all);
 		push_bulk_choices();
 	});
+	g.on_attribute_edited(with_active([this](const auto &t) { suggest_bulk_attributes(*t); }));
+	g.on_attribute_picked([this](const slint::SharedString &name) {
+		const auto &g = ui_->global<BulkEdit>();
+		g.set_attribute(name);
+		g.set_suggestions(std::make_shared<slint::VectorModel<Choice>>());
+	});
+	g.on_group_edited(with_active([this](const auto &t) { search_bulk_group(t); }));
+	g.on_group_picked([this](const slint::SharedString &dn) {
+		const auto &g = ui_->global<BulkEdit>();
+		++bulk_->group_query;
+		g.set_group(dn);
+		g.set_group_note("");
+		g.set_groups(std::make_shared<slint::VectorModel<BulkChoice>>());
+	});
 	g.on_review(with_active([this](const auto &t) { review_bulk(t); }));
 	g.on_back([this] {
 		++bulk_->generation;
@@ -107,9 +125,14 @@ void app::open_bulk(const std::shared_ptr<tab> &t)
 	const auto &g = ui_->global<BulkEdit>();
 	g.set_stage(0);
 	g.set_active_directory(ad);
-	if (!ad && g.get_op() >= 4) {
-		g.set_op(0);
-	}
+	// Never the last use's operation or target.
+	g.set_op(0);
+	g.set_attribute("");
+	g.set_value("");
+	g.set_group("");
+	g.set_group_note("");
+	g.set_groups(std::make_shared<slint::VectorModel<BulkChoice>>());
+	g.set_suggestions(std::make_shared<slint::VectorModel<Choice>>());
 	g.set_has_more(!t->table.report && t->results.next.has_value());
 	g.set_whole_search(false);
 	g.set_headline("");
@@ -128,6 +151,72 @@ void app::open_bulk(const std::shared_ptr<tab> &t)
 	b.set_dialog_busy(false);
 	b.set_dialog_stopping(false);
 	b.set_dialog("bulk");
+}
+
+void app::suggest_bulk_attributes(const tab &t)
+{
+	constexpr std::size_t shown = 5;
+	const auto &g = ui_->global<BulkEdit>();
+	const std::string typed(text::trim(std::string_view(g.get_attribute())));
+	std::vector<Choice> rows;
+	if (!typed.empty()) {
+		auto found = column_choices({}, {}, t.schema.get(), typed);
+		// The names it starts come before those that hold it.
+		std::ranges::stable_partition(found, [&typed](const column_choice &c) {
+			return text::ascii_lower(c.name).starts_with(text::ascii_lower(typed));
+		});
+		for (const auto &c : found) {
+			if (text::iequals(c.name, typed)) {
+				if (t.schema && t.schema->attribute(typed) != nullptr) {
+					rows.clear();// typed in full: nothing to suggest
+					break;
+				}
+				continue;// the choice "as typed": no suggestion
+			}
+			if (rows.size() < shown) {
+				rows.push_back({ .checked = false, .detail = slint::SharedString(c.detail), .name = slint::SharedString(c.name) });
+			}
+		}
+	}
+	g.set_suggestions(std::make_shared<slint::VectorModel<Choice>>(std::move(rows)));
+}
+
+void app::search_bulk_group(const std::shared_ptr<tab> &t)
+{
+	const auto &g = ui_->global<BulkEdit>();
+	const std::string typed = to_string(g.get_group());
+	const int query = ++bulk_->group_query;
+	g.set_group_note("");
+	if (typed.contains('=') || !picker_ready(typed)) {
+		g.set_groups(std::make_shared<slint::VectorModel<BulkChoice>>());
+		return;
+	}
+	run(
+	  t,
+	  [typed](std::unique_ptr<session> &s) { return s->pick_entries(typed, true); },
+	  [this, query, generation = bulk_->generation](const std::shared_ptr<tab> &, ldap::result<search_hits> hits) {
+		  constexpr std::size_t shown = 6;
+		  if (query != bulk_->group_query || generation != bulk_->generation) {
+			  return;
+		  }
+		  const auto &g = ui_->global<BulkEdit>();
+		  std::vector<BulkChoice> rows;
+		  if (!hits) {
+			  g.set_group_note(slint::SharedString(explain(hits.error()).summary));
+		  } else {
+			  for (const auto &h : hits->entries | std::views::take(shown)) {
+				  rows.push_back({ .checked = false,
+					.dn = slint::SharedString(h.dn),
+					.kind = static_cast<int>(h.kind),
+					.title = slint::SharedString(h.title.empty() ? rdn_label(h.dn) : h.title) });
+			  }
+			  g.set_group_note(rows.empty()					  ? "No group with that name"
+							   : hits->entries.size() > shown ? "More groups match: type more of the name"
+															  : "");
+		  }
+		  g.set_groups(std::make_shared<slint::VectorModel<BulkChoice>>(std::move(rows)));
+	  },
+	  { .read = true });
 }
 
 void app::push_bulk_choices()

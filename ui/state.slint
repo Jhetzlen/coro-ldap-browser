@@ -293,6 +293,11 @@ export global Browser {
     // GSSAPI is then SSPI's Kerberos with the Windows sign-in: shown as "Windows".
     in property <bool> windows;
     callback form-submit();
+    callback form-host-edited();// a URL pasted there fills in the rest
+    // "Test connection": signs in, says so, and lists the server's base DNs
+    callback form-test();
+    in property <string> form-test-note;
+    in property <[string]> form-roots;
     callback form-cancel();
 
     // The active connection's page: 0 browse, 1 schema, 2 server
@@ -333,6 +338,8 @@ export global Browser {
     callback compare-edited();
     callback compare-start();
     callback compare-stop();
+    callback compare-right-picked();// another connection: a base that it holds
+    callback compare-copied();
     callback compare-toggle(int);
     callback compare-select(string);
     // 0 left, 1 right: the entry in its connection's tree
@@ -366,7 +373,8 @@ export global Browser {
     in-out property <int> search-mode;// contains, starts with
     in-out property <int> search-scope: 2;// base, one level, subtree
     in property <string> scope-label;// the search base, when narrowed to a tree node
-    in-out property <int> result-cursor: -1;
+    in-out property <int> result-cursor: -1;// the row as shown: see ResultsTable.step()
+    in-out property <length> tree-width: 340px;
     in-out property <int> left-tab;// directory, results
     in-out property <string> attribute-filter;
     callback toggle-node(string);

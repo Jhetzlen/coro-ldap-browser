@@ -3,6 +3,7 @@ import { Palette } from "std-widgets.slint";
 // Design tokens, light and dark. `dark` follows the system until toggled.
 export global Theme {
     in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    in-out property <bool> chosen;// toggled: kept for the next start
 
     // Surfaces
     out property <color> background: dark ? #0e1014 : #f5f6f8;
@@ -18,13 +19,13 @@ export global Theme {
     // Text
     out property <color> text: dark ? #e7e9ee : #171a21;
     out property <color> text-secondary: dark ? #a3a9b5 : #565d6b;
-    out property <color> text-muted: dark ? #6c7380 : #8b919c;
+    out property <color> text-muted: dark ? #9098a6 : #626976;// readable on every surface: 4.5:1
 
     // Accent and status
     out property <color> accent: dark ? #8b8cf5 : #5b5bd6;
     out property <color> accent-hover: dark ? #9d9ef8 : #4c4cc4;
     out property <color> accent-soft: dark ? #8b8cf526 : #5b5bd61a;
-    out property <color> on-accent: #ffffff;
+    out property <color> on-accent: dark ? #14151c : #ffffff;
     out property <color> success: dark ? #4cc38a : #23935f;
     out property <color> success-soft: dark ? #4cc38a24 : #23935f1a;
     out property <color> warning: dark ? #f0b44c : #b7790d;

@@ -95,6 +95,8 @@ void app::connect_form_callbacks()
 	b.on_sidebar_closed([this](int row) { sidebar_closed(row); });
 	b.on_new_connection([this] { new_connection(); });
 	b.on_form_submit([this] { submit(); });
+	b.on_form_test([this] { test_form(); });
+	b.on_form_host_edited([this] { host_edited(); });
 	b.on_form_cancel([this] { cancel_form(); });
 	b.on_profile_opened([this](int i) { open_profile(i); });
 }
@@ -130,6 +132,8 @@ void app::fill_form(const connect_params &p, std::string_view name)
 {
 	const auto &b = ui_->global<Browser>();
 	b.set_form_name(slint::SharedString(name));
+	b.set_form_test_note("");
+	b.set_form_roots(std::make_shared<slint::VectorModel<slint::SharedString>>());
 	b.set_form_security(static_cast<int>(p.security));
 	b.set_form_host(slint::SharedString(p.host));
 	b.set_form_port(slint::SharedString(p.port));
@@ -159,7 +163,8 @@ void app::fill_form(const connect_params &p, std::string_view name)
 void app::reset_form()
 {
 	++form_generation_;
-	fill_form({}, {});
+	// What most servers want: encrypted, with a name and a password.
+	fill_form({ .security = transport::ldaps, .auth = auth_method::simple }, {});
 	const auto &b = ui_->global<Browser>();
 	b.set_profile_index(-1);
 	b.set_form_save(true);
@@ -205,13 +210,22 @@ void app::cancel_form()
 	set_page(page_welcome);
 }
 
-void app::submit()
+void app::host_edited()
 {
-	const auto &b = ui_->global<Browser>();
-	if (connecting_) {
+	auto p = read_form();
+	if (!apply_url(p, p.host)) {
 		return;
 	}
-	auto p = read_form();
+	const auto &b = ui_->global<Browser>();
+	b.set_form_security(static_cast<int>(p.security));
+	b.set_form_host(slint::SharedString(p.host));
+	b.set_form_port(slint::SharedString(p.port));
+	b.set_form_base_dn(slint::SharedString(p.base_dn));
+}
+
+auto app::check_form(const connect_params &p) -> bool
+{
+	const auto &b = ui_->global<Browser>();
 	const auto errors = validate(p);
 	b.set_form_errors({
 	  .auth = slint::SharedString(errors.auth),
@@ -224,11 +238,78 @@ void app::submit()
 	  .username = slint::SharedString(errors.username),
 	});
 	b.set_form_details("");
-	if (!errors.ok()) {
-		b.set_form_message("Please fix the fields marked above.");
+	b.set_form_test_note("");
+	b.set_form_message(errors.ok() ? "" : "Please fix the fields marked above.");
+	return errors.ok();
+}
+
+// Signs in as Connect would, says what came of it and lists the server's
+// base DNs; nothing is opened or saved.
+void app::test_form()
+{
+	const auto &b = ui_->global<Browser>();
+	if (connecting_) {
 		return;
 	}
-	b.set_form_message("");
+	const auto p = read_form();
+	if (!check_form(p)) {
+		return;
+	}
+	auto t = std::make_shared<tab>();
+	t->title = connection_title(p, {});
+	connecting_ = t;
+	b.set_form_busy(true);
+	run(
+	  t,
+	  [p, notice = notices_for(t)](std::unique_ptr<session> &s) -> task<ldap::result<opened_session>> {
+		  auto anywhere = p;
+		  anywhere.base_dn.clear();// every base DN the server names
+		  auto opened = co_await session::open(anywhere, notice);
+		  if (!opened) {
+			  co_return std::unexpected(std::move(opened.error()));
+		  }
+		  s = std::make_unique<session>(std::move(*opened));
+		  co_return opened_session{ .roots = s->roots(), .server = s->kind() };
+	  },
+	  [this, p](const std::shared_ptr<tab> &t, ldap::result<opened_session> opened) {
+		  const auto &b = ui_->global<Browser>();
+		  connecting_.reset();
+		  b.set_form_busy(false);
+		  retire(t);
+		  if (!opened) {
+			  const auto why = explain(opened.error());
+			  b.set_form_message(slint::SharedString(why.summary));
+			  b.set_form_details(slint::SharedString(why.details));
+			  return;
+		  }
+		  const auto kind = server_kind_name(opened->server);
+		  std::string note = std::format("It works: signed in to {}{} as {}.",
+			t->title,
+			kind.empty() ? std::string() : std::format(" ({})", kind),
+			identity(p));
+		  if (!p.base_dn.empty() && !opened->roots.empty()
+			  && std::ranges::none_of(opened->roots, [&p](const std::string &r) { return dn_within(p.base_dn, r); })) {
+			  note += " But the base DN is in none of those this server holds.";
+		  }
+		  auto roots = std::make_shared<slint::VectorModel<slint::SharedString>>();
+		  for (const auto &r : opened->roots) {
+			  roots->push_back(slint::SharedString(r));
+		  }
+		  b.set_form_test_note(slint::SharedString(note));
+		  b.set_form_roots(roots);
+	  });
+}
+
+void app::submit()
+{
+	const auto &b = ui_->global<Browser>();
+	if (connecting_) {
+		return;
+	}
+	auto p = read_form();
+	if (!check_form(p)) {
+		return;
+	}
 	std::string name = to_string(b.get_form_name());
 	const bool save = b.get_form_save();
 	const int index = b.get_profile_index();
