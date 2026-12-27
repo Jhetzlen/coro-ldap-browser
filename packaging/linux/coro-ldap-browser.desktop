@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LDAP Browser
+GenericName=LDAP directory browser
+Comment=Browse, search and edit LDAP directories and Active Directory
+Exec=coro-ldap-browser
+Icon=coro-ldap-browser
+Categories=Network;System;
+Keywords=LDAP;Active Directory;OpenLDAP;directory;
+Terminal=false

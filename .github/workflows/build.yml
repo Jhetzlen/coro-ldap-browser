@@ -1,0 +1,135 @@
+name: build
+
+# Builds, tests and packages the app for Linux and Windows on every push to main and
+# pull request (packages: the run's artifacts). A tag v<version> also publishes them as
+# a GitHub release, with checksums and signed build provenance. See docs/RELEASING.md.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: &docs ["**.md", "docs/**", ".beads/**"]
+  pull_request:
+    paths-ignore: *docs
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Tag matches the version
+    runs-on: ubuntu-24.04
+    if: github.ref_type == 'tag'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          version="v$(sed -nE 's/^project\(\S+ VERSION (\S+).*/\1/p' CMakeLists.txt)"
+          if [[ "$GITHUB_REF_NAME" != "$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME, but CMakeLists.txt says $version"
+            exit 1
+          fi
+
+  linux:
+    name: Linux AppImage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
+        with:
+          pixi-version: v0.87.0
+          manifest-path: packaging/linux/pixi.toml
+          locked: true
+      - name: Build, test and package
+        run: scripts/package-linux.sh --test
+      - name: Start it on other distributions
+        run: scripts/test-appimage.sh build/dist/*.AppImage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: build/dist/*.AppImage
+          if-no-files-found: error
+
+  windows:
+    name: Windows exe
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 150
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}\.vcpkg
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\.vcpkg-cache,readwrite
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-${{ hashFiles('packaging/windows/vcpkg.json') }}-${{ github.run_id }}
+          restore-keys: vcpkg-${{ hashFiles('packaging/windows/vcpkg.json') }}-
+      - name: vcpkg, at the manifest's baseline
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $commit = (Get-Content packaging/windows/vcpkg.json | ConvertFrom-Json).'builtin-baseline'
+          git init -q $env:VCPKG_ROOT
+          git -C $env:VCPKG_ROOT fetch -q --depth 1 https://github.com/microsoft/vcpkg.git $commit
+          git -C $env:VCPKG_ROOT checkout -q FETCH_HEAD
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force .vcpkg-cache | Out-Null
+      - name: Build, test and package
+        shell: pwsh
+        env:
+          # Optional Authenticode certificate, for releases only (docs/RELEASING.md).
+          PFX_BASE64: ${{ github.ref_type == 'tag' && secrets.WINDOWS_PFX_BASE64 || '' }}
+          CORO_LDAP_BROWSER_PFX_PASSWORD: ${{ github.ref_type == 'tag' && secrets.WINDOWS_PFX_PASSWORD || '' }}
+        run: |
+          $sign = @{}
+          if ($env:PFX_BASE64) {
+            $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+            $sign = @{ Sign = $true; PfxPath = $pfx }
+          }
+          try { ./scripts/package-windows.ps1 -Flavor static -Test @sign }
+          finally { if ($env:PFX_BASE64) { Remove-Item -Force $pfx } }
+      - name: Name the files
+        shell: pwsh
+        run: |
+          $stage = Get-Item build/dist/coro-ldap-browser-*-win64-static
+          $name = $stage.Name -replace '-win64-static$', '-windows-x64'
+          New-Item -ItemType Directory build/release | Out-Null
+          Copy-Item "$stage/coro-ldap-browser.exe" "build/release/$name.exe"
+          Copy-Item "$stage/THIRD-PARTY-NOTICES.txt" "build/release/$name-THIRD-PARTY-NOTICES.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: build/release/*
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: [version, linux, windows]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # the release
+      id-token: write # the signing identity
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum -- * | tee ../SHA256SUMS && mv ../SHA256SUMS .
+      # Signed through Sigstore as this repository's workflow, with no key to keep.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "LDAP Browser ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md --generate-notes
