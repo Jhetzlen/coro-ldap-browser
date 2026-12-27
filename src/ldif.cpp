@@ -3,6 +3,7 @@
 #include "model.hpp"
 #include "text.hpp"
 
+#include <charconv>
 #include <algorithm>
 #include <array>
 #include <expected>
@@ -266,12 +267,25 @@ namespace {
 		return "add";
 	}
 
-	auto csv_cell(std::string_view text) -> std::string
+	// Would a spreadsheet run it? "+33 1 23" and "-5" are only numbers.
+	auto formula(std::string_view text) -> bool
 	{
+		if (text.empty()) {
+			return false;
+		}
+		const char first = text.front();
+		return first == '=' || first == '@' || first == '\t'
+			   || ((first == '+' || first == '-') && text.find_first_not_of("0123456789+-.,()/ \r\n") != std::string_view::npos);
+	}
+
+	auto csv_cell(std::string_view value) -> std::string
+	{
+		// Anyone who may edit their own entry chooses these values.
+		const std::string text = formula(value) ? "'" + std::string(value) : std::string(value);
 		const bool quote =
 		  text.find_first_of(",\"\r\n") != std::string_view::npos || text.starts_with(' ') || text.ends_with(' ');
 		if (!quote) {
-			return std::string(text);
+			return text;
 		}
 		std::string out = "\"";
 		for (const char c : text) {
@@ -441,6 +455,36 @@ auto to_ldif(std::span<const ldap::entry> entries) -> std::string
 		out += to_ldif(e);
 	}
 	return out;
+}
+
+auto file_url_path(std::string_view url) -> std::optional<std::string>
+{
+	constexpr std::string_view scheme = "file://";
+	if (!url.starts_with(scheme)) {
+		return std::nullopt;
+	}
+	url.remove_prefix(scheme.size());
+	std::string path;
+	for (std::size_t i = 0; i < url.size(); ++i) {
+		if (url[i] == '%' && i + 2 < url.size()) {
+			int v = 0;
+			const auto [p, ec] = std::from_chars(url.data() + i + 1, url.data() + i + 3, v, 16);
+			if (ec == std::errc{} && p == url.data() + i + 3) {
+				path.push_back(static_cast<char>(v));
+				i += 2;
+				continue;
+			}
+		}
+		path.push_back(url[i]);
+	}
+	const auto slash = [&path](std::size_t i) { return i < path.size() && (path[i] == '/' || path[i] == '\\'); };
+	if (!slash(0) || slash(1)) {
+		return std::nullopt;
+	}
+#ifdef _WIN32
+	path.erase(0, 1);// "/C:/x"
+#endif
+	return path;
 }
 
 auto to_csv(std::span<const ldap::entry> entries) -> std::string

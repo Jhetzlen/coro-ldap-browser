@@ -136,7 +136,6 @@ void app::push_table(tab &t)
 	rt.set_picker_open(v.picker_open);
 	rt.set_picker_filter(slint::SharedString(v.picker_filter));
 	rt.set_report(slint::SharedString(v.report ? v.report->title : std::string()));
-	rt.set_report_filter(slint::SharedString(v.report ? v.report->query.filter : std::string()));
 	push_table_columns(t);
 	if (v.picker_open) {
 		push_column_choices(t);

@@ -3,7 +3,6 @@
 #include "app_detail.hpp"
 #include "file_io.hpp"
 
-#include <charconv>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -18,30 +17,6 @@ namespace {
 	using detail::to_string;
 
 	constexpr std::uintmax_t max_import_size = 64U << 20U;
-
-	// file:///path, percent-decoded.
-	auto load_url(std::string_view url) -> std::optional<std::string>
-	{
-		constexpr std::string_view scheme = "file://";
-		if (!url.starts_with(scheme)) {
-			return std::nullopt;
-		}
-		url.remove_prefix(scheme.size());
-		std::string path;
-		for (std::size_t i = 0; i < url.size(); ++i) {
-			if (url[i] == '%' && i + 2 < url.size()) {
-				int v = 0;
-				const auto [p, ec] = std::from_chars(url.data() + i + 1, url.data() + i + 3, v, 16);
-				if (ec == std::errc{} && p == url.data() + i + 3) {
-					path.push_back(static_cast<char>(v));
-					i += 2;
-					continue;
-				}
-			}
-			path.push_back(url[i]);
-		}
-		return read_file(path, max_import_size);
-	}
 
 	// A file name from an RDN's value, UTF-8 kept.
 	auto file_stem(std::string_view dn) -> std::string
@@ -81,6 +56,12 @@ namespace {
 			.summary = slint::SharedString(record_summary(r)),
 		};
 	}
+
+	struct read_result
+	{
+		ldif_document document{};
+		std::vector<std::string> files{};// read for "attribute:< file://…" values
+	};
 
 	struct import_outcome
 	{
@@ -123,6 +104,7 @@ void app::connect_io_callbacks()
 void app::prepare_export(const tab &t, const std::string &dn, bool subtree)
 {
 	const auto &b = ui_->global<Browser>();
+	forget_replace();
 	b.set_export_scope(dn.empty() ? 2 : subtree ? 1 : 0);
 	b.set_export_format(0);
 	b.set_export_results(static_cast<int>(t.result_model->row_count()));
@@ -175,7 +157,10 @@ void app::run_export(const std::shared_ptr<tab> &t)
 	const bool csv = b.get_export_format() == 1;
 	const std::string path = expand_home(to_string(b.get_export_path()));
 	if (path.empty()) {
-		b.set_dialog_error("Type the path of the file to write");
+		b.set_dialog_error("Choose the file to write");
+		return;
+	}
+	if (!may_write(to_string(b.get_export_path()))) {
 		return;
 	}
 	if (scope == 0 && t->deleted && same_dn(dialog_dn_, t->deleted->dn)) {
@@ -266,7 +251,7 @@ void app::read_import(const std::shared_ptr<tab> &t)
 	const auto &b = ui_->global<Browser>();
 	const std::string path = expand_home(to_string(b.get_import_path()));
 	if (path.empty()) {
-		b.set_dialog_error("Type the path of an LDIF file");
+		b.set_dialog_error("Choose an LDIF file");
 		return;
 	}
 	const int generation = ++import_generation_;
@@ -279,26 +264,43 @@ void app::read_import(const std::shared_ptr<tab> &t)
 	b.set_dialog_busy(true);
 	run(
 	  t,
-	  [path](std::unique_ptr<session> &) -> std::expected<ldif_document, std::string> {
+	  [path](std::unique_ptr<session> &) -> std::expected<read_result, std::string> {
 		  auto text = read_file(path, max_import_size);
 		  if (!text) {
 			  return std::unexpected(std::format("Cannot read {} (64 MB at most)", path));
 		  }
-		  return parse_ldif(*text, load_url);
+		  read_result r;
+		  r.document = parse_ldif(*text, [&r](std::string_view url) -> std::optional<std::string> {
+			  const auto file = file_url_path(url);
+			  if (!file) {
+				  return std::nullopt;
+			  }
+			  r.files.push_back(*file);
+			  return read_file(*file, max_import_size);
+		  });
+		  return r;
 	  },
-	  [this, generation](const std::shared_ptr<tab> &, std::expected<ldif_document, std::string> doc) {
+	  [this, generation](const std::shared_ptr<tab> &, std::expected<read_result, std::string> read) {
 		  const auto &b = ui_->global<Browser>();
 		  if (generation != import_generation_) {
 			  return;
 		  }
 		  b.set_dialog_busy(false);
-		  if (!doc) {
-			  b.set_dialog_error(slint::SharedString(doc.error()));
+		  if (!read) {
+			  b.set_dialog_error(slint::SharedString(read.error()));
 			  return;
 		  }
+		  auto *doc = &read->document;
 		  std::string problems;
+		  if (!read->files.empty()) {
+			  // An LDIF file from someone else could send them any file of this user's.
+			  problems = "Importing this sends the contents of files on this computer: " + text::joined(read->files, ", ");
+		  }
+		  if (!doc->problems.empty()) {
+			  problems += problems.empty() ? "Left out:" : "\nLeft out:";
+		  }
 		  for (const auto &p : doc->problems) {
-			  problems += std::format("{}Line {}: {}", problems.empty() ? "" : "\n", p.line, p.message);
+			  problems += std::format("\nLine {}: {}", p.line, p.message);
 		  }
 		  b.set_import_problems(slint::SharedString(problems));
 		  std::vector<ImportRow> rows;

@@ -1,5 +1,7 @@
 #include "secret_store.hpp"
 
+#include "win_text.hpp"
+
 // windows.h first: wincred.h needs its types.
 #include <windows.h>
 
@@ -12,20 +14,9 @@ namespace browser {
 
 namespace {
 
-	auto widen(std::string_view text) -> std::wstring
-	{
-		if (text.empty()) {
-			return {};
-		}
-		const int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-		std::wstring out(static_cast<std::size_t>(n), L'\0');
-		MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n);
-		return out;
-	}
-
 	auto target(const secret_id &id) -> std::wstring
 	{
-		return widen(std::format("coro-ldap-browser:{}|{}", id.url, id.user));
+		return to_wide(std::format("coro-ldap-browser:{}|{}", id.url, id.user));
 	}
 
 	auto failure(const char *what) -> std::unexpected<std::string>
@@ -40,7 +31,7 @@ namespace {
 		  -> std::expected<void, std::string> override
 		{
 			std::wstring name = target(id);
-			std::wstring user = widen(id.user);
+			std::wstring user = to_wide(id.user);
 			std::vector<BYTE> blob(secret.begin(), secret.end());
 			CREDENTIALW c{};
 			c.Type = CRED_TYPE_GENERIC;

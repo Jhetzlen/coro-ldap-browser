@@ -123,7 +123,7 @@ void app::pick_photo(const std::shared_ptr<tab> &t)
 void app::use_photo(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
-	const auto file = read_file(to_string(b.get_file_path()), max_photo_file);
+	const auto file = read_file(detail::expand_home(to_string(b.get_file_path())), max_photo_file);
 	if (!file) {
 		b.set_dialog_error("Cannot read that file (16 MB at most)");
 		return;

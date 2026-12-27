@@ -156,6 +156,8 @@ the real keyring.
 
 - `src/model.*`: value formatting, attribute rows, the DIT tree (no I/O, no UI)
 - `src/directory_schema.*`, `src/edit.*`: schema rules, pending edits and the modify they make, templates
+- `src/file_dialog*`: the desktop's file window (XDG portal over D-Bus, `IFileDialog`);
+  `src/app_files.cpp`: *Browse…* and the question before replacing a file
 - `src/ldif.*`: LDIF read and written (content and change records), CSV export
 - `src/values.*`: what a value means: DN links, times, certificates, AD decoders
 - `src/rights.*`: effective rights parsed (AD's constructed attributes, Get Effective Rights) and checked against the schema's MUST/MAY; `src/session_rights.cpp`: their read; `src/app_rights.cpp`, `ui/rights.slint`: the indicator, its popover, edit mode's locks

@@ -29,7 +29,6 @@ export global ResultsTable {
     in property <[TableRow]> rows;
     // The report shown ("" for a search), and its filter.
     in property <string> report;
-    in property <string> report-filter;
     callback view-toggled();
     callback sort-clicked(int);// -1 the Name column, else a column's index
     callback column-removed(int);

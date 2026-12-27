@@ -281,3 +281,35 @@ TEST_CASE("record labels and summaries")
 	CHECK(record_summary({ .dn = "cn=a", .attributes = { { .name = "cn", .values = { "a", "b" } } } })
 		  == "1 attribute, 2 values");
 }
+
+TEST_CASE("CSV cells a spreadsheet would run as formulas are defused")
+{
+	const auto cell = [](const char *value) {
+		const std::vector<ldap::entry> entries{ entry("cn=a", { { "x", { value } } }) };
+		const std::vector<std::string> columns{ "x" };
+		auto csv = to_csv(entries, columns);
+		csv = csv.substr(csv.rfind("cn=a,") + 5);
+		return csv.substr(0, csv.size() - 2);
+	};
+	CHECK(cell("=1+1") == "'=1+1");
+	CHECK(cell("@SUM(A1)") == "'@SUM(A1)");
+	CHECK(cell("+cmd|' /C calc'!A0") == "'+cmd|' /C calc'!A0");
+	CHECK(cell("-2+3+cmd") == "'-2+3+cmd");
+	CHECK(cell("+33 1 23 45 67 89") == "+33 1 23 45 67 89");
+	CHECK(cell("-5") == "-5");
+	CHECK(cell("a=b") == "a=b");
+}
+
+TEST_CASE("file URLs name local files only")
+{
+	CHECK_FALSE(file_url_path("http://example.org/a"));
+	CHECK_FALSE(file_url_path("file://server/share/a"));
+	CHECK_FALSE(file_url_path("file:////server/share/a"));
+	CHECK_FALSE(file_url_path("file:///%5Cserver/share/a"));
+	CHECK_FALSE(file_url_path("file://"));
+#ifdef _WIN32
+	CHECK(file_url_path("file:///C:/a%20b.jpg") == "C:/a b.jpg");
+#else
+	CHECK(file_url_path("file:///tmp/a%20b.jpg") == "/tmp/a b.jpg");
+#endif
+}

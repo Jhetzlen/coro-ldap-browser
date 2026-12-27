@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { Browser, DropChoice } from "state.slint";
+import { Browser, DropChoice, Files } from "state.slint";
 
 export component Icon inherits Image {
     in property <color> tint: Theme.text-secondary;
@@ -976,5 +976,47 @@ export component DialogError inherits Text {
     text: Browser.dialog-error;
     font-size: Theme.text-sm;
     color: Theme.danger;
+    wrap: word-wrap;
+}
+
+// A path, typed or chosen in the desktop's own window. `kind`: see Files.
+export component PathField inherits HorizontalLayout {
+    in property <string> kind;
+    in property <string> value;
+    in property <string> placeholder;
+    in property <bool> invalid;
+    in property <bool> compact;// an icon for "Browse…"
+    callback edited(string);
+    callback accepted();
+    spacing: 8px;
+    TextField {
+        height: root.compact ? 30px : 36px;
+        horizontal-stretch: 1;
+        mono: true;
+        font-size: root.compact ? Theme.text-xs : Theme.text-md;
+        placeholder: root.placeholder;
+        invalid: root.invalid;
+        controlled: true;
+        value: root.value;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(); }
+    }
+    if !root.compact: Button {
+        height: 36px;
+        text: "Browse…";
+        clicked => { Files.browse(root.kind); }
+    }
+    if root.compact: IconButton {
+        icon: Icons.folder;
+        tooltip: "Browse…";
+        clicked => { Files.browse(root.kind); }
+    }
+}
+
+// Shown once a file to write was found to exist already.
+export component ReplaceNote inherits Text {
+    text: "This file already exists. Replace it, or choose another name.";
+    font-size: Theme.text-sm;
+    color: Theme.warning;
     wrap: word-wrap;
 }

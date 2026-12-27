@@ -249,25 +249,6 @@ auto bulk_read_attributes(const bulk_request &r, bool active_directory) -> std::
 	return out;
 }
 
-auto bulk_action_label(const bulk_request &r) -> std::string
-{
-	switch (r.op) {
-	case bulk_op::set_attribute:
-		return std::format("Set {}", r.attribute);
-	case bulk_op::clear_attribute:
-		return std::format("Clear {}", r.attribute);
-	case bulk_op::add_to_group:
-		return "Add";
-	case bulk_op::remove_from_group:
-		return "Remove";
-	case bulk_op::enable:
-		return "Enable";
-	case bulk_op::disable:
-		return "Disable";
-	}
-	return {};
-}
-
 auto bulk_plan::changes() const -> std::size_t { return count(bulk_status::change); }
 
 auto bulk_plan::count(bulk_status s) const -> std::size_t

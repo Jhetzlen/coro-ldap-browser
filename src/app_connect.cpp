@@ -60,7 +60,6 @@ namespace {
 void app::connect_form_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
-	b.set_gssapi_available(gssapi_available());
 	b.set_windows(on_windows);
 	push_profiles();
 
@@ -237,6 +236,7 @@ void app::detect_mechanisms()
 void app::fill_form(const connect_params &p, std::string_view name)
 {
 	const auto &b = ui_->global<Browser>();
+	++picker_serial_;// a file chosen for the last connection is not this one's
 	b.set_form_name(slint::SharedString(name));
 	b.set_form_auth_all(false);
 	b.set_form_auth_note("");
@@ -616,7 +616,7 @@ void app::delete_profile(int index)
 }
 
 void app::save_profile(
-  const std::shared_ptr<tab> &t, const std::string &previous, const connect_params &p, std::string name, bool remember)
+  const std::shared_ptr<tab> &t, const std::string &previous, const connect_params &p, const std::string &name, bool remember)
 {
 	auto stored = store_profile(previous, p, name, remember, [this, weak = std::weak_ptr<tab>(t)](std::string error) {
 		if (const auto t = weak.lock()) {

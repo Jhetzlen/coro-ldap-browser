@@ -1,7 +1,7 @@
 // The welcome page (saved connections) and the connect form.
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { Avatar, Banner, Button, Card, Checkbox, Dropdown, Field, Hint, Icon, IconButton, LoadingDot, SectionTitle, Segmented, TextField } from "widgets.slint";
+import { Avatar, Banner, Button, Card, Checkbox, Dropdown, Field, Hint, Icon, IconButton, LoadingDot, SectionTitle, PathField, Segmented, TextField } from "widgets.slint";
 import { Browser, ProfileCard } from "state.slint";
 import { Account } from "account.slint";
 
@@ -215,11 +215,10 @@ component CaPicker inherits VerticalLayout {
     }
     if Browser.form-ca-key == "file:": Field {
         label: "CA certificates file (PEM)";
-        TextField {
-            controlled: true;
+        PathField {
+            kind: "ca";
             value: Browser.form-ca-file;
-            edited => { Browser.form-ca-file = self.text; }
-            mono: true;
+            edited(text) => { Browser.form-ca-file = text; }
             placeholder: Browser.windows ? "C:\\certs\\corp-ca.pem" : "/etc/ssl/certs/my-ca.pem";
         }
     }
@@ -244,22 +243,20 @@ component ClientCertPicker inherits VerticalLayout {
     }
     if Browser.form-cert-key == "file:": Field {
         label: "Certificate file (PEM, or .pfx / .p12)";
-        TextField {
-            controlled: true;
+        PathField {
+            kind: "cert";
             value: Browser.form-cert-file;
-            edited => { Browser.form-cert-file = self.text; }
-            mono: true;
+            edited(text) => { Browser.form-cert-file = text; }
             placeholder: "client.pem or client.pfx";
             invalid: Browser.form-errors.tls != "";
         }
     }
     if Browser.form-cert-key == "file:" && !Browser.is-pkcs12(Browser.form-cert-file): Field {
         label: "Private key file (PEM)";
-        TextField {
-            controlled: true;
+        PathField {
+            kind: "key";
             value: Browser.form-key-file;
-            edited => { Browser.form-key-file = self.text; }
-            mono: true;
+            edited(text) => { Browser.form-key-file = text; }
             placeholder: "client.key";
             invalid: Browser.form-errors.tls != "";
         }

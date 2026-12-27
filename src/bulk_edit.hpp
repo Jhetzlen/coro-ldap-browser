@@ -53,8 +53,6 @@ struct bulk_request
 [[nodiscard]] auto bulk_input_error(const bulk_request &r) -> std::string;
 // The attributes plan_bulk() needs of each entry chosen (not of the group).
 [[nodiscard]] auto bulk_read_attributes(const bulk_request &r, bool active_directory) -> std::vector<std::string>;
-// The request's verb for buttons and headlines: "Set title", "Disable"...
-[[nodiscard]] auto bulk_action_label(const bulk_request &r) -> std::string;
 
 // An entry chosen: its DN and the title the results show.
 struct bulk_target

@@ -5,8 +5,8 @@
 // stopping between requests. C++ side: src/app_bulk.cpp.
 import { ListView } from "std-widgets.slint";
 import { Theme, Icons, Kinds } from "theme.slint";
-import { Banner, Button, Checkbox, DialogError, DialogFooter, DialogHeader, Field, Hint, Icon, Label, Segmented, TextField } from "widgets.slint";
-import { Browser, Choice } from "state.slint";
+import { Banner, Button, Checkbox, DialogError, DialogFooter, DialogHeader, Field, Hint, Icon, Label, PathField, ReplaceNote, Segmented, TextField } from "widgets.slint";
+import { Browser, Choice, Files } from "state.slint";
 
 // A result to change: checked when chosen.
 export struct BulkChoice {
@@ -216,6 +216,7 @@ component LineRow inherits Rectangle {
 
 // Browser.dialog == "bulk".
 export component BulkEditDialog inherits VerticalLayout {
+    property <bool> replacing: Files.replace-asked != "" && Files.replace-asked == BulkEdit.export-path;
     spacing: 12px;
     DialogHeader {
         title: BulkEdit.stage == 0 ? "Bulk edit" : BulkEdit.headline;
@@ -382,22 +383,22 @@ export component BulkEditDialog inherits VerticalLayout {
         }
         if BulkEdit.stage == 1: HorizontalLayout {
             spacing: 8px;
-            TextField {
-                height: 32px;
-                mono: true;
+            PathField {
+                horizontal-stretch: 1;
+                kind: "bulk";
                 placeholder: "~/bulk-edit.ldif";
-                controlled: true;
                 value: BulkEdit.export-path;
-                edited => { BulkEdit.export-path = self.text; }
-                accepted => { BulkEdit.export-ldif(); }
+                edited(text) => { BulkEdit.export-path = text; }
+                accepted => { if !root.replacing { BulkEdit.export-ldif(); } }
             }
             Button {
-                height: 32px;
-                text: "Export LDIF";
+                height: 36px;
+                text: root.replacing ? "Replace file" : "Export LDIF";
                 enabled: BulkEdit.export-path != "" && !Browser.dialog-busy;
                 clicked => { BulkEdit.export-ldif(); }
             }
         }
+        if BulkEdit.stage == 1 && root.replacing: ReplaceNote { }
         if BulkEdit.stage == 1 && BulkEdit.export-note != "": Hint {
             text: BulkEdit.export-note;
         }

@@ -21,6 +21,10 @@ namespace ldap = jhetz::ldap;
 enum class entry_kind : std::uint8_t { other, person, group, unit, domain };
 
 [[nodiscard]] auto kind_of(const std::pmr::vector<std::pmr::string> *object_classes) -> entry_kind;
+// Whether to offer setting a password on an entry without one: a person, or
+// what is no container (a service account, a device). The schema alone allows
+// userPassword on organizational units, domains and Unix groups too.
+[[nodiscard]] auto password_fits(entry_kind kind) noexcept -> bool;
 // From the leftmost RDN's type alone (dc, ou, o, c...), when objectClass is unknown.
 [[nodiscard]] auto kind_of_dn(std::string_view dn) -> entry_kind;
 

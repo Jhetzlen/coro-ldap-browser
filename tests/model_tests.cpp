@@ -334,3 +334,21 @@ TEST_CASE("dit_tree reveals an entry not loaded yet among a long list")
 	CHECK(done.reload(parent));
 	CHECK(done.more(parent) == nullptr);
 }
+
+TEST_CASE("a password is offered on accounts, not on groups or containers")
+{
+	const auto fits = [](std::initializer_list<const char *> classes) {
+		std::pmr::vector<std::pmr::string> names;
+		for (const char *c : classes) {
+			names.emplace_back(c);
+		}
+		return password_fits(kind_of(&names));
+	};
+	CHECK(fits({ "top", "inetOrgPerson" }));
+	CHECK(fits({ "account", "simpleSecurityObject" }));
+	CHECK(fits({ "applicationProcess" }));
+	CHECK_FALSE(fits({ "top", "organizationalUnit" }));
+	CHECK_FALSE(fits({ "posixGroup" }));
+	CHECK_FALSE(fits({ "groupOfNames" }));
+	CHECK_FALSE(fits({ "dcObject", "organization" }));
+}
