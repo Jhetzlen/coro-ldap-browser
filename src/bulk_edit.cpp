@@ -115,10 +115,12 @@ namespace {
 	void plan_account(bulk_item &item, const bulk_request &r, const ldap::entry &e, const bulk_context &read)
 	{
 		const bool disable = r.op == bulk_op::disable;
-		const auto state = account_state_of(e, ldap::entry{}, ad_policy{}, std::chrono::system_clock::now());
+		const bool lds = read.accounts == account_kind::ad_lds;
+		const auto now = std::chrono::system_clock::now();
+		const auto state = lds ? lds_account_state_of(e, {}, now) : account_state_of(e, {}, {}, now);
 		if (!state.applies) {
 			item.status = bulk_status::blocked;
-			item.note = "not an Active Directory account (no userAccountControl)";
+			item.note = lds ? "not an AD LDS user account" : "not an Active Directory account (no userAccountControl)";
 			return;
 		}
 		item.before = account_text(state);
@@ -134,12 +136,12 @@ namespace {
 			item.note = "the account this connection is bound as: not disabled in bulk";
 			return;
 		}
-		const auto control = with_disabled(state.control, disable);
-		const auto value = account_control_text(control);
+		const auto value = lds ? std::string(disable ? "TRUE" : "FALSE")
+							   : account_control_text(with_disabled(state.control, disable));
 		item.after = std::format("{} ({})", disable ? "Disabled" : "Enabled", value);
 		item.record = { .dn = item.dn, .change = ldif_change::modify };
 		item.record.modifications.push_back(
-		  { .operation = ldif_operation::replace, .attribute = "userAccountControl", .values = { value } });
+		  { .operation = ldif_operation::replace, .attribute = lds ? "msDS-UserAccountDisabled" : "userAccountControl", .values = { value } });
 		item.guard = set_disabled_change(state, disable).guard;
 	}
 
@@ -237,7 +239,7 @@ auto bulk_read_attributes(const bulk_request &r, bool active_directory) -> std::
 	case bulk_op::enable:
 	case bulk_op::disable:
 		// What bound_to() compares with the connection's identity too.
-		out.insert(out.end(), { "userAccountControl", "sAMAccountName", "userPrincipalName" });
+		out.insert(out.end(), { "userAccountControl", "msDS-UserAccountDisabled", "sAMAccountName", "userPrincipalName" });
 		break;
 	}
 	return out;

@@ -5,6 +5,7 @@
 #pragma once
 
 #include "directory_schema.hpp"
+#include "ppolicy.hpp"
 
 #include "jhetz/ldap/entry.hpp"
 
@@ -52,18 +53,6 @@ inline constexpr int max_report_days = 3650;
 
 // GeneralizedTime in UTC, "20261127103000Z".
 [[nodiscard]] auto generalized_time(std::chrono::sys_seconds t) -> std::string;
-
-// An OpenLDAP password policy (pwdPolicy) entry: its pwdMaxAge in seconds,
-// 0 when passwords do not expire.
-struct password_policy
-{
-	std::string dn{};
-	std::int64_t max_age = 0;
-};
-[[nodiscard]] auto parse_password_policy(const ldap::entry &e) -> std::optional<password_policy>;
-// The policy for entries without pwdPolicySubentry: the only one, else the
-// one named cn=default (any case), else none.
-[[nodiscard]] auto default_policy(std::span<const password_policy> policies) -> const password_policy *;
 
 struct report_context
 {

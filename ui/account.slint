@@ -1,4 +1,4 @@
-// Active Directory accounts: the state chips of the entry header, the
+// Accounts (Active Directory, AD LDS, OpenLDAP's ppolicy): the state chips of the entry header, the
 // account actions of edit mode and the password dialog (reset or change).
 import { Theme, Icons } from "theme.slint";
 import { Browser, Clipboard } from "state.slint";
@@ -11,12 +11,17 @@ export struct AccountChip {
 }
 
 export global Account {
-    // The entry is an AD user or computer, its state read
+    // The entry is an account, its state read
     in property <bool> applies;
     in property <[AccountChip]> chips;
     in property <bool> computer;
     in property <bool> disabled;
     in property <bool> locked;
+    in property <bool> can-unlock;
+    // OpenLDAP: accounts are locked by an administrator, not disabled
+    in property <bool> locks;
+    in property <string> lock-refused;// why "Lock" would do nothing; empty: offered
+    in property <bool> can-must-change;
     in-out property <bool> must-change;
     in property <bool> busy;// an action is running
     // unicodePwd can be written: TLS or a SASL confidentiality layer
@@ -71,7 +76,7 @@ export component AccountActions inherits HorizontalLayout {
         color: Theme.text-secondary;
         vertical-alignment: center;
     }
-    if Account.locked: Button {
+    if Account.can-unlock: Button {
         height: 30px;
         kind: "ghost";
         font-size: Theme.text-sm;
@@ -81,7 +86,25 @@ export component AccountActions inherits HorizontalLayout {
         enabled: !Account.busy;
         clicked => { Account.unlock(); }
     }
-    Button {
+    if Account.locks && !Account.locked: Button {
+        height: 30px;
+        kind: "danger";
+        font-size: Theme.text-sm;
+        text: "Lock";
+        has-icon: true;
+        icon: Icons.lock;
+        enabled: !Account.busy && Account.lock-refused == "";
+        clicked => { Account.set-disabled(true); }
+    }
+    if Account.locks && !Account.locked && Account.lock-refused != "": Text {
+        text: "Can't lock: " + Account.lock-refused;
+        font-size: Theme.text-sm;
+        color: Theme.text-secondary;
+        vertical-alignment: center;
+        overflow: elide;
+        min-width: 0px;
+    }
+    if !Account.locks: Button {
         height: 30px;
         kind: Account.disabled ? "ghost" : "danger";
         font-size: Theme.text-sm;
@@ -91,7 +114,7 @@ export component AccountActions inherits HorizontalLayout {
         enabled: !Account.busy;
         clicked => { Account.set-disabled(!Account.disabled); }
     }
-    if !Account.computer: Checkbox {
+    if !Account.computer && Account.can-must-change: Checkbox {
         y: (parent.height - self.height) / 2;
         text: root.narrow ? "Must change password" : "User must change password at next logon";
         controlled: true;

@@ -58,6 +58,7 @@ add_library(browser_core STATIC
     src/recycle_bin.cpp
     src/rights.cpp
     src/reports.cpp
+    src/ppolicy.cpp
     src/results_table.cpp
     src/saved_search.cpp
     src/search.cpp
@@ -186,7 +187,7 @@ if(BROWSER_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(Catch2)
     enable_testing()
-    add_executable(browser_tests tests/runtime_tests.cpp tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp tests/compare_tests.cpp tests/cert_tests.cpp tests/membership_tests.cpp tests/dirsync_server_tests.cpp tests/tree_filter_tests.cpp tests/account_tests.cpp tests/nav_tests.cpp tests/rights_tests.cpp tests/ad_schema_tests.cpp tests/reports_tests.cpp tests/results_table_tests.cpp tests/ranged_tests.cpp tests/ranged_server_tests.cpp tests/recycle_bin_tests.cpp tests/bulk_edit_tests.cpp tests/photo_tests.cpp tests/ad_features_server_tests.cpp)
+    add_executable(browser_tests tests/runtime_tests.cpp tests/model_tests.cpp tests/profile_tests.cpp tests/search_tests.cpp tests/edit_tests.cpp tests/session_tests.cpp tests/write_tests.cpp tests/live_tests.cpp tests/live_server_tests.cpp tests/paging_tests.cpp tests/values_tests.cpp tests/ldif_tests.cpp tests/import_tests.cpp tests/groups_tests.cpp tests/schema_tests.cpp tests/compare_tests.cpp tests/cert_tests.cpp tests/membership_tests.cpp tests/dirsync_server_tests.cpp tests/tree_filter_tests.cpp tests/account_tests.cpp tests/nav_tests.cpp tests/rights_tests.cpp tests/ad_schema_tests.cpp tests/reports_tests.cpp tests/ppolicy_tests.cpp tests/results_table_tests.cpp tests/ranged_tests.cpp tests/ranged_server_tests.cpp tests/recycle_bin_tests.cpp tests/bulk_edit_tests.cpp tests/photo_tests.cpp tests/ad_features_server_tests.cpp)
     target_sources(browser_tests PRIVATE tests/token_groups_tests.cpp tests/token_groups_server_tests.cpp)
     target_link_libraries(browser_tests PRIVATE browser_core Catch2::Catch2WithMain OpenSSL::Crypto)
     target_compile_options(browser_tests PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")

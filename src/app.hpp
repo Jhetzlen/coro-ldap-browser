@@ -165,11 +165,11 @@ class app
 	void export_bulk();
 	// Sends the plan; the dialog's Cancel stops it between requests.
 	void run_bulk(const std::shared_ptr<tab> &t);
-	// app_account.cpp: Active Directory account state, actions and passwords.
+	// app_account.cpp: account state and actions (AD, AD LDS, ppolicy), AD passwords.
 	void connect_account_callbacks();
-	// The selected entry's account state, read when it is an AD account.
+	// The selected entry's account state, read when it may be an account.
 	void load_account(const std::shared_ptr<tab> &t);
-	// The account read of entry `dn` (none: not an AD account), shown if still selected.
+	// The account read of entry `dn` (none: no account), shown if still selected.
 	void show_account(const std::shared_ptr<tab> &t,
 	  const std::string &dn,
 	  ldap::result<std::optional<account_read>> read);

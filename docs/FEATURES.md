@@ -179,6 +179,22 @@ For a quick overview, see the [README](../README.md).
   policy 0000052D, wrong current password 00000056, locked out 00000775), not encrypted;
   the entry is read again afterwards. Any other error on Active Directory with one of
   those codes is worded the same way.
+- **AD LDS accounts**: the same chips and actions, from the attributes it has in place of the
+  userAccountControl flags: msDS-UserAccountDisabled, ms-DS-UserAccountAutoLocked,
+  msDS-UserPasswordExpired, msDS-UserDontExpirePassword (else
+  msDS-User-Account-Control-Computed). It follows its host's policy without publishing it, so
+  there is no date for a lockout's end or a password's expiry. Bulk enable / disable too.
+- **OpenLDAP accounts** (the ppolicy overlay; entries with a password): Active, Locked out
+  (until when) or Locked by an administrator (pwdAccountLockedTime), Password expired with
+  the grace logins left / expires in 12 days · date / never expires, Must change password at
+  next logon (pwdReset), unused for too long (pwdMaxIdle, where the server keeps
+  pwdLastSuccess), pwdStartTime and pwdEndTime. The policy is the entry's pwdPolicySubentry,
+  else the only policy in the directory or the one named cn=default (the server's own
+  ppolicy_default setting is not readable); when none can be read, only what is certain is
+  said. In edit mode: Unlock (which clears the failed logins too), Lock, and "User must change
+  password at next logon" where the policy has pwdMustChange. A policy without pwdLockout
+  makes the server ignore every lock: Lock is then disabled with that reason, and a lock
+  already there shows as "Lock ignored by its policy".
 - **New entry…** (header, or right-click a tree node): Person, Group or Organizational
   unit templates, or any structural class plus auxiliaries; required attributes first,
   optional ones on demand, the DN built live under the parent.

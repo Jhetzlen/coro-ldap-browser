@@ -69,6 +69,7 @@ struct bulk_context
 	std::unordered_map<std::string, ldap::entry> entries{};// by dn_key()
 	std::unordered_map<std::string, std::string> unreadable{};// by dn_key(): why the server would not say
 	std::optional<group_state> group{};// add to, remove from
+	account_kind accounts = account_kind::active_directory;// enable, disable
 	// Whether the entry is the connection's own identity (ad_account.hpp's
 	// bound_to()): never disabled in bulk. None: no entry is.
 	std::function<bool(std::string_view dn, const ldap::entry &e)> is_self{};

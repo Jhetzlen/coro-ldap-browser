@@ -11,6 +11,7 @@ namespace browser {
 auto session::bulk_state(bulk_request request, std::vector<std::string> dns) -> task<ldap::result<bulk_context>>
 {
 	bulk_context out;
+	out.accounts = accounts().value_or(account_kind::active_directory);
 	std::unordered_map<std::string, ldap::error> failed;
 	auto read = co_await read_entries(std::move(dns), bulk_read_attributes(request, active_directory()), &failed);
 	if (!read) {

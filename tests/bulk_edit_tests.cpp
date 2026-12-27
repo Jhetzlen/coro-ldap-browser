@@ -154,6 +154,22 @@ TEST_CASE("enabling clears ACCOUNTDISABLE alone; the bound identity is never dis
 	CHECK(bulk_headline(disable) == "Nothing to change");
 }
 
+TEST_CASE("disabling accounts on AD LDS: msDS-UserAccountDisabled")
+{
+	bulk_context read;
+	read.accounts = account_kind::ad_lds;
+	add(read, make_entry("CN=A,O=App", { "top", "user" }, {}));
+	add(read, make_entry("CN=B,O=App", { "top", "user" }, { { "msDS-UserAccountDisabled", { "TRUE" } } }));
+	add(read, make_entry("CN=C,O=App", { "top", "group" }, {}));
+	const std::vector<bulk_target> targets{ { .dn = "CN=A,O=App" }, { .dn = "CN=B,O=App" }, { .dn = "CN=C,O=App" } };
+	const auto plan = plan_bulk({ .op = bulk_op::disable }, targets, read);
+	CHECK(plan.items[0].record.modifications[0]
+		  == ldif_modification{
+			.operation = ldif_operation::replace, .attribute = "msDS-UserAccountDisabled", .values = { "TRUE" } });
+	CHECK(plan.items[1].status == bulk_status::unchanged);
+	CHECK(plan.items[2].status == bulk_status::blocked);
+}
+
 TEST_CASE("setting and clearing an attribute: values replaced, unchanged when already so")
 {
 	bulk_context read;

@@ -17,11 +17,13 @@ auto session::password_policies() -> task<ldap::result<std::vector<password_poli
 		if (!base || base->empty()) {
 			continue;
 		}
-		const ldap::search_params request{
+		ldap::search_params request{
 			.base = std::move(*base),
 			.filter = *f,
-			.attributes = { "pwdMaxAge" },
 		};
+		for (const auto &name : password_policy_attributes()) {
+			request.attributes.emplace_back(name);
+		}
 		auto found = co_await find_paged(request, tree_page_size);
 		if (!found) {
 			const auto &code = found.error().code;

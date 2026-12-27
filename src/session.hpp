@@ -118,11 +118,13 @@ struct dry_run
 	std::map<std::string, bool, std::less<>> known{};
 };
 
-// An Active Directory account as session::read_account() reads it.
+// An account as session::read_account() reads it.
 struct account_read
 {
 	ldap::entry attributes{};// userAccountControl, the constructed flags and expiry, lockoutTime...
-	ad_policy policy{};// its domain's
+	ad_policy policy{};
+	std::optional<password_policy> password{};// ppolicy: the policy in effect, when readable
+	bool policy_pending = false;// ppolicy: the default policy was not looked for yet// its domain's
 	bool encrypted = false;// TLS or a SASL confidentiality layer: unicodePwd can be written
 };
 
@@ -197,7 +199,7 @@ class session
 	  int size_limit = search_size_limit,
 	  const page_token *from = nullptr,
 	  std::vector<std::string> columns = {}) -> task<ldap::result<search_hits>>;
-	// The OpenLDAP password policies (pwdPolicy entries with a pwdMaxAge)
+	// The OpenLDAP password policies (pwdPolicy entries)
 	// below the roots that the identity can read (session_reports.cpp).
 	[[nodiscard]] auto password_policies() -> task<ldap::result<std::vector<password_policy>>>;
 	// The entry `dn` with `attributes` (a base-object search); nullopt when
@@ -347,10 +349,16 @@ class session
 	// The subschema subentry's definitions, for browsing.
 	[[nodiscard]] auto read_schema() -> task<ldap::result<schema_catalog>>;
 
-	// Active Directory accounts (session_account.cpp): the entry's account
-	// attributes, the constructed ones included, its domain's policy (read
-	// once per domain) and whether the connection is encrypted.
-	[[nodiscard]] auto read_account(std::string_view dn) -> task<ldap::result<account_read>>;
+	// Accounts (session_account.cpp). Which kind this server's entries can be;
+	// nullopt when it keeps no account state the browser knows: neither
+	// Active Directory, AD LDS nor an OpenLDAP with the ppolicy overlay.
+	[[nodiscard]] auto accounts() const -> std::optional<account_kind>;
+	// The entry's account attributes, the constructed ones included, the
+	// policy in effect (Active Directory: its domain's, read once per domain)
+	// and whether the connection is encrypted. OpenLDAP's default policy takes
+	// a search of the directory, once: without find_policy it is left out and
+	// policy_pending says so.
+	[[nodiscard]] auto read_account(std::string_view dn, bool find_policy = true) -> task<ldap::result<account_read>>;
 	[[nodiscard]] auto account_modify(std::string_view dn, account_change change) -> task<ldap::result<void>>;
 	// ldap::ad::reset_password and change_password: one modify of unicodePwd,
 	// refused before sending on a connection neither TLS nor a SASL
@@ -437,7 +445,10 @@ class session
 	std::shared_ptr<const directory_schema> schema_{};
 	// What the pool binds with, password included (use_password()).
 	std::shared_ptr<connect_params> credentials_{};
+	[[nodiscard]] auto read_ppolicy_account(std::string dn, bool find_policy) -> task<ldap::result<account_read>>;
 	std::map<std::string, ad_policy, std::less<>> policies_{};// by domain DN
+	// The default ppolicy's DN once looked for; empty: none found.
+	std::optional<std::string> default_policy_{};
 	std::optional<std::string> authz_id_{};// the identity Get Effective Rights asks about, once known
 	std::optional<ldap::entry> root_dse_{};// as open() read it: every attribute
 	// Paged (and sorted, VLV) searches at once on the one connection: one

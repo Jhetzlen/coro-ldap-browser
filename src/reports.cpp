@@ -99,16 +99,6 @@ namespace {
 		return v ? std::optional<T>(*v) : std::nullopt;
 	}
 
-	auto integer(std::string_view text) -> std::optional<std::int64_t>
-	{
-		std::int64_t v = 0;
-		const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), v);
-		if (ec != std::errc{} || end != text.data() + text.size() || text.empty()) {
-			return std::nullopt;
-		}
-		return v;
-	}
-
 	void put(ldap::entry &e, std::string_view type, const std::string &value)
 	{
 		e.attributes.emplace_back(
@@ -116,17 +106,6 @@ namespace {
 	}
 
 	auto days_of(int days) -> chrono::seconds { return chrono::days(std::clamp(days, 0, max_report_days)); }
-
-	// The ppolicy entry an entry falls under: its pwdPolicySubentry, else the default.
-	auto policy_for(const ldap::entry &e, std::span<const password_policy> policies) -> const password_policy *
-	{
-		if (const auto named = first_of(e, "pwdPolicySubentry")) {
-			const auto it =
-			  std::ranges::find_if(policies, [&named](const password_policy &p) { return same_dn(p.dn, *named); });
-			return it != policies.end() ? &*it : nullptr;
-		}
-		return default_policy(policies);
-	}
 
 }// namespace
 
@@ -166,32 +145,6 @@ auto report_info(report_kind kind) -> report_definition
 }
 
 auto generalized_time(chrono::sys_seconds t) -> std::string { return std::format("{:%Y%m%d%H%M%S}Z", t); }
-
-auto parse_password_policy(const ldap::entry &e) -> std::optional<password_policy>
-{
-	const auto age = first_of(e, "pwdMaxAge");
-	if (!age) {
-		return std::nullopt;
-	}
-	const auto seconds = integer(*age);
-	if (!seconds || *seconds < 0) {
-		return std::nullopt;
-	}
-	return password_policy{ .dn = std::string(e.dn), .max_age = *seconds };
-}
-
-auto default_policy(std::span<const password_policy> policies) -> const password_policy *
-{
-	if (policies.size() == 1) {
-		return policies.data();
-	}
-	for (const auto &p : policies) {
-		if (text::ascii_lower(p.dn).starts_with("cn=default,") || text::ascii_lower(p.dn) == "cn=default") {
-			return &p;
-		}
-	}
-	return nullptr;
-}
 
 auto needs_policies(report_kind kind) -> bool { return kind == report_kind::ppolicy_password_expiring; }
 
