@@ -20,7 +20,7 @@ Get the latest version from the **[releases page](https://github.com/Jhetzlen/co
 
 ### Windows
 
-Download `coro-ldap-browser-…-windows-x64.exe` and double-click it.
+Download `coro-ldap-browser-…-windows-x64.exe` and double-click it. You need 64-bit Windows 10 or later.
 
 Windows may say *"Windows protected your PC"*, because the app has no paid Microsoft-recognised
 certificate. Choose **More info**, then **Run anyway**. You can
