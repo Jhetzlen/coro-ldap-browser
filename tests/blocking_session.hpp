@@ -14,6 +14,9 @@ namespace browser {
 
 class blocking_session
 {
+	// Before its uses: some GCC 16 builds do not deduce its type otherwise.
+	template<class F> static auto wait(F make) { return runtime().block_on(std::move(make)); }
+
   public:
 	[[nodiscard]] static auto open(connect_params p, std::function<void(std::string)> notice = {})
 	  -> ldap::result<blocking_session>
@@ -147,7 +150,8 @@ class blocking_session
 	[[nodiscard]] auto reset_password(std::string dn, std::string password)
 	{
 		return wait([&] { return s_->reset_password(std::move(dn), std::move(password)); });
-	}	[[nodiscard]] auto read_server_info() { return wait([&] { return s_->read_server_info(); }); }
+	}
+	[[nodiscard]] auto read_server_info() { return wait([&] { return s_->read_server_info(); }); }
 	[[nodiscard]] auto read_schema() { return wait([&] { return s_->read_schema(); }); }
 	void close()
 	{
@@ -159,8 +163,6 @@ class blocking_session
 
   private:
 	explicit blocking_session(std::unique_ptr<session> s) noexcept : s_(std::move(s)) {}
-
-	template<class F> static auto wait(F make) { return runtime().block_on(std::move(make)); }
 
 	std::unique_ptr<session> s_;
 };

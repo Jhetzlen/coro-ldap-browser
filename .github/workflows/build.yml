@@ -63,11 +63,15 @@ jobs:
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\.vcpkg-cache,readwrite
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: image
+        shell: pwsh
+        run: '"version=$env:ImageVersion" >> $env:GITHUB_OUTPUT'
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: vcpkg-cache
         with:
           path: .vcpkg-cache
-          key: vcpkg-${{ hashFiles('packaging/windows/vcpkg.json') }}-${{ github.run_id }}
-          restore-keys: vcpkg-${{ hashFiles('packaging/windows/vcpkg.json') }}-
+          key: vcpkg-${{ steps.image.outputs.version }}-${{ hashFiles('packaging/windows/vcpkg.json') }}
+          restore-keys: vcpkg-
       - name: vcpkg, at the manifest's baseline
         shell: pwsh
         run: |
@@ -79,6 +83,19 @@ jobs:
           git -C $env:VCPKG_ROOT checkout -q FETCH_HEAD
           & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
           New-Item -ItemType Directory -Force .vcpkg-cache | Out-Null
+      # Where package-windows.ps1 looks for them. A step of its own, so that a failed build
+      # or test still saves them in the cache.
+      - name: ICU and OpenSSL
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_ROOT/vcpkg.exe" install --triplet x64-windows-static `
+            --x-manifest-root=packaging/windows --x-install-root=build/vcpkg_installed/x64-windows-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        with:
+          path: .vcpkg-cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Build, test and package
         shell: pwsh
         env:

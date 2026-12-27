@@ -78,6 +78,7 @@ while ((${#queue[@]})); do
 			dir="$appdir/usr/lib/cxx" # only used when the system's is older: see AppRun
 		fi
 		install -m 755 "$CONDA_PREFIX/lib/$lib" "$dir/$lib"
+		"${STRIP:-strip}" --strip-unneeded "$dir/$lib"
 		patchelf --set-rpath "\$ORIGIN" "$dir/$lib"
 		queue+=("$dir/$lib")
 	done
@@ -108,9 +109,18 @@ for lib in "${!seen[@]}"; do
 import json, sys
 m = json.load(open(sys.argv[1]))
 print(m["name"], m["extracted_package_dir"] + "/info/licenses")' "$meta")
+	# GCC's runtime libraries have theirs in the environment instead.
+	if [[ "$name" == libstdcxx || "$name" == libgcc ]]; then
+		licences="$CONDA_PREFIX/share/licenses/gcc-libs"
+	fi
+	files="$(find "$licences" -type f)"
+	if [[ -z "$files" ]]; then
+		echo "no licence text for $lib ($name)" >&2
+		exit 1
+	fi
 	while IFS= read -r file; do
 		notices+=("$name=$file")
-	done < <(find "$licences" -type f)
+	done <<< "$files"
 done
 python "$repo/scripts/third-party-notices.py" \
 	"$appdir/usr/share/doc/coro-ldap-browser/THIRD-PARTY-NOTICES.txt" "$build" "${notices[@]}"

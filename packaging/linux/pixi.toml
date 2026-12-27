@@ -23,6 +23,8 @@ fontconfig = "*"
 # Headers and .pc files the ones above ask for.
 zlib = "*"
 glib = "*"
+freetype = "*"
+expat = "*"
 # Making the AppImage.
 patchelf = "*"
 squashfs-tools = "*"
