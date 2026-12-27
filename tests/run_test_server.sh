@@ -4,7 +4,8 @@
 #   tests/run_test_server.sh ctest --test-dir build --output-on-failure
 # Without a command it prints how to connect and waits for Ctrl-C.
 #
-# The database has the syncprov overlay (RFC 4533, for the live feed), and
+# The database has the syncprov overlay (RFC 4533, for the live feed) and
+# ppolicy (password policies), and
 # cn=Monitor is readable by the rootdn when the image has back_monitor.
 # slapd listens on ldap:// (StartTLS too), ldaps:// and an ldapi:// socket,
 # with a throwaway CA. The command sees:
@@ -129,6 +130,14 @@ syncprov-sessionlog 100
 access to attrs=userPassword by self read by anonymous auth by * none
 access to * by * read
 CONF
+# Password policies (ppolicy): slapd 2.5+, whose overlay brings its schema. Its default policy does
+# not exist until a test adds it: nothing is enforced for the others.
+if [[ -n "$native" && ( ! -e /usr/lib/ldap/ppolicy.la && ! -e /usr/lib/ldap/ppolicy.so || -e /etc/ldap/schema/ppolicy.schema ) ]]; then
+	echo "run_test_server.sh: no usable ppolicy overlay, its tests are skipped" >&2
+else
+	sed -i -e 's/^moduleload syncprov$/&\nmoduleload ppolicy/' \
+		-e 's/^overlay syncprov$/overlay ppolicy\nppolicy_default "cn=default,ou=ppolicy,dc=example,dc=org"\n&/' "$dir/slapd.conf"
+fi
 sed -e 's/^moduleload syncprov$/&\nmoduleload sssvlv/' -e 's/^overlay syncprov$/&\noverlay sssvlv/' \
 	"$dir/slapd.conf" > "$dir/slapd-sssvlv.conf"
 # cn=Monitor (read only, for the rootdn), added when the image has back_monitor.

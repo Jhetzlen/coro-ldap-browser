@@ -1,5 +1,5 @@
-// session's Active Directory account reads: the constructed attributes,
-// the domain's policy, whether the connection is encrypted; password resets
+// session's account reads: the constructed attributes and the domain's
+// policy (Active Directory), the ppolicy overlay's (OpenLDAP), whether the connection is encrypted; password resets
 // and changes through coro-ldap's ldap::ad.
 #include "session.hpp"
 
@@ -29,29 +29,84 @@ namespace {
 
 }// namespace
 
-auto session::read_account(std::string_view dn) -> task<ldap::result<account_read>>
+auto session::accounts() const -> std::optional<account_kind>
 {
+	if (domain_controller(kind_)) {
+		return account_kind::active_directory;
+	}
+	if (kind_ == server_kind::ad_lds) {
+		return account_kind::ad_lds;
+	}
+	// The overlay brings its schema with it; a schema that cannot be read decides nothing.
+	if (kind_ == server_kind::openldap
+		&& (!schema_ || schema_->empty() || schema_->attribute("pwdAccountLockedTime") != nullptr)) {
+		return account_kind::ppolicy;
+	}
+	return std::nullopt;
+}
+
+auto session::read_ppolicy_account(std::string dn, bool find_policy) -> task<ldap::result<account_read>>
+{
+	auto entry = co_await read_one(dn, account_attributes(account_kind::ppolicy));
+	if (!entry) {
+		co_return std::unexpected(std::move(entry.error()));
+	}
+	account_read out;
+	if (!*entry) {
+		co_return out;
+	}
+	out.attributes = std::move(**entry);
+	if (!has_ppolicy_account(out.attributes, {})) {
+		co_return out;
+	}
+	std::string policy;
+	if (const auto *named = out.attributes.find("pwdPolicySubentry"); named != nullptr && !named->empty()) {
+		policy = std::string(named->front());
+	} else if (default_policy_) {
+		policy = *default_policy_;
+	} else if (!find_policy) {
+		out.policy_pending = true;
+		co_return out;
+	} else {
+		const auto all = co_await password_policies();
+		if (!all) {
+			co_return out;// looked for again next time
+		}
+		const auto *found = default_policy(*all);
+		default_policy_ = found != nullptr ? found->dn : std::string();
+		if (found != nullptr) {
+			out.password = *found;
+		}
+		co_return out;
+	}
+	if (!policy.empty()) {
+		// Read each time: it is one entry, and an administrator may be changing it.
+		if (auto read = co_await read_one(policy, password_policy_attributes()); read && *read) {
+			out.password = parse_password_policy(**read);
+		}
+	}
+	co_return out;
+}
+
+auto session::read_account(std::string_view dn, bool find_policy) -> task<ldap::result<account_read>>
+{
+	const auto kind = accounts();
+	if (kind == account_kind::ppolicy) {
+		co_return co_await read_ppolicy_account(std::string(dn), find_policy);
+	}
 	auto base = ldap::dn::parse(dn);
 	if (!base) {
 		co_return std::unexpected(std::move(base.error()));
 	}
-	const std::string domain = domain_of(dn);
+	// AD LDS follows its host's policy, which it does not publish.
+	const std::string domain = kind == account_kind::ad_lds ? std::string() : domain_of(dn);
 	const auto cached = policies_.find(domain);
 	const bool need_policy = cached == policies_.end() && !domain.empty();
 	auto read = co_await on_lease(true, [&](ldap::connection &conn) -> task<ldap::result<account_read>> {
 		account_read out;
 		out.encrypted = conn.is_tls() || conn.security_layer() == ldap::sasl_protection::confidentiality;
-		auto entry = co_await read_one(conn,
-		  *base,
-		  { "objectClass",
-			"userAccountControl",
-			std::string(computed_account_control),
-			std::string(computed_password_expiry),
-			"lockoutTime",
-			"pwdLastSet",
-			"accountExpires",
-			"userPrincipalName",
-			"sAMAccountName" });
+		auto entry = co_await read_one(
+		  conn, *base, account_attributes(kind.value_or(account_kind::active_directory)));
 		if (!entry) {
 			co_return std::unexpected(std::move(entry.error()));
 		}

@@ -27,10 +27,12 @@ void write_pkcs12(const std::filesystem::path &file, const char *password)
 	ASN1_INTEGER_set(X509_get_serialNumber(cert.get()), 1);
 	X509_gmtime_adj(X509_getm_notBefore(cert.get()), 0);
 	X509_gmtime_adj(X509_getm_notAfter(cert.get()), 3600);
-	X509_NAME *name = X509_get_subject_name(cert.get());
+	// Its own name object: OpenSSL 4 gives the certificate's as const.
+	const std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)> name(X509_NAME_new(), X509_NAME_free);
 	X509_NAME_add_entry_by_txt(
-	  name, "CN", MBSTRING_UTF8, reinterpret_cast<const unsigned char *>("Prüfung"), -1, -1, 0);
-	X509_set_issuer_name(cert.get(), name);
+	  name.get(), "CN", MBSTRING_UTF8, reinterpret_cast<const unsigned char *>("Prüfung"), -1, -1, 0);
+	X509_set_subject_name(cert.get(), name.get());
+	X509_set_issuer_name(cert.get(), name.get());
 	X509_set_pubkey(cert.get(), key.get());
 	REQUIRE(X509_sign(cert.get(), key.get(), EVP_sha256()) > 0);
 	const std::unique_ptr<PKCS12, decltype(&PKCS12_free)> p12(

@@ -1,4 +1,5 @@
-// Active Directory accounts: the state an entry's attributes say (disabled,
+// Accounts: Active Directory's, AD LDS's and OpenLDAP's (whose state ppolicy.hpp
+// reads). For Active Directory the state an entry's attributes say (disabled,
 // locked out, password expiry) and the modifications that change it
 // (unlock, enable / disable, must change password), with AD's errors in
 // words; password resets and changes are coro-ldap's ldap::ad ones. No I/O.
@@ -40,9 +41,17 @@ struct ad_policy
 	std::optional<std::int64_t> lockout_duration{};
 };
 
+// Which attributes hold an account's state, and take its changes.
+enum class account_kind : std::uint8_t {
+	active_directory,// userAccountControl
+	ad_lds,// one attribute per flag (msDS-UserAccountDisabled...)
+	ppolicy,// OpenLDAP's password policy overlay (ppolicy.hpp)
+};
+
 struct account_state
 {
-	bool applies = false;// an AD user or computer: objectClass user and a userAccountControl
+	account_kind kind = account_kind::active_directory;
+	bool applies = false;// the entry is an account whose state could be read
 	bool computer = false;
 	ldap::ad::user_account_control control{};// userAccountControl
 	std::string control_value{};// as read, for the assertion of a change
@@ -53,7 +62,19 @@ struct account_state
 	bool never_expires = false;// DONT_EXPIRE_PASSWD, or no maximum age in the domain
 	bool expired = false;
 	std::optional<std::chrono::sys_seconds> expires{};// when the password expires
-	bool account_expired = false;// accountExpires in the past
+	bool account_expired = false;// accountExpires (ppolicy: pwdEndTime) in the past
+	// Whether the actions can be offered; ppolicy depends on the policy in effect.
+	bool can_unlock = false;
+	bool can_must_change = true;
+	// ppolicy only
+	bool policy_known = true;
+	bool locked_by_admin = false;// pwdAccountLockedTime 000001010000Z: no end
+	bool lock_may_have_ended = false;// the policy, so the lock's duration, is unknown
+	bool lock_ignored = false;// a lock is set, but the policy has no pwdLockout
+	bool idle = false;// refused: not used for longer than pwdMaxIdle
+	std::string lock_refused{};// why locking would have no known effect; empty: it can be locked
+	std::optional<std::chrono::sys_seconds> not_before{};// pwdStartTime, still to come
+	std::int64_t grace_logins = 0;// expired: how many logins it still allows
 };
 
 // `user`: the entry's attributes ("*"); `extra`: its operational and
@@ -62,6 +83,16 @@ struct account_state
   const ldap::entry &extra,
   const ad_policy &policy,
   std::chrono::system_clock::time_point now) -> account_state;
+
+// The same on AD LDS: msDS-UserAccountDisabled, ms-DS-UserAccountAutoLocked,
+// msDS-UserPasswordExpired and msDS-UserDontExpirePassword in place of the
+// userAccountControl flags. Its policy is the host's: no lockout end nor
+// expiry date to show.
+[[nodiscard]] auto lds_account_state_of(const ldap::entry &user,
+  const ldap::entry &extra,
+  std::chrono::system_clock::time_point now) -> account_state;
+// What session::read_account() asks for on each kind.
+[[nodiscard]] auto account_attributes(account_kind kind) -> std::vector<std::string>;
 
 enum class chip_tone : std::uint8_t { neutral, good, warning, bad };
 
@@ -97,12 +128,17 @@ struct account_change
 // AD's spelling of userAccountControl: a signed 32-bit decimal.
 [[nodiscard]] auto account_control_text(ldap::ad::user_account_control control) -> std::string;
 
-// Replaces userAccountControl, asserting the value read.
+// Active Directory: userAccountControl replaced, asserting the value read.
+// AD LDS: msDS-UserAccountDisabled. ppolicy: locked until an administrator
+// unlocks (pwdAccountLockedTime 000001010000Z), or unlocked.
 [[nodiscard]] auto set_disabled_change(const account_state &s, bool disabled) -> account_change;
-// lockoutTime replaced with 0.
-[[nodiscard]] auto unlock_change() -> account_change;
-// pwdLastSet replaced with 0 (must change) or -1 (now: no longer must).
-[[nodiscard]] auto must_change_change(bool must_change) -> account_change;
+// lockoutTime replaced with 0; ppolicy: pwdAccountLockedTime deleted (the
+// overlay then clears the failures too).
+[[nodiscard]] auto unlock_change(account_kind kind = account_kind::active_directory) -> account_change;
+// pwdLastSet replaced with 0 (must change) or -1 (now: no longer must);
+// ppolicy: pwdReset TRUE, or removed.
+[[nodiscard]] auto must_change_change(bool must_change, account_kind kind = account_kind::active_directory)
+  -> account_change;
 
 // What is missing from the password dialog before anything is sent: the
 // current password of a change (old_password given), the new one; empty
@@ -153,7 +189,9 @@ enum class account_action : std::uint8_t { unlock, enable, disable, must_change,
 [[nodiscard]] auto ad_error_code(std::string_view diagnostic) -> std::optional<std::uint32_t>;
 // One sentence for an action's failure, from the result code and AD's code:
 // which right or policy the action needed, else ldap::ad::explain()'s words.
-[[nodiscard]] auto explain_account_error(const ldap::error &e, account_action action) -> std::string;
+[[nodiscard]] auto explain_account_error(const ldap::error &e,
+  account_action action,
+  account_kind kind = account_kind::active_directory) -> std::string;
 // "the account is locked out" as a sentence: "The account is locked out".
 [[nodiscard]] auto sentence(std::string_view text) -> std::string;
 

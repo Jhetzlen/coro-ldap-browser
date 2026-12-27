@@ -24,7 +24,7 @@ namespace {
 	using detail::to_string;
 
 	// What selecting an entry reads, sent together: the entry (user and
-	// operational attributes), its Active Directory account and, on AD or
+	// operational attributes), its account state and, on AD or
 	// without Get Effective Rights, its rights; GER asks about the entry's
 	// attributes, so it follows the entry.
 	struct entry_load
@@ -48,10 +48,10 @@ namespace {
 
 	auto read_account_of(session &s, std::string dn) -> task<ldap::result<std::optional<account_read>>>
 	{
-		if (!ad_family(s.kind()) || container_name(dn)) {
+		if (!s.accounts() || container_name(dn)) {
 			co_return std::optional<account_read>{};
 		}
-		auto read = co_await s.read_account(dn);
+		auto read = co_await s.read_account(dn, false);
 		if (!read) {
 			co_return std::unexpected(std::move(read.error()));
 		}

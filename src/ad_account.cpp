@@ -1,6 +1,7 @@
 #include "ad_account.hpp"
 
 #include "model.hpp"
+#include "ppolicy.hpp"
 #include "session.hpp"
 #include "text.hpp"
 #include "values.hpp"
@@ -19,6 +20,9 @@ namespace chrono = std::chrono;
 namespace ad = ldap::ad;
 
 namespace {
+
+	constexpr std::string_view lds_disabled = "msDS-UserAccountDisabled";
+	constexpr std::string_view ppolicy_locked_time = "pwdAccountLockedTime";
 
 	auto first_value(const ldap::entry &a, const ldap::entry &b, std::string_view name) -> const std::pmr::string *
 	{
@@ -90,6 +94,7 @@ auto account_state_of(const ldap::entry &user,
 		return s;
 	}
 	s.applies = true;
+	s.can_unlock = true;
 	s.computer = has_class(user, "computer");
 	s.control = *bits;
 	s.control_value = std::string(*control);
@@ -143,6 +148,63 @@ auto account_state_of(const ldap::entry &user,
 	return s;
 }
 
+auto lds_account_state_of(const ldap::entry &user, const ldap::entry &extra, chrono::system_clock::time_point now)
+  -> account_state
+{
+	using enum ad::user_account_control;
+	account_state s;
+	s.kind = account_kind::ad_lds;
+	const auto *disabled = first_value(user, extra, lds_disabled);
+	const auto computed = decoded<ad::user_account_control>(first_value(user, extra, computed_account_control));
+	if (!has_class(user, "user") && disabled == nullptr) {
+		return s;
+	}
+	const auto set = [&](std::string_view name, ad::user_account_control bit) {
+		const auto *v = first_value(user, extra, name);
+		return v != nullptr ? text::iequals(*v, "TRUE") : computed && ad::has(*computed, bit);
+	};
+	s.applies = true;
+	s.can_unlock = true;
+	s.disabled = set(lds_disabled, account_disable);
+	s.control_value = s.disabled ? "TRUE" : "FALSE";
+	s.locked = set("ms-DS-UserAccountAutoLocked", lockout);
+	s.never_expires = set("msDS-UserDontExpirePassword", dont_expire_passwd);
+	s.must_change =
+	  decoded<ad::filetime_clock::time_point>(first_value(user, extra, "pwdLastSet")) == ad::pwd_must_change;
+	s.expired = !s.must_change && set("msDS-UserPasswordExpired", password_expired);
+	if (const auto when = filetime(first_value(user, extra, "accountExpires"))) {
+		s.account_expired = *when <= chrono::floor<chrono::seconds>(now);
+	}
+	return s;
+}
+
+auto account_attributes(account_kind kind) -> std::vector<std::string>
+{
+	std::vector<std::string> out{ "objectClass", "lockoutTime", "pwdLastSet", "accountExpires" };
+	switch (kind) {
+	case account_kind::active_directory:
+		out.insert(out.end(),
+		  { "userAccountControl",
+			std::string(computed_account_control),
+			std::string(computed_password_expiry),
+			"userPrincipalName",
+			"sAMAccountName" });
+		return out;
+	case account_kind::ad_lds:
+		out.insert(out.end(),
+		  { std::string(lds_disabled),
+			"ms-DS-UserAccountAutoLocked",
+			"msDS-UserPasswordExpired",
+			"msDS-UserDontExpirePassword",
+			std::string(computed_account_control),
+			"userPrincipalName" });
+		return out;
+	case account_kind::ppolicy:
+		break;
+	}
+	return ppolicy_account_attributes();
+}
+
 auto account_chips(const account_state &s, chrono::system_clock::time_point now, const date_formatter &dates)
   -> std::vector<account_chip>
 {
@@ -151,11 +213,33 @@ auto account_chips(const account_state &s, chrono::system_clock::time_point now,
 		return out;
 	}
 	const auto at = chrono::floor<chrono::seconds>(now);
-	out.push_back(s.disabled ? account_chip{ "Disabled", chip_tone::bad } : account_chip{ "Enabled", chip_tone::good });
-	if (s.locked) {
-		out.push_back({ s.locked_until ? std::format("Locked out until {}", dates.time_of_day(*s.locked_until))
-									   : std::string("Locked out"),
-		  chip_tone::bad });
+	if (s.kind != account_kind::ppolicy) {
+		out.push_back(s.disabled ? account_chip{ "Disabled", chip_tone::bad } : account_chip{ "Enabled", chip_tone::good });
+	} else if (!s.locked && !s.idle && !s.account_expired && !s.not_before) {
+		out.push_back({ "Active", chip_tone::good });// no "disabled" there: an administrator's lock instead
+	}
+	if (s.locked_by_admin) {
+		out.push_back({ "Locked by an administrator", chip_tone::bad });
+	} else if (s.lock_may_have_ended) {
+		out.push_back({ "Locked out, may have ended", chip_tone::warning });
+	} else if (s.locked) {
+		std::string text = "Locked out";
+		if (s.locked_until) {
+			text += std::format(" until {}", dates.time_of_day(*s.locked_until));
+			if (*s.locked_until - at >= chrono::days(1)) {
+				text += std::format(" · {}", dates.date(*s.locked_until));
+			}
+		}
+		out.push_back({ std::move(text), chip_tone::bad });
+	}
+	if (s.lock_ignored) {
+		out.push_back({ "Lock ignored by its policy", chip_tone::warning });
+	}
+	if (s.idle) {
+		out.push_back({ "Locked: unused for too long", chip_tone::bad });
+	}
+	if (s.not_before) {
+		out.push_back({ std::format("Not active before {}", dates.date_time(*s.not_before)), chip_tone::bad });
 	}
 	if (s.account_expired) {
 		out.push_back({ "Account expired", chip_tone::bad });
@@ -166,7 +250,12 @@ auto account_chips(const account_state &s, chrono::system_clock::time_point now,
 	if (s.must_change) {
 		out.push_back({ "Must change password at next logon", chip_tone::warning });
 	} else if (s.expired) {
-		out.push_back({ "Password expired", chip_tone::bad });
+		out.push_back(s.grace_logins > 0
+						? account_chip{ std::format("Password expired · {} grace login{} left",
+										  s.grace_logins,
+										  s.grace_logins == 1 ? "" : "s"),
+							  chip_tone::warning }
+						: account_chip{ "Password expired", chip_tone::bad });
 	} else if (s.never_expires) {
 		out.push_back({ "Password never expires", chip_tone::neutral });
 	} else if (s.expires) {
@@ -210,21 +299,40 @@ auto account_control_text(ad::user_account_control control) -> std::string
 auto set_disabled_change(const account_state &s, bool disabled) -> account_change
 {
 	account_change out;
+	if (s.kind == account_kind::ad_lds) {
+		out.changes.push_back(replace(lds_disabled, disabled ? "TRUE" : "FALSE"));
+		return out;// the whole flag is written: nothing of the value read to protect
+	}
+	if (s.kind == account_kind::ppolicy) {
+		if (!disabled) {
+			return unlock_change(s.kind);
+		}
+		out.changes.push_back(replace(ppolicy_locked_time, "000001010000Z"));
+		return out;
+	}
 	out.changes.push_back(replace("userAccountControl", account_control_text(with_disabled(s.control, disabled))));
 	out.guard = std::pair<std::string, std::string>("userAccountControl", s.control_value);
 	return out;
 }
 
-auto unlock_change() -> account_change
+auto unlock_change(account_kind kind) -> account_change
 {
 	account_change out;
+	if (kind == account_kind::ppolicy) {
+		out.changes.push_back(ldap::mod::remove(ppolicy_locked_time));
+		return out;
+	}
 	out.changes.push_back(replace("lockoutTime", "0"));
 	return out;
 }
 
-auto must_change_change(bool must_change) -> account_change
+auto must_change_change(bool must_change, account_kind kind) -> account_change
 {
 	account_change out;
+	if (kind == account_kind::ppolicy) {
+		out.changes.push_back(must_change ? replace("pwdReset", "TRUE") : ldap::mod::remove("pwdReset"));
+		return out;
+	}
 	out.changes.push_back(replace("pwdLastSet", must_change ? "0" : "-1"));
 	return out;
 }
@@ -315,8 +423,18 @@ auto ad_error_code(std::string_view diagnostic) -> std::optional<std::uint32_t>
 	return code;
 }
 
-auto explain_account_error(const ldap::error &e, account_action action) -> std::string
+auto explain_account_error(const ldap::error &e, account_action action, account_kind kind) -> std::string
 {
+	if (kind == account_kind::ppolicy) {
+		if (e.code == ldap::errc::insufficient_access_rights) {
+			return std::format("Not allowed: this needs the right to write {} on the account",
+			  action == account_action::must_change ? "pwdReset" : ppolicy_locked_time);
+		}
+		if (e.code == ldap::errc::no_such_attribute && action == account_action::unlock) {
+			return "The account is no longer locked: it was read again";
+		}
+		return explain(e, false).summary;
+	}
 	constexpr std::uint32_t access_denied = 0x5;
 	constexpr std::uint32_t password_restriction = 0x52D;// ERROR_PASSWORD_RESTRICTION
 	const bool password = action == account_action::reset_password || action == account_action::change_password;
@@ -347,7 +465,8 @@ auto explain_account_error(const ldap::error &e, account_action action) -> std::
 			return "Not allowed: unlocking needs the right to write lockoutTime on the account";
 		case account_action::enable:
 		case account_action::disable:
-			return "Not allowed: this needs the right to write userAccountControl on the account";
+			return std::format("Not allowed: this needs the right to write {} on the account",
+			  kind == account_kind::ad_lds ? lds_disabled : "userAccountControl");
 		case account_action::must_change:
 			return "Not allowed: this needs the right to write pwdLastSet on the account";
 		}
