@@ -1,8 +1,8 @@
 // "Browse…" beside every path, and the question before a file is replaced.
-#include "app.hpp"
-#include "app_detail.hpp"
 
 // After Slint's headers on Windows: the window's handle.
+#include "app_files.hpp"
+#include "app_edit.hpp"
 #include "file_dialog.hpp"
 
 #include <filesystem>
@@ -56,12 +56,12 @@ namespace {
 
 }// namespace
 
-void app::connect_file_callbacks()
+void file_paths::connect_callbacks()
 {
-	ui_->global<Files>().on_browse([this](const slint::SharedString &kind) { browse_file(to_string(kind)); });
+	ui_->global<Files>().on_browse([this](const slint::SharedString &kind) { browse(to_string(kind)); });
 }
 
-auto app::typed_path(const std::string &kind) const -> std::string
+auto file_paths::typed_path(const std::string &kind) const -> std::string
 {
 	const auto &b = ui_->global<Browser>();
 	return to_string(kind == "ca"		? b.get_form_ca_file()
@@ -74,7 +74,7 @@ auto app::typed_path(const std::string &kind) const -> std::string
 										: b.get_file_path());
 }
 
-void app::browse_file(const std::string &kind)
+void file_paths::browse(const std::string &kind)
 {
 	const auto &b = ui_->global<Browser>();
 	auto request = request_for(kind, b.get_export_format() == 1);
@@ -86,7 +86,7 @@ void app::browse_file(const std::string &kind)
 	// the user may have gone elsewhere by the time they choose.
 	const auto place = [this] {
 		const auto &b = ui_->global<Browser>();
-		return std::tuple(b.get_page(), b.get_profile_index(), to_string(b.get_dialog()), dialog_dn_, active().get());
+		return std::tuple(b.get_page(), b.get_profile_index(), to_string(b.get_dialog()), app_.editor().dialog_dn(), active().get());
 	};
 	const int serial = ++picker_serial_;
 	// Assigned over: one still open is closed first.
@@ -104,13 +104,13 @@ void app::browse_file(const std::string &kind)
 			  if (!chosen) {
 				  ui_->global<Browser>().set_toast(slint::SharedString(chosen.error()));
 			  } else if (*chosen) {
-				  file_chosen(kind, **chosen);
+				  path_chosen(kind, **chosen);
 			  }
 		  });
 	});
 }
 
-void app::file_chosen(const std::string &kind, const std::string &path)
+void file_paths::path_chosen(const std::string &kind, const std::string &path)
 {
 	const auto &b = ui_->global<Browser>();
 	const slint::SharedString text(path);
@@ -140,7 +140,7 @@ void app::file_chosen(const std::string &kind, const std::string &path)
 	}
 }
 
-auto app::may_write(const std::string &typed) -> bool
+auto file_paths::may_write(const std::string &typed) -> bool
 {
 	const auto &f = ui_->global<Files>();
 	const std::filesystem::path path(expand_home(typed));
@@ -156,7 +156,7 @@ auto app::may_write(const std::string &typed) -> bool
 	return false;
 }
 
-void app::forget_replace()
+void file_paths::forget_replace()
 {
 	replace_agreed_.clear();
 	ui_->global<Files>().set_replace_asked("");

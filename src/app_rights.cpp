@@ -1,7 +1,8 @@
 // The bound identity's effective rights on the entry shown: the header's
 // "Your rights" indicator, the attributes edit mode locks, the classes the
 // new-entry dialog offers and the refusals of Delete / Rename / Move.
-#include "app_detail.hpp"
+#include "app_rights.hpp"
+#include "app_edit.hpp"
 #include "rights.hpp"
 #include "text.hpp"
 
@@ -21,11 +22,11 @@ namespace {
 
 }// namespace
 
-void app::load_rights(const std::shared_ptr<tab> &t)
+void rights_panel::load(const std::shared_ptr<tab> &t)
 {
 	t->rights.reset();
-	attach_rights(*t);
-	push_rights(*t);
+	attach(*t);
+	push(*t);
 	if (!t->has_current || t->selected.empty()) {
 		return;
 	}
@@ -34,11 +35,11 @@ void app::load_rights(const std::shared_ptr<tab> &t)
 	  [dn = t->selected, attributes = rights_request_attributes(t->current.user, t->schema.get())](
 		std::unique_ptr<session> &s) { return s->read_rights(dn, attributes); },
 	  [this, dn = t->selected](
-		const std::shared_ptr<tab> &t, ldap::result<entry_rights> read) { show_rights(t, dn, std::move(read)); },
+		const std::shared_ptr<tab> &t, ldap::result<entry_rights> read) { show(t, dn, std::move(read)); },
 	  { .read = true, .stop = t->entry_stop.get_token() });
 }
 
-void app::show_rights(const std::shared_ptr<tab> &t, const std::string &dn, ldap::result<entry_rights> read)
+void rights_panel::show(const std::shared_ptr<tab> &t, const std::string &dn, ldap::result<entry_rights> read)
 {
 	if (dn != t->selected) {
 		return;
@@ -47,22 +48,22 @@ void app::show_rights(const std::shared_ptr<tab> &t, const std::string &dn, ldap
 	auto rights = read ? std::move(*read) : entry_rights{};
 	rights.dn = dn;
 	t->rights = std::make_shared<const entry_rights>(std::move(rights));
-	attach_rights(*t);
-	push_rights(*t);
+	attach(*t);
+	push(*t);
 	if (t->editing && t->edit && shown(*t)) {
-		push_attributes(*t);
-		push_addable(*t);
+		app_.editor().push_attributes(*t);
+		app_.editor().push_addable(*t);
 	}
 }
 
-void app::attach_rights(tab &t)
+void rights_panel::attach(tab &t)
 {
 	if (t.edit) {
 		t.edit->set_rights(t.rights);
 	}
 }
 
-void app::push_rights(const tab &t)
+void rights_panel::push(const tab &t)
 {
 	if (active().get() != &t) {
 		return;
@@ -96,7 +97,7 @@ void app::push_rights(const tab &t)
 	g.set_rename_refused(slint::SharedString(refusal(r, "rename")));
 }
 
-auto app::rights_refusal(const tab &t, const std::string &dn, std::string_view action) -> std::string
+auto rights_panel::why_refused(const tab &t, const std::string &dn, std::string_view action) -> std::string
 {
 	if (!t.rights || !same_dn(t.rights->dn, dn)) {
 		return {};
@@ -104,7 +105,7 @@ auto app::rights_refusal(const tab &t, const std::string &dn, std::string_view a
 	return refusal(*t.rights, action);
 }
 
-auto app::new_entry_classes(const tab &t, const std::string &parent, ldap::object_class_kind kind)
+auto rights_panel::new_entry_classes(const tab &t, const std::string &parent, ldap::object_class_kind kind)
   -> std::vector<std::string>
 {
 	auto names = t.schema ? t.schema->classes_of(kind) : std::vector<std::string>{};
@@ -122,11 +123,11 @@ auto app::new_entry_classes(const tab &t, const std::string &parent, ldap::objec
 	return names;
 }
 
-void app::check_new_entry_rights(const tab &t, const std::vector<std::string> &classes)
+void rights_panel::check_new_entry(const tab &t, const std::vector<std::string> &classes)
 {
 	const auto &b = ui_->global<Browser>();
 	std::string why;
-	if (t.rights && same_dn(t.rights->dn, dialog_dn_)) {
+	if (t.rights && same_dn(t.rights->dn, app_.editor().dialog_dn())) {
 		why = refusal(*t.rights, "create");
 		if (why.empty() && !classes.empty() && may_create(*t.rights, classes) == allowance::refused) {
 			why = std::string(rights_note) + " creating entries of this class here";

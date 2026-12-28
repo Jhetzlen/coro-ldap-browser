@@ -1,6 +1,9 @@
 // The History page: the changes made from the app on the tab's server
 // (change_log.hpp), what each did, and their undo.
 #include "app_history.hpp"
+#include "app_edit.hpp"
+#include "app_io.hpp"
+#include "app_nav.hpp"
 #include "text.hpp"
 #include "time_format.hpp"
 #include "values.hpp"
@@ -235,7 +238,7 @@ void history_page::connect_callbacks()
 		const auto dn = r->kind == write_kind::rename ? r->new_dn : r->dn;
 		ui_->global<Browser>().set_view(0);
 		ui_->global<Browser>().invoke_view_changed();
-		app_.go_to(t, t->log->current_dn(dn, r->id));
+		app_.nav().go_to(t, t->log->current_dn(dn, r->id));
 	}));
 	h.on_clear(with_active([this](const auto &t) {
 		if (t->log) {
@@ -307,7 +310,7 @@ void history_page::undo(const std::shared_ptr<tab> &t, bool last)
 	if (ids.empty()) {
 		return;
 	}
-	app_.leave_entry(t, [this, ids](const std::shared_ptr<tab> &t) {
+	app_.editor().leave_entry(t, [this, ids](const std::shared_ptr<tab> &t) {
 		t->changes.busy = true;
 		t->changes.result.clear();
 		push(*t);
@@ -336,7 +339,7 @@ void history_page::undo(const std::shared_ptr<tab> &t, bool last)
 					  select(t, parent_text(dn));
 				  }
 			  }
-			  app_.refresh_after(t, touched);
+			  app_.ldif().refresh_after(t, touched);
 		  });
 	});
 }

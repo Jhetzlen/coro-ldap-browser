@@ -3,6 +3,7 @@
 // result. What to send is membership.hpp's; this is the dialog around it.
 
 #include "app_membership.hpp"
+#include "app_edit.hpp"
 #include <algorithm>
 #include <format>
 #include <utility>
@@ -83,7 +84,7 @@ void membership_editor::open_picker(const std::shared_ptr<tab> &t)
 	const bool group = is_group(t->current.user);
 	// Adding members changes this entry: its own pending edits first.
 	if (group && unsaved(*t)) {
-		app_.leave_entry(t, [this](const std::shared_ptr<tab> &t) { open_picker(t); });
+		app_.editor().leave_entry(t, [this](const std::shared_ptr<tab> &t) { open_picker(t); });
 		return;
 	}
 	membership_.stop.request_stop();
@@ -131,7 +132,7 @@ void membership_editor::open_removal(const std::shared_ptr<tab> &t, std::string 
 	}
 	const bool group = is_group(t->current.user);
 	if (group && unsaved(*t)) {
-		app_.leave_entry(t, [this, dn = std::move(dn), title = std::move(title)](const std::shared_ptr<tab> &t) {
+		app_.editor().leave_entry(t, [this, dn = std::move(dn), title = std::move(title)](const std::shared_ptr<tab> &t) {
 			open_removal(t, dn, title);
 		});
 		return;
@@ -280,7 +281,7 @@ void membership_editor::review(const std::shared_ptr<tab> &t)
 			  return;
 		  }
 		  if (!context) {
-			  app_.dialog_failed(context.error());
+			  app_.editor().dialog_failed(context.error());
 			  return;
 		  }
 		  ui_->global<Browser>().set_dialog_busy(false);

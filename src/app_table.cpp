@@ -1,7 +1,9 @@
 // The Results tab as a table (columns picked by the user, kept with the
 // saved connection, sorted by a header click) and the saved searches.
 #include "app_table.hpp"
+#include "app_edit.hpp"
 #include "app_filter.hpp"
+#include "app_nav.hpp"
 #include "app_reports.hpp"
 #include "file_io.hpp"
 #include "ldif.hpp"
@@ -94,7 +96,7 @@ void results_view::connect_callbacks()
 		push_saved_searches(*t);
 	}));
 	ss.on_rename(with_active([this](const auto &t, int index) {
-		const profile *p = app_.saved_profile(*t);
+		const profile *p = app_.nav().saved_profile(*t);
 		if (p == nullptr || index < 0 || static_cast<std::size_t>(index) >= p->search.searches.size()) {
 			return;
 		}
@@ -118,7 +120,7 @@ void results_view::push(tab &t)
 	auto &v = t.table;
 	if (!v.loaded) {
 		v.loaded = true;
-		if (const profile *p = app_.saved_profile(t)) {
+		if (const profile *p = app_.nav().saved_profile(t)) {
 			v.columns = p->search.columns;
 			v.table = p->search.table;
 		}
@@ -364,7 +366,7 @@ void results_view::remove_column(const std::shared_ptr<tab> &t, int index)
 
 void results_view::save_settings(tab &t)
 {
-	profile *p = app_.saved_profile(t);
+	profile *p = app_.nav().saved_profile(t);
 	if (p == nullptr || (p->search.columns == t.table.columns && p->search.table == t.table.table)) {
 		return;
 	}
@@ -462,7 +464,7 @@ auto results_view::export_shown(tab &t, const std::string &path, bool csv) -> bo
 		b.set_dialog_error(slint::SharedString(std::format("Could not write {}", path)));
 		return true;
 	}
-	app_.close_dialog();
+	app_.editor().close_dialog();
 	const std::string what = entries.size() == 1 ? std::string("1 entry") : std::format("{} entries", entries.size());
 	b.set_toast(slint::SharedString(std::format("Exported {}, {} columns", what, v.shown().size())));
 	set_status(t, std::format("Exported {} as the table shows them to {}", what, path));
@@ -477,7 +479,7 @@ void results_view::push_saved_searches(const tab &t)
 		return;
 	}
 	const auto &ss = ui_->global<SavedSearches>();
-	const profile *p = app_.saved_profile(t);
+	const profile *p = app_.nav().saved_profile(t);
 	std::vector<SavedSearchItem> items;
 	if (p != nullptr) {
 		for (const auto &s : p->search.searches) {
@@ -498,7 +500,7 @@ void results_view::push_saved_searches(const tab &t)
 
 void results_view::confirm_saved_search(const std::shared_ptr<tab> &t)
 {
-	profile *p = app_.saved_profile(*t);
+	profile *p = app_.nav().saved_profile(*t);
 	auto &v = t->table;
 	if (p == nullptr || v.saved_editing == -2) {
 		return;
@@ -529,7 +531,7 @@ void results_view::confirm_saved_search(const std::shared_ptr<tab> &t)
 
 void results_view::run_saved_search(const std::shared_ptr<tab> &t, int index)
 {
-	const profile *p = app_.saved_profile(*t);
+	const profile *p = app_.nav().saved_profile(*t);
 	if (p == nullptr || index < 0 || static_cast<std::size_t>(index) >= p->search.searches.size()) {
 		return;
 	}
@@ -549,7 +551,7 @@ void results_view::run_saved_search(const std::shared_ptr<tab> &t, int index)
 
 void results_view::delete_saved_search(const std::shared_ptr<tab> &t, int index)
 {
-	profile *p = app_.saved_profile(*t);
+	profile *p = app_.nav().saved_profile(*t);
 	if (p == nullptr || index < 0 || static_cast<std::size_t>(index) >= p->search.searches.size()) {
 		return;
 	}

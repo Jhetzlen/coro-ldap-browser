@@ -1,7 +1,8 @@
 // Getting around: back and forward through the entries a tab showed, the
 // bookmarks of its saved connection (profiles.conf) and the Ctrl+K palette.
-#include "app_detail.hpp"
 
+#include "app_nav.hpp"
+#include "app_edit.hpp"
 #include <algorithm>
 #include <format>
 #include <utility>
@@ -19,7 +20,7 @@ namespace {
 
 }// namespace
 
-void app::connect_nav_callbacks()
+void navigation::connect_callbacks()
 {
 	const auto &nav = ui_->global<Nav>();
 	nav.set_bookmarks(bookmark_model_);
@@ -73,50 +74,50 @@ void app::connect_nav_callbacks()
 	}));
 }
 
-auto app::saved_profile(const tab &t) const -> const profile *
+auto navigation::saved_profile(const tab &t) const -> const profile *
 {
-	const auto it = std::ranges::find(profiles_, t.title, &profile::name);
-	return it == profiles_.end() ? nullptr : &*it;
+	const auto it = std::ranges::find(app_.profiles(), t.title, &profile::name);
+	return it == app_.profiles().end() ? nullptr : &*it;
 }
 
-auto app::saved_profile(const tab &t) -> profile *
+auto navigation::saved_profile(const tab &t) -> profile *
 {
-	const auto it = std::ranges::find(profiles_, t.title, &profile::name);
-	return it == profiles_.end() ? nullptr : &*it;
+	const auto it = std::ranges::find(app_.profiles(), t.title, &profile::name);
+	return it == app_.profiles().end() ? nullptr : &*it;
 }
 
-auto app::bookmarks_of(const tab &t) const -> const std::vector<std::string> &
+auto navigation::bookmarks_of(const tab &t) const -> const std::vector<std::string> &
 {
 	const profile *p = saved_profile(t);
 	return p != nullptr ? p->bookmarks : t.bookmarks;
 }
 
-auto app::bookmarks_of(tab &t) -> std::vector<std::string> &
+auto navigation::bookmarks_of(tab &t) -> std::vector<std::string> &
 {
 	profile *p = saved_profile(t);
 	return p != nullptr ? p->bookmarks : t.bookmarks;
 }
 
-void app::save_bookmarks(tab &t)
+void navigation::save_bookmarks(tab &t)
 {
 	if (saved_profile(t) != nullptr) {
-		if (auto saved = save_profiles(); !saved) {
+		if (auto saved = app_.save_profiles(); !saved) {
 			set_status(t, std::format("The bookmarks were not saved: {}", saved.error()), true);
 		}
 	}
 	// Every tab of the same saved connection shows them; the active one is redrawn.
 	if (const auto a = active()) {
-		push_nav(*a);
+		push(*a);
 	}
 }
 
-void app::visited(tab &t, const std::string &dn)
+void navigation::visited(tab &t, const std::string &dn)
 {
 	t.history.visit(dn);
-	push_nav(t);
+	push(t);
 }
 
-void app::push_nav(const tab &t)
+void navigation::push(const tab &t)
 {
 	if (active().get() != &t) {
 		return;
@@ -139,39 +140,39 @@ void app::push_nav(const tab &t)
 	nav.set_saved(saved_profile(t) != nullptr);
 }
 
-void app::step_history(const std::shared_ptr<tab> &t, int step)
+void navigation::step_history(const std::shared_ptr<tab> &t, int step)
 {
 	const auto target = t->history.peek(step);
 	if (!target) {
 		return;
 	}
-	leave_entry(t, [this, step, dn = *target](const std::shared_ptr<tab> &t) {
+	app_.editor().leave_entry(t, [this, step, dn = *target](const std::shared_ptr<tab> &t) {
 		// Settled after a prompt: still the step asked for.
 		if (t->history.peek(step) != dn) {
 			return;
 		}
 		(void)t->history.go(step);
-		show_browse(*t);
+		app_.show_browse(*t);
 		select(t, dn);
-		push_nav(*t);
+		push(*t);
 	});
 }
 
-void app::go_to(const std::shared_ptr<tab> &t, const std::string &dn)
+void navigation::go_to(const std::shared_ptr<tab> &t, const std::string &dn)
 {
-	leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) {
-		show_browse(*t);
+	app_.editor().leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) {
+		app_.show_browse(*t);
 		// Opened first: shown even if the tree cannot reach it (not loaded on a
 		// page yet, or outside its roots).
 		if (!same_dn(dn, t->selected)) {
 			select(t, dn);
 		}
 		t->reveal_target = dn;
-		continue_reveal(t);
+		app_.continue_reveal(t);
 	});
 }
 
-void app::open_palette(const std::shared_ptr<tab> &t)
+void navigation::open_palette(const std::shared_ptr<tab> &t)
 {
 	palette_candidates_.clear();
 	const auto add = [this, t](const std::vector<std::string> &dns, palette_source source) {
@@ -193,7 +194,7 @@ void app::open_palette(const std::shared_ptr<tab> &t)
 	nav.set_palette_open(true);
 }
 
-void app::match_palette()
+void navigation::match_palette()
 {
 	const auto &nav = ui_->global<Nav>();
 	palette_hits_ = palette_matches(std::string_view(nav.get_query()), palette_candidates_, palette_rows);

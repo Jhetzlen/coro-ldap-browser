@@ -2,6 +2,8 @@
 // CN=Deleted Objects, and their restore (an undelete to the last known
 // parent or another one, then the memberships the live feed saw lost).
 #include "app_recycle.hpp"
+#include "app_edit.hpp"
+#include "app_io.hpp"
 #include "app_live.hpp"
 #include "text.hpp"
 #include "time_format.hpp"
@@ -240,7 +242,7 @@ void recycle_page::restore(const std::shared_ptr<tab> &t)
 	  },
 	  [this, deleted = o.dn, name = o.name, dn = *target, parent](const std::shared_ptr<tab> &t, restored r) {
 		  if (!r.undeleted) {
-			  app_.dialog_failed(r.undeleted.error());
+			  app_.editor().dialog_failed(r.undeleted.error());
 			  return;
 		  }
 		  auto &v = t->recycle;
@@ -257,7 +259,7 @@ void recycle_page::restore(const std::shared_ptr<tab> &t)
 			  }
 			  b.set_dialog_error(slint::SharedString(text));
 		  } else {
-			  app_.close_dialog();
+			  app_.editor().close_dialog();
 		  }
 		  const std::string done =
 			r.regroup.added > 0
@@ -266,9 +268,9 @@ void recycle_page::restore(const std::shared_ptr<tab> &t)
 		  b.set_toast(slint::SharedString(std::format("Restored {}", name)));
 		  set_status(*t, done);
 		  if (unsaved(*t)) {
-			  app_.refresh_after(t, { dn });// the entry being edited stays shown
+			  app_.ldif().refresh_after(t, { dn });// the entry being edited stays shown
 		  } else {
-			  app_.refresh_and_reveal(t, parent, dn);
+			  app_.editor().refresh_and_reveal(t, parent, dn);
 		  }
 	  });
 }

@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "app_connect.hpp"
 #include "cert_store.hpp"
 #include "dump.hpp"
 #include "screenshot.hpp"
@@ -229,8 +230,8 @@ auto run_gui(const options &o) -> int
 			  std::chrono::milliseconds(50), [&a] { a.window()->window().set_maximized(true); });
 		}
 		if (o.connect) {
-			a.fill_form(o.params, o.name);
-			a.submit();
+			a.connections().fill_form(o.params, o.name);
+			a.connections().submit();
 		}
 		// The window exists once the event loop runs: then its taskbar icon.
 		int tries = 0;

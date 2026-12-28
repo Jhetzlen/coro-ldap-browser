@@ -1,8 +1,10 @@
 // The connect form, the saved connections (profiles) and the sidebar: what
 // is filled in, saved, opened and closed; the certificate pickers.
-#include "app_detail.hpp"
+#include "app_connect.hpp"
+#include "app_files.hpp"
 #include "app_history.hpp"
 #include "app_info.hpp"
+#include "app_reconnect.hpp"
 #include "values.hpp"
 
 #include <algorithm>
@@ -59,13 +61,13 @@ namespace {
 
 }// namespace
 
-void app::connect_form_callbacks()
+void connection_manager::connect_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
 	b.set_windows(on_windows);
 	push_profiles();
 
-	b.on_disconnect_requested([this](int i) { close_tab(static_cast<std::size_t>(i), true); });
+	b.on_disconnect_requested([this](int i) { app_.close_tab(static_cast<std::size_t>(i), true); });
 	b.on_welcome_requested([this] { show_welcome(); });
 	b.on_sidebar_selected([this](int row) { sidebar_selected(row); });
 	b.on_sidebar_activated([this](int row) { sidebar_activated(row); });
@@ -118,7 +120,7 @@ void app::connect_form_callbacks()
 	b.on_profile_opened([this](int i) { open_profile(i); });
 }
 
-auto app::read_form() const -> connect_params
+auto connection_manager::read_form() const -> connect_params
 {
 	const auto &b = ui_->global<Browser>();
 	const std::string ca_key = to_string(b.get_form_ca_key());
@@ -148,7 +150,7 @@ auto app::read_form() const -> connect_params
 
 // The sign-in methods to choose from: those the server takes, once it said
 // so, or all of them on demand; the one chosen always.
-void app::push_auth_choices()
+void connection_manager::push_auth_choices()
 {
 	const auto &b = ui_->global<Browser>();
 	const int chosen = b.get_form_auth();
@@ -179,7 +181,7 @@ void app::push_auth_choices()
 }
 
 // Another server: what the last one said no longer holds.
-void app::forget_mechanisms()
+void connection_manager::forget_mechanisms()
 {
 	form_mechanisms_.clear();
 	const auto &b = ui_->global<Browser>();
@@ -188,7 +190,7 @@ void app::forget_mechanisms()
 	push_auth_choices();
 }
 
-void app::learn_mechanisms(std::vector<std::string> mechanisms)
+void connection_manager::learn_mechanisms(std::vector<std::string> mechanisms)
 {
 	const auto &b = ui_->global<Browser>();
 	form_mechanisms_ = std::move(mechanisms);
@@ -198,7 +200,7 @@ void app::learn_mechanisms(std::vector<std::string> mechanisms)
 }
 
 // Asks the server, before any sign-in, which methods it takes.
-void app::detect_mechanisms()
+void connection_manager::detect_mechanisms()
 {
 	const auto &b = ui_->global<Browser>();
 	if (connecting_) {
@@ -226,7 +228,7 @@ void app::detect_mechanisms()
 		  const auto &b = ui_->global<Browser>();
 		  connecting_.reset();
 		  b.set_form_busy(false);
-		  retire(t);
+		  app_.retire(t);
 		  if (!found) {
 			  b.set_form_auth_note(slint::SharedString(std::format("Could not ask the server: {}", explain(found.error()).summary)));
 			  return;
@@ -235,10 +237,10 @@ void app::detect_mechanisms()
 	  });
 }
 
-void app::fill_form(const connect_params &p, std::string_view name)
+void connection_manager::fill_form(const connect_params &p, std::string_view name)
 {
 	const auto &b = ui_->global<Browser>();
-	++picker_serial_;// a file chosen for the last connection is not this one's
+	++app_.files().picker_serial();// a file chosen for the last connection is not this one's
 	b.set_form_name(slint::SharedString(name));
 	b.set_form_auth_all(false);
 	b.set_form_auth_note("");
@@ -272,7 +274,7 @@ void app::fill_form(const connect_params &p, std::string_view name)
 	b.set_form_details("");
 }
 
-void app::reset_form()
+void connection_manager::reset_form()
 {
 	++form_generation_;
 	// What most servers want: encrypted, with a name and a password.
@@ -283,46 +285,46 @@ void app::reset_form()
 	b.set_form_remember_password(false);
 }
 
-void app::show_welcome()
+void connection_manager::show_welcome()
 {
 	if (const auto a = active()) {
-		stash(*a);
+		app_.stash(*a);
 	}
-	set_page(profiles_.empty() ? page_form : page_welcome);
+	app_.set_page(app_.profiles().empty() ? page_form : page_welcome);
 }
 
-void app::new_connection()
+void connection_manager::new_connection()
 {
 	if (const auto a = active()) {
-		stash(*a);
+		app_.stash(*a);
 	}
 	if (!connecting_) {
 		reset_form();
 	}
-	set_page(page_form);
-	refresh_tabs();
+	app_.set_page(page_form);
+	app_.refresh_tabs();
 }
 
-void app::cancel_form()
+void connection_manager::cancel_form()
 {
 	const auto &b = ui_->global<Browser>();
 	if (connecting_) {
-		retire(connecting_);
+		app_.retire(connecting_);
 		connecting_.reset();
 		reconnecting_ = false;
 		b.set_form_busy(false);
 		b.set_form_message("");
-		refresh_tabs();
+		app_.refresh_tabs();
 		return;
 	}
 	if (const auto a = active()) {
-		show(*a);
+		app_.show(*a);
 		return;
 	}
-	set_page(page_welcome);
+	app_.set_page(page_welcome);
 }
 
-void app::host_edited()
+void connection_manager::host_edited()
 {
 	auto p = read_form();
 	if (!apply_url(p, p.host)) {
@@ -335,7 +337,7 @@ void app::host_edited()
 	b.set_form_base_dn(slint::SharedString(p.base_dn));
 }
 
-auto app::check_form(const connect_params &p) -> bool
+auto connection_manager::check_form(const connect_params &p) -> bool
 {
 	const auto &b = ui_->global<Browser>();
 	const auto errors = validate(p);
@@ -357,7 +359,7 @@ auto app::check_form(const connect_params &p) -> bool
 
 // Signs in as Connect would, says what came of it and lists the server's
 // base DNs; nothing is opened or saved.
-void app::test_form()
+void connection_manager::test_form()
 {
 	const auto &b = ui_->global<Browser>();
 	if (connecting_) {
@@ -373,7 +375,7 @@ void app::test_form()
 	b.set_form_busy(true);
 	run(
 	  t,
-	  [p, notice = notices_for(t)](std::unique_ptr<session> &s) -> task<ldap::result<opened_session>> {
+	  [p, notice = app_.reconnection().notices_for(t)](std::unique_ptr<session> &s) -> task<ldap::result<opened_session>> {
 		  auto anywhere = p;
 		  anywhere.base_dn.clear();// every base DN the server names
 		  auto opened = co_await session::open(anywhere, notice);
@@ -387,7 +389,7 @@ void app::test_form()
 		  const auto &b = ui_->global<Browser>();
 		  connecting_.reset();
 		  b.set_form_busy(false);
-		  retire(t);
+		  app_.retire(t);
 		  if (!opened) {
 			  const auto why = explain(opened.error());
 			  b.set_form_message(slint::SharedString(why.summary));
@@ -415,7 +417,7 @@ void app::test_form()
 	  });
 }
 
-void app::submit()
+void connection_manager::submit()
 {
 	const auto &b = ui_->global<Browser>();
 	if (connecting_) {
@@ -429,13 +431,13 @@ void app::submit()
 	const bool save = b.get_form_save();
 	const int index = b.get_profile_index();
 	const std::string previous =
-	  index >= 0 && static_cast<std::size_t>(index) < profiles_.size() ? profiles_[static_cast<std::size_t>(index)].name : std::string();
+	  index >= 0 && static_cast<std::size_t>(index) < app_.profiles().size() ? app_.profiles()[static_cast<std::size_t>(index)].name : std::string();
 	const bool remember = save && b.get_form_remember_password() && needs_password(p.auth);
 
 	if (previous.empty()) {
 		// A new connection never takes a saved one's place, whose settings,
 		// password and bookmarks would be lost; the same one again is that one.
-		name = free_name(profiles_, connection_title(p, name), p);
+		name = free_name(app_.profiles(), connection_title(p, name), p);
 	}
 
 	auto t = std::make_shared<tab>();
@@ -443,13 +445,13 @@ void app::submit()
 	t->params = p;
 	t->password = p.password;
 	t->params.password.clear();
-	t->log = history().log_for(p);
+	t->log = app_.history().log_for(p);
 	connecting_ = t;
 	b.set_form_busy(true);
-	refresh_tabs();
+	app_.refresh_tabs();
 	run(
 	  t,
-	  [p, notice = notices_for(t), log = t->log](std::unique_ptr<session> &s)
+	  [p, notice = app_.reconnection().notices_for(t), log = t->log](std::unique_ptr<session> &s)
 		-> task<ldap::result<opened_session>> {
 		  auto opened = co_await session::open(p, notice);
 		  if (!opened) {
@@ -477,17 +479,17 @@ void app::submit()
 			  const auto why = explain(roots.error());
 			  b.set_form_message(slint::SharedString(why.summary));
 			  b.set_form_details(slint::SharedString(why.details));
-			  retire(t);
-			  refresh_tabs();
+			  app_.retire(t);
+			  app_.refresh_tabs();
 			  if (!from_sidebar && ui_->global<Browser>().get_page() != page_form) {
 				  b.set_toast(slint::SharedString(std::format("Could not connect to {}: {}", t->title, why.summary)));
 			  }
 			  if (from_sidebar) {
 				  // The form, filled in, says why; Connect tries again.
 				  if (const auto a = active()) {
-					  stash(*a);
+					  app_.stash(*a);
 				  }
-				  set_page(page_form);
+				  app_.set_page(page_form);
 			  }
 			  return;
 		  }
@@ -507,17 +509,17 @@ void app::submit()
 	  });
 }
 
-void app::connected(const std::shared_ptr<tab> &t, const std::vector<std::string> &roots)
+void connection_manager::connected(const std::shared_ptr<tab> &t, const std::vector<std::string> &roots)
 {
 	t->roots = roots;
 	t->live.base = roots.empty() ? std::string() : roots.front();
 	t->tree.reset(roots);
-	push_tree(*t);
-	tabs_.push_back(t);
-	activate(tabs_.size() - 1);
+	app_.push_tree(*t);
+	app_.add_tab(t);
+	app_.activate(app_.tabs().size() - 1);
 	set_status(*t, std::format("Connected as {}", identity(t->params)));
 	if (roots.size() == 1) {
-		toggle(t, roots.front());
+		app_.toggle(t, roots.front());
 	}
 	// The server page's monitor counters, read alongside the first level.
 	t->server_loading = true;
@@ -529,15 +531,15 @@ void app::connected(const std::shared_ptr<tab> &t, const std::vector<std::string
 		  if (info) {
 			  t->server = std::move(*info);
 		  }
-		  pages().push_server(*t);
+		  app_.pages().push_server(*t);
 	  },
 	  { .read = true });
 }
 
-void app::push_profiles()
+void connection_manager::push_profiles()
 {
 	std::vector<ProfileCard> cards;
-	for (const auto &p : profiles_) {
+	for (const auto &p : app_.profiles()) {
 		cards.push_back({
 		  .auth = slint::SharedString(auth_label(p.params.auth)),
 		  .initials = slint::SharedString(initials(p.name)),
@@ -547,29 +549,29 @@ void app::push_profiles()
 		});
 	}
 	assign(*profile_model_, std::move(cards));
-	refresh_tabs();
+	app_.refresh_tabs();
 }
 
-void app::open_profile(int index)
+void connection_manager::open_profile(int index)
 {
 	if (const auto a = active()) {
-		stash(*a);
+		app_.stash(*a);
 	}
 	select_profile(index);
-	set_page(page_form);
+	app_.set_page(page_form);
 }
 
-void app::select_profile(int index)
+void connection_manager::select_profile(int index)
 {
-	if (index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
+	if (index < 0 || static_cast<std::size_t>(index) >= app_.profiles().size()) {
 		return;
 	}
-	const profile &p = profiles_[static_cast<std::size_t>(index)];
+	const profile &p = app_.profiles()[static_cast<std::size_t>(index)];
 	const int generation = fill_saved_form(index, p.params);
 	if (!p.remember_password) {
 		return;
 	}
-	run_secret([id = secret_for(p.params)](secret_store &s) { return s.load(id); },
+	app_.run_secret([id = secret_for(p.params)](secret_store &s) { return s.load(id); },
 	  [this, generation](std::expected<std::optional<std::string>, std::string> password) {
 		  if (generation != form_generation_) {
 			  return;
@@ -584,9 +586,9 @@ void app::select_profile(int index)
 	  });
 }
 
-auto app::fill_saved_form(int index, const connect_params &params) -> int
+auto connection_manager::fill_saved_form(int index, const connect_params &params) -> int
 {
-	const profile &p = profiles_[static_cast<std::size_t>(index)];
+	const profile &p = app_.profiles()[static_cast<std::size_t>(index)];
 	fill_form(params, p.name);
 	const auto &b = ui_->global<Browser>();
 	b.set_profile_index(index);
@@ -595,15 +597,15 @@ auto app::fill_saved_form(int index, const connect_params &params) -> int
 	return ++form_generation_;
 }
 
-void app::delete_profile(int index)
+void connection_manager::delete_profile(int index)
 {
-	if (index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
+	if (index < 0 || static_cast<std::size_t>(index) >= app_.profiles().size()) {
 		return;
 	}
-	const profile gone = profiles_[static_cast<std::size_t>(index)];
-	profiles_.erase(profiles_.begin() + index);
+	const profile gone = app_.profiles()[static_cast<std::size_t>(index)];
+	app_.profiles().erase(app_.profiles().begin() + index);
 	const auto &b = ui_->global<Browser>();
-	if (auto saved = save_profiles(); !saved) {
+	if (auto saved = app_.save_profiles(); !saved) {
 		b.set_form_message(slint::SharedString(saved.error()));
 	}
 	if (b.get_profile_index() == index) {
@@ -613,11 +615,11 @@ void app::delete_profile(int index)
 	}
 	push_profiles();
 	if (gone.remember_password) {
-		run_secret([id = secret_for(gone.params)](secret_store &s) { (void)s.erase(id); }, [] {});
+		app_.run_secret([id = secret_for(gone.params)](secret_store &s) { (void)s.erase(id); }, [] {});
 	}
 }
 
-void app::save_profile(
+void connection_manager::save_profile(
   const std::shared_ptr<tab> &t, const std::string &previous, const connect_params &p, const std::string &name, bool remember)
 {
 	auto stored = store_profile(previous, p, name, remember, [this, weak = std::weak_ptr<tab>(t)](const std::string &error) {
@@ -630,21 +632,21 @@ void app::save_profile(
 	}
 }
 
-auto app::store_profile(const std::string &previous,
+auto connection_manager::store_profile(const std::string &previous,
   const connect_params &p,
   const std::string &name,
   bool remember,
   std::function<void(std::string)> secret_failed) -> std::expected<void, std::string>
 {
-	auto slot = previous.empty() ? profiles_.end() : std::ranges::find(profiles_, previous, &profile::name);
-	const auto clash = std::ranges::find(profiles_, name, &profile::name);
-	if (slot == profiles_.end()) {
+	auto slot = previous.empty() ? app_.profiles().end() : std::ranges::find(app_.profiles(), previous, &profile::name);
+	const auto clash = std::ranges::find(app_.profiles(), name, &profile::name);
+	if (slot == app_.profiles().end()) {
 		slot = clash;
-	} else if (clash != profiles_.end() && clash != slot) {
+	} else if (clash != app_.profiles().end() && clash != slot) {
 		return std::unexpected(std::format("Another saved connection is already named \"{}\"", name));
 	}
 	profile saved{ .name = name, .params = p, .remember_password = remember };
-	if (slot != profiles_.end()) {
+	if (slot != app_.profiles().end()) {
 		// its bookmarks, saved searches and columns stay
 		saved.bookmarks = slot->bookmarks;
 		saved.search = slot->search;
@@ -656,27 +658,27 @@ auto app::store_profile(const std::string &previous,
 	// still this server's and identity's.
 	const bool store = remember && !p.password.empty();
 	std::optional<secret_id> stale;
-	if (slot != profiles_.end() && slot->remember_password) {
+	if (slot != app_.profiles().end() && slot->remember_password) {
 		const auto old = secret_for(slot->params);
 		if (!remember || old != id) {
 			stale = old;
 		}
 	}
-	const auto before = profiles_;
-	if (slot != profiles_.end()) {
+	const auto before = app_.profiles();
+	if (slot != app_.profiles().end()) {
 		*slot = std::move(saved);
 	} else {
-		profiles_.push_back(std::move(saved));
+		app_.profiles().push_back(std::move(saved));
 	}
-	if (auto written = save_profiles(); !written) {
-		profiles_ = before;
+	if (auto written = app_.save_profiles(); !written) {
+		app_.profiles() = before;
 		return std::unexpected(written.error());
 	}
 	push_profiles();
 	if (!store && !stale) {
 		return {};
 	}
-	run_secret(
+	app_.run_secret(
 	  [id, password = p.password, store, stale](secret_store &s) {
 		  std::expected<void, std::string> done{};
 		  if (stale) {
@@ -695,11 +697,11 @@ auto app::store_profile(const std::string &previous,
 	return {};
 }
 
-void app::save_form_profile()
+void connection_manager::save_form_profile()
 {
 	const auto &b = ui_->global<Browser>();
 	const int index = b.get_profile_index();
-	if (connecting_ || index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
+	if (connecting_ || index < 0 || static_cast<std::size_t>(index) >= app_.profiles().size()) {
 		return;
 	}
 	const auto p = read_form();
@@ -723,7 +725,7 @@ void app::save_form_profile()
 	const std::string typed = to_string(b.get_form_name());
 	const std::string name = typed.empty() ? connection_title(p, "") : typed;
 	const bool remember = b.get_form_remember_password() && needs_password(p.auth);
-	const std::string previous = profiles_[static_cast<std::size_t>(index)].name;
+	const std::string previous = app_.profiles()[static_cast<std::size_t>(index)].name;
 	auto stored = store_profile(previous, p, name, remember, [this](const std::string &error) {
 		const auto &b = ui_->global<Browser>();
 		b.set_form_message("Saved, but the password was not");
@@ -733,45 +735,45 @@ void app::save_form_profile()
 		b.set_form_message(slint::SharedString(stored.error()));
 		return;
 	}
-	const auto at = std::ranges::find(profiles_, name, &profile::name);
-	b.set_profile_index(static_cast<int>(at - profiles_.begin()));
+	const auto at = std::ranges::find(app_.profiles(), name, &profile::name);
+	b.set_profile_index(static_cast<int>(at - app_.profiles().begin()));
 	b.set_form_name(slint::SharedString(name));
 	b.set_form_message("");
 	b.set_toast(slint::SharedString(std::format("\"{}\" saved", name)));
 }
 
-void app::delete_form_profile()
+void connection_manager::delete_form_profile()
 {
 	const auto &b = ui_->global<Browser>();
 	const int index = b.get_profile_index();
-	if (connecting_ || index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
+	if (connecting_ || index < 0 || static_cast<std::size_t>(index) >= app_.profiles().size()) {
 		return;
 	}
-	const std::string name = profiles_[static_cast<std::size_t>(index)].name;
+	const std::string name = app_.profiles()[static_cast<std::size_t>(index)].name;
 	delete_profile(index);
 	reset_form();
 	b.set_toast(slint::SharedString(std::format("\"{}\" deleted", name)));
 	if (const auto a = active()) {
-		show(*a);
+		app_.show(*a);
 	} else {
 		show_welcome();
 	}
 }
 
-void app::sidebar_selected(int row)
+void connection_manager::sidebar_selected(int row)
 {
 	if (row < 0 || static_cast<std::size_t>(row) >= sidebar_model_->row_count()) {
 		return;
 	}
 	const auto info = *sidebar_model_->row_data(static_cast<std::size_t>(row));
 	if (info.tab >= 0) {
-		activate(static_cast<std::size_t>(info.tab));
+		app_.activate(static_cast<std::size_t>(info.tab));
 	} else if (info.offline && !info.busy && !connecting_) {
 		open_profile(info.profile);// its settings, to change, save, delete or connect
 	}
 }
 
-void app::sidebar_activated(int row)
+void connection_manager::sidebar_activated(int row)
 {
 	if (row < 0 || static_cast<std::size_t>(row) >= sidebar_model_->row_count()) {
 		return;
@@ -782,23 +784,23 @@ void app::sidebar_activated(int row)
 	}
 }
 
-void app::sidebar_closed(int row)
+void connection_manager::sidebar_closed(int row)
 {
 	if (row < 0 || static_cast<std::size_t>(row) >= sidebar_model_->row_count()) {
 		return;
 	}
 	const auto info = *sidebar_model_->row_data(static_cast<std::size_t>(row));
 	if (info.tab >= 0) {
-		close_tab(static_cast<std::size_t>(info.tab));
+		app_.close_tab(static_cast<std::size_t>(info.tab));
 	}
 }
 
-void app::reconnect(int index)
+void connection_manager::reconnect(int index)
 {
-	if (connecting_ || index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
+	if (connecting_ || index < 0 || static_cast<std::size_t>(index) >= app_.profiles().size()) {
 		return;
 	}
-	const profile &p = profiles_[static_cast<std::size_t>(index)];
+	const profile &p = app_.profiles()[static_cast<std::size_t>(index)];
 	if (!needs_password(p.params.auth)) {
 		connect_saved(index, {});
 		return;
@@ -808,7 +810,7 @@ void app::reconnect(int index)
 		return;
 	}
 	const int generation = ++form_generation_;
-	run_secret([id = secret_for(p.params)](secret_store &s) { return s.load(id); },
+	app_.run_secret([id = secret_for(p.params)](secret_store &s) { return s.load(id); },
 	  [this, index, generation](std::expected<std::optional<std::string>, std::string> password) {
 		  if (generation != form_generation_ || connecting_) {
 			  return;
@@ -825,12 +827,12 @@ void app::reconnect(int index)
 	  });
 }
 
-void app::connect_saved(int index, std::string password)
+void connection_manager::connect_saved(int index, std::string password)
 {
-	if (index < 0 || static_cast<std::size_t>(index) >= profiles_.size()) {
+	if (index < 0 || static_cast<std::size_t>(index) >= app_.profiles().size()) {
 		return;
 	}
-	auto params = profiles_[static_cast<std::size_t>(index)].params;
+	auto params = app_.profiles()[static_cast<std::size_t>(index)].params;
 	params.password = std::move(password);
 	(void)fill_saved_form(index, params);
 	reconnecting_ = true;
@@ -839,15 +841,15 @@ void app::connect_saved(int index, std::string password)
 		// The saved fields did not validate: the form shows what to fix.
 		reconnecting_ = false;
 		if (const auto a = active()) {
-			stash(*a);
+			app_.stash(*a);
 		}
-		set_page(page_form);
+		app_.set_page(page_form);
 	}
 }
 
-void app::load_certificates()
+void connection_manager::load_certificates()
 {
-	run_secret([](secret_store & /*unused*/) { return std::pair{ trust_stores(), client_certificates() }; },
+	app_.run_secret([](secret_store & /*unused*/) { return std::pair{ trust_stores(), client_certificates() }; },
 	  [this](std::pair<std::vector<trust_store>, std::vector<client_certificate>> found) {
 		  trust_stores_ = std::move(found.first);
 		  client_certificates_ = std::move(found.second);
@@ -856,7 +858,7 @@ void app::load_certificates()
 	  });
 }
 
-void app::push_certificate_choices()
+void connection_manager::push_certificate_choices()
 {
 	const auto &b = ui_->global<Browser>();
 	const auto choice = [](std::string_view key, std::string_view label, std::string_view detail, bool enabled = true) {

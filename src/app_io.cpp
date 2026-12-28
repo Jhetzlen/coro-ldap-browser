@@ -1,6 +1,7 @@
 // LDIF and CSV export, LDIF import with a preview, a dry run and per-record results.
-#include "app.hpp"
-#include "app_detail.hpp"
+#include "app_io.hpp"
+#include "app_edit.hpp"
+#include "app_files.hpp"
 #include "app_table.hpp"
 #include "file_io.hpp"
 
@@ -75,7 +76,7 @@ namespace {
 
 }// namespace
 
-void app::connect_io_callbacks()
+void ldif_dialogs::connect_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
 	b.set_import_records(import_model_);
@@ -87,9 +88,7 @@ void app::connect_io_callbacks()
 	b.on_run_export(with_active([this](const auto &t) { run_export(t); }));
 	b.on_import_path_changed([this] {
 		// What was read came from another file: never applied under this one's name.
-		++import_generation_;
-		import_records_.clear();
-		detail::assign(*import_model_, {});
+		forget_import();
 		const auto &b = ui_->global<Browser>();
 		b.set_import_state(0);
 		b.set_import_deletes(0);
@@ -102,10 +101,10 @@ void app::connect_io_callbacks()
 	b.on_import_run(with_active([this](const auto &t, bool dry) { run_import(t, dry); }));
 }
 
-void app::prepare_export(const tab &t, const std::string &dn, bool subtree)
+void ldif_dialogs::prepare_export(const tab &t, const std::string &dn, bool subtree)
 {
 	const auto &b = ui_->global<Browser>();
-	forget_replace();
+	app_.files().forget_replace();
 	b.set_export_scope(dn.empty() ? 2 : subtree ? 1 : 0);
 	b.set_export_format(0);
 	b.set_export_results(static_cast<int>(t.result_model->row_count()));
@@ -115,20 +114,20 @@ void app::prepare_export(const tab &t, const std::string &dn, bool subtree)
 }
 
 // The pages not loaded yet, one after the other, then the export itself.
-void app::export_rest(const std::shared_ptr<tab> &t)
+void ldif_dialogs::export_rest(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
 	b.set_dialog_busy(true);
 	b.set_dialog_stopping(false);
 	b.set_dialog_error("");
-	const auto [stop, op] = start_operation();
+	const auto [stop, op] = app_.start_operation();
 	load_rest(t, stop, op);
 }
 
-void app::load_rest(const std::shared_ptr<tab> &t, const std::stop_token &stop, int op)
+void ldif_dialogs::load_rest(const std::shared_ptr<tab> &t, const std::stop_token &stop, int op)
 {
 	t->results.when_loaded = [this, stop, op](const std::shared_ptr<tab> &t, const std::string &error) {
-		if (op != operation_serial_ || !shown(*t)) {
+		if (op != app_.operation() || !shown(*t)) {
 			return;
 		}
 		const auto &b = ui_->global<Browser>();
@@ -148,10 +147,10 @@ void app::load_rest(const std::shared_ptr<tab> &t, const std::stop_token &stop, 
 		b.set_dialog_busy(false);
 		run_export(t);
 	};
-	more_results(t);
+	app_.more_results(t);
 }
 
-void app::run_export(const std::shared_ptr<tab> &t)
+void ldif_dialogs::run_export(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
 	const int scope = std::clamp(b.get_export_scope(), 0, 2);
@@ -161,10 +160,10 @@ void app::run_export(const std::shared_ptr<tab> &t)
 		b.set_dialog_error("Choose the file to write");
 		return;
 	}
-	if (!may_write(to_string(b.get_export_path()))) {
+	if (!app_.files().may_write(to_string(b.get_export_path()))) {
 		return;
 	}
-	if (scope == 0 && t->deleted && same_dn(dialog_dn_, t->deleted->dn)) {
+	if (scope == 0 && t->deleted && same_dn(app_.editor().dialog_dn(), t->deleted->dn)) {
 		if (!t->deleted->copy) {
 			b.set_dialog_error("The live feed kept no copy of this deleted entry");
 			return;
@@ -175,7 +174,7 @@ void app::run_export(const std::shared_ptr<tab> &t)
 			b.set_dialog_error(slint::SharedString(std::format("Could not write {}", path)));
 			return;
 		}
-		close_dialog();
+		app_.editor().close_dialog();
 		set_status(*t, std::format("Exported the deleted entry's copy to {}", path));
 		return;
 	}
@@ -183,7 +182,7 @@ void app::run_export(const std::shared_ptr<tab> &t)
 		export_rest(t);
 		return;
 	}
-	if (scope == 2 && results().export_shown(*t, path, csv)) {
+	if (scope == 2 && app_.results().export_shown(*t, path, csv)) {
 		return;// the table's columns, in its order
 	}
 	std::vector<std::string> dns;
@@ -196,16 +195,16 @@ void app::run_export(const std::shared_ptr<tab> &t)
 			return;
 		}
 	} else {
-		if (dialog_dn_.empty()) {
+		if (app_.editor().dialog_dn().empty()) {
 			b.set_dialog_error("Select an entry first, or export the search results");
 			return;
 		}
-		dns.push_back(dialog_dn_);
+		dns.push_back(app_.editor().dialog_dn());
 	}
 	b.set_dialog_busy(true);
 	b.set_dialog_stopping(false);
 	b.set_dialog_error("");
-	const auto operation = start_operation();
+	const auto operation = app_.start_operation();
 	const int op = operation.second;
 	const std::stop_token stop = operation.first;
 	run(
@@ -229,7 +228,7 @@ void app::run_export(const std::shared_ptr<tab> &t)
 	  },
 	  [this, path, op](const std::shared_ptr<tab> &t, std::expected<std::size_t, std::string> written) {
 		  const auto &b = ui_->global<Browser>();
-		  if (op != operation_serial_) {
+		  if (op != app_.operation()) {
 			  set_status(*t, written ? std::format("Exported {} to {}", *written, path) : written.error(), !written);
 			  return;
 		  }
@@ -239,7 +238,7 @@ void app::run_export(const std::shared_ptr<tab> &t)
 			  b.set_dialog_error(slint::SharedString(written.error()));
 			  return;
 		  }
-		  close_dialog();
+		  app_.editor().close_dialog();
 		  const std::string what = *written == 1 ? std::string("1 entry") : std::format("{} entries", *written);
 		  b.set_toast(slint::SharedString(std::format("Exported {}", what)));
 		  set_status(*t, std::format("Exported {} to {}", what, path));
@@ -247,7 +246,14 @@ void app::run_export(const std::shared_ptr<tab> &t)
 	  { .read = true });
 }
 
-void app::read_import(const std::shared_ptr<tab> &t)
+void ldif_dialogs::forget_import()
+{
+	++import_generation_;
+	import_records_.clear();
+	detail::assign(*import_model_, {});
+}
+
+void ldif_dialogs::read_import(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
 	const std::string path = expand_home(to_string(b.get_import_path()));
@@ -319,7 +325,7 @@ void app::read_import(const std::shared_ptr<tab> &t)
 	  { .read = true });
 }
 
-void app::run_import(const std::shared_ptr<tab> &t, bool dry)
+void ldif_dialogs::run_import(const std::shared_ptr<tab> &t, bool dry)
 {
 	const auto &b = ui_->global<Browser>();
 	if (import_records_.empty() || b.get_import_state() == 2) {
@@ -339,7 +345,7 @@ void app::run_import(const std::shared_ptr<tab> &t, bool dry)
 	b.set_import_result("");
 	b.set_dialog_error("");
 	b.set_dialog_stopping(false);
-	const auto operation = start_operation();
+	const auto operation = app_.start_operation();
 	const int op = operation.second;
 	const std::stop_token stop = operation.first;
 	run(
@@ -399,7 +405,7 @@ void app::run_import(const std::shared_ptr<tab> &t, bool dry)
 		  }
 		  const auto &b = ui_->global<Browser>();
 		  b.set_import_state(3);
-		  if (op == operation_serial_) {
+		  if (op == app_.operation()) {
 			  b.set_dialog_stopping(false);
 		  }
 		  const std::size_t ok = out.done - out.failed;
@@ -423,7 +429,7 @@ void app::run_import(const std::shared_ptr<tab> &t, bool dry)
 	  { .read = dry });// a dry run only reads
 }
 
-void app::refresh_after(const std::shared_ptr<tab> &t, const std::vector<std::string> &dns)
+void ldif_dialogs::refresh_after(const std::shared_ptr<tab> &t, const std::vector<std::string> &dns)
 {
 	std::set<std::string> parents;
 	bool shown = false;
@@ -445,7 +451,7 @@ void app::refresh_after(const std::shared_ptr<tab> &t, const std::vector<std::st
 	};
 	for (const auto &p : parents) {
 		if (t->tree.loaded(p) && !below_another(dn_key(p)) && t->tree.reload(p)) {
-			load_children(t, p);
+			app_.load_children(t, p);
 		}
 	}
 	if (shown) {

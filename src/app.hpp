@@ -46,6 +46,14 @@ struct tab;
 struct backend;
 
 class app_page;
+class connection_manager;
+class reconnector;
+class entry_editor;
+class navigation;
+class rights_panel;
+class photo_editor;
+class file_paths;
+class ldif_dialogs;
 class tree_filtering;
 class reports_page;
 class results_view;
@@ -73,17 +81,11 @@ class app
 	[[nodiscard]] auto idle() const -> bool;
 	[[nodiscard]] auto tab_count() const noexcept -> std::size_t { return tabs_.size(); }
 
-	void fill_form(const connect_params &p, std::string_view name);
-	void new_connection();
-	auto check_form(const connect_params &p) -> bool;// the fields' messages; whether all are fine
-	void submit();
 	void activate(std::size_t index);
 	// typed: from the search box's debounce, ignored under two letters.
 	void search(bool typed = false);
 	void reveal(std::string dn);
 	void set_search_text(std::string_view text);
-	// The welcome page, as with no connection open.
-	void show_welcome();
 	// An Active Directory user in a tab of its own, without a server (--screenshot).
 	void show_account_demo();
 	// The active tab's entry given made-up Active Directory rights (--screenshot):
@@ -95,6 +97,7 @@ class app
 	void on_closing(std::function<void()> f) { closing_ = std::move(f); }
 
 	// ---- what the pages share
+	void add_tab(std::shared_ptr<tab> t) { tabs_.push_back(std::move(t)); }
 	// How a tab's job runs (run()). A read runs alongside the other reads on
 	// the multiplexed connection; anything else (a write, a connect or
 	// reconnect, which replace the session) waits for the jobs before it to
@@ -136,27 +139,8 @@ class app
 	[[nodiscard]] auto shown(const tab &t) const -> bool;
 	void stash(tab &t);
 	void push_tree(tab &t);
-	void push_attributes(tab &t);
 	void push_entry(const tab &t);
-	void push_edit(const tab &t);
 	void push_groups(const tab &t);
-	// Runs `proceed` now, or once the user applies or discards t's pending
-	// edits ("unsaved" dialog); never if they cancel.
-	void leave_entry(const std::shared_ptr<tab> &t, std::function<void(const std::shared_ptr<tab> &)> proceed);
-	// select() behind leave_entry(); nothing for the entry already shown.
-	void open_entry(const std::shared_ptr<tab> &t, const std::string &dn);
-	void close_dialog();
-	void dialog_failed(const ldap::error &e);
-	// Reloads `parent`'s children in the tree, then shows `dn` there.
-	void refresh_and_reveal(const std::shared_ptr<tab> &t, const std::string &parent, const std::string &dn);
-	// Opens `dn` (read even when the tree has not loaded it) and shows it in the tree.
-	void go_to(const std::shared_ptr<tab> &t, const std::string &dn);
-	// False when the file exists: the form then asks, and the next call for the
-	// same path is the answer.
-	[[nodiscard]] auto may_write(const std::string &typed) -> bool;
-	void forget_replace();
-	// Reloads the loaded tree nodes that hold `dns`, and the entry shown if it is one.
-	void refresh_after(const std::shared_ptr<tab> &t, const std::vector<std::string> &dns);
 	void set_status(tab &t, std::string text, bool error = false, std::string details = {});
 	void select(const std::shared_ptr<tab> &t, const std::string &dn);
 	[[nodiscard]] auto history() -> history_page & { return *history_page_; }
@@ -167,20 +151,9 @@ class app
 	void push_scope(const tab &t);
 	// The groups view of the selected entry, when shown and not loaded yet.
 	void load_groups(const std::shared_ptr<tab> &t);
-	// The saved connection of the tab (by its title), else none.
-	[[nodiscard]] auto saved_profile(const tab &t) const -> const profile *;
-	[[nodiscard]] auto saved_profile(const tab &t) -> profile *;
 	void fail(tab &t, const ldap::error &e);
 	void push_results(tab &t, const std::vector<search_hit> &hits, bool append);
 	void continue_reveal(const std::shared_ptr<tab> &t);
-	// Saves `p` as `name` in place of the saved connection named `previous`
-	// (a rename), else of the one named `name`, else as a new one; the
-	// password goes to the secret store when remembered and given.
-	[[nodiscard]] auto store_profile(const std::string &previous,
-	  const connect_params &p,
-	  const std::string &name,
-	  bool remember,
-	  std::function<void(std::string)> secret_failed) -> std::expected<void, std::string>;
 	[[nodiscard]] auto bulk() -> bulk_editor & { return *bulk_page_; }
 	[[nodiscard]] auto membership() -> membership_editor & { return *membership_page_; }
 	[[nodiscard]] auto account() -> account_panel & { return *account_page_; }
@@ -188,208 +161,53 @@ class app
 	[[nodiscard]] auto results() -> results_view & { return *results_page_; }
 	[[nodiscard]] auto reports() -> reports_page & { return *reports_page_; }
 	[[nodiscard]] auto filtering() -> tree_filtering & { return *filtering_page_; }
-
-  private:
 	void set_page(int page);
 	void show(tab &t);
-
-	// app_edit.cpp: editing and its dialogs.
-	void connect_edit_callbacks();
-	void set_editing(const std::shared_ptr<tab> &t, bool on);
-	void focus_value(const tab &t, const std::string &attribute);
-	// `then` runs once the changes are applied.
-	void apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then = {});
-	// The entry read again and the pending edits put on top (entry_edit::rebase).
-	void reload_entry(const std::shared_ptr<tab> &t);
-	void push_classes(const tab &t);
-	void open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::string dn);
-	void push_addable(const tab &t);
-	void build_new_entry(const tab &t, bool reset);
-	void create_entry(const std::shared_ptr<tab> &t);
-	void rename_entry(const std::shared_ptr<tab> &t, bool move);
-	void delete_entry(const std::shared_ptr<tab> &t);
-	void set_password(const std::shared_ptr<tab> &t);
-	void preview_file();
-	void use_file(const std::shared_ptr<tab> &t);
 	void show_browse(tab &t);
-
-	// app_photo.cpp: the entry's photo (thumbnailPhoto / jpegPhoto), set or removed in edit mode.
-	void connect_photo_callbacks();
-	// The card's avatar from the pending edits, and the photo actions offered.
-	void push_photo(const tab &t);
-	void pick_photo(const std::shared_ptr<tab> &t);
-	void use_photo(const std::shared_ptr<tab> &t);
-
-	// app_nav.cpp: back and forward, bookmarks, the Ctrl+K palette.
-	void connect_nav_callbacks();
-	void push_nav(const tab &t);
-	// `dn` selected in t: a step of its history (none for a back or forward step).
-	void visited(tab &t, const std::string &dn);
-	// Back (-1) or forward (1), once pending edits are settled.
-	void step_history(const std::shared_ptr<tab> &t, int step);
-	// The saved connection's bookmarks (by the tab's title), else the tab's own.
-	[[nodiscard]] auto bookmarks_of(tab &t) -> std::vector<std::string> &;
-	[[nodiscard]] auto bookmarks_of(const tab &t) const -> const std::vector<std::string> &;
-	void save_bookmarks(tab &t);
-	void open_palette(const std::shared_ptr<tab> &t);
-	void match_palette();
-
-	// app_rights.cpp: what the bound identity may do on the entry shown.
-	// Read after the entry; unknown (and today's behaviour) without AD or the control.
-	void load_rights(const std::shared_ptr<tab> &t);
-	// The rights read of entry `dn`, shown if still selected.
-	void show_rights(const std::shared_ptr<tab> &t, const std::string &dn, ldap::result<entry_rights> read);
-	void push_rights(const tab &t);
-	// The tab's edit locks what its rights refuse.
-	static void attach_rights(tab &t);
-	// The new-entry dialog's classes of `kind` below `parent`: the schema's,
-	// only those the rights allow as children when known.
-	[[nodiscard]] static auto new_entry_classes(const tab &t, const std::string &parent, ldap::object_class_kind kind)
-	  -> std::vector<std::string>;
-	// Why `action` ("delete", "rename", "move", "create") on `dn` is refused; empty when not known to be.
-	[[nodiscard]] static auto rights_refusal(const tab &t, const std::string &dn, std::string_view action) -> std::string;
-	// The new-entry dialog's note when its classes may not be created below its parent.
-	void check_new_entry_rights(const tab &t, const std::vector<std::string> &classes);
-
-	// app_io.cpp: LDIF and CSV export, LDIF import.
-	void connect_io_callbacks();
-	// "Browse…" (app_files.cpp): `kind` names the path, see Files in state.slint.
-	void connect_file_callbacks();
-	[[nodiscard]] auto typed_path(const std::string &kind) const -> std::string;
-	void browse_file(const std::string &kind);
-	void file_chosen(const std::string &kind, const std::string &path);
-	void prepare_export(const tab &t, const std::string &dn, bool subtree);
-	void run_export(const std::shared_ptr<tab> &t);
-	void export_rest(const std::shared_ptr<tab> &t);
-	void load_rest(const std::shared_ptr<tab> &t, const std::stop_token &stop, int op);
-	void read_import(const std::shared_ptr<tab> &t);
-	void run_import(const std::shared_ptr<tab> &t, bool dry);
-
 	void refresh_tabs();
-
 	void toggle(const std::shared_ptr<tab> &t, const std::string &dn);
 	void load_children(const std::shared_ptr<tab> &t, const std::string &dn);
-	void load_more(const std::shared_ptr<tab> &t, const std::string &dn);
 	void more_results(const std::shared_ptr<tab> &t);
+	void refresh(const std::shared_ptr<tab> &t);
+	// After leave_entry(); to_form (the header's Disconnect): then the form,
+	// filled in with the connection's settings (a saved one's, as when opened).
+	void close_tab(std::size_t index, bool to_form = false);
+	void retire(const std::shared_ptr<tab> &t);
+	[[nodiscard]] auto ldif() -> ldif_dialogs & { return *ldif_page_; }
+	[[nodiscard]] auto files() -> file_paths & { return *files_page_; }
+	[[nodiscard]] auto photo() -> photo_editor & { return *photo_page_; }
+	[[nodiscard]] auto rights() -> rights_panel & { return *rights_page_; }
+	[[nodiscard]] auto nav() -> navigation & { return *nav_page_; }
+	[[nodiscard]] auto editor() -> entry_editor & { return *editor_page_; }
+	[[nodiscard]] auto reconnection() -> reconnector & { return *reconnection_page_; }
+	[[nodiscard]] auto connections() -> connection_manager & { return *connections_page_; }
+
+  private:
+
+
+	void load_more(const std::shared_ptr<tab> &t, const std::string &dn);
 	// A link followed: `dn` shown at once, then found in the tree and scrolled to.
 	void follow_link(const std::shared_ptr<tab> &t, const std::string &dn);
 	// The tree scrolled to `dn`'s row when it is listed and out of sight.
 	void scroll_tree_to(tab &t, const std::string &dn);
 
 	void tree_key(const std::shared_ptr<tab> &t, std::string_view key);
-	void refresh(const std::shared_ptr<tab> &t);
-	// After leave_entry(); to_form (the header's Disconnect): then the form,
-	// filled in with the connection's settings (a saved one's, as when opened).
-	void close_tab(std::size_t index, bool to_form = false);
 	void close_tab_now(const std::shared_ptr<tab> &t);
-	void retire(const std::shared_ptr<tab> &t);
-
-	// The form's and the sidebar's callbacks, from the constructor.
-	void connect_form_callbacks();
-	[[nodiscard]] auto read_form() const -> connect_params;
-	void reset_form();
-	void cancel_form();
-	void test_form();
-	void push_auth_choices();
-	void forget_mechanisms();
-	void learn_mechanisms(std::vector<std::string> mechanisms);
-	void detect_mechanisms();
-	void host_edited();
-	void connected(const std::shared_ptr<tab> &t, const std::vector<std::string> &roots);
-	void select_profile(int index);
-	// The form filled in as saved connection `index` (with `params`, its
-	// settings and perhaps a password); the form's new generation.
-	auto fill_saved_form(int index, const connect_params &params) -> int;
-	void open_profile(int index);
-	void delete_profile(int index);
-	void save_profile(
-	  const std::shared_ptr<tab> &t, const std::string &previous, const connect_params &p, const std::string &name, bool remember);
-	// The form's Save and Delete for a saved connection.
-	void save_form_profile();
-	void delete_form_profile();
-	void push_profiles();
-	// A sidebar row: show its open connection, or reconnect its saved one.
-	void sidebar_selected(int row);
-	void sidebar_activated(int row);
-	// A plain ldap:// connection, encrypted in place: StartTLS, else LDAPS on
-	// 636 when it uses the default port; a saved connection is updated.
-	void upgrade_tls(const std::shared_ptr<tab> &t);
-	// The tab's connection was lost: a new session after a backoff delay,
-	// again until it works or is refused; then the view reloads.
-	void schedule_reconnect(const std::shared_ptr<tab> &t, std::string why);
-	void reconnect_tab(const std::shared_ptr<tab> &t);
-	// The session pool's reconnection news, to the tab's status line.
-	[[nodiscard]] auto notices_for(const std::shared_ptr<tab> &t) -> std::function<void(std::string)>;
-	void sidebar_closed(int row);
-	// Connects the saved connection straight away, with its remembered
-	// password; the form, filled in, when one is missing or connecting fails.
-	void reconnect(int index);
-	void connect_saved(int index, std::string password);
-	// The certificate dropdowns: the stores and personal certificates, read
-	// on a worker whenever the form opens, and the choices built from them.
-	void load_certificates();
-	void push_certificate_choices();
 
 	slint::ComponentHandle<AppWindow> ui_;
 	std::filesystem::path profiles_file_;
 	std::vector<profile> profiles_;
 	std::vector<std::shared_ptr<tab>> tabs_;
-	std::shared_ptr<tab> connecting_;
-	// connecting_ started from the sidebar, not the form: on failure, show the form.
-	bool reconnecting_ = false;
 	int active_ = -1;
-	int form_generation_ = 0;
 	std::shared_ptr<slint::VectorModel<ConnectionInfo>> tab_model_;
-	std::shared_ptr<slint::VectorModel<ConnectionInfo>> sidebar_model_ =
-	  std::make_shared<slint::VectorModel<ConnectionInfo>>();
-	std::shared_ptr<slint::VectorModel<ProfileCard>> profile_model_;
-	std::vector<trust_store> trust_stores_;
-	std::vector<client_certificate> client_certificates_;
-	bool certificates_loaded_ = false;
-	std::shared_ptr<slint::VectorModel<DropChoice>> ca_choices_ = std::make_shared<slint::VectorModel<DropChoice>>();
-	std::shared_ptr<slint::VectorModel<DropChoice>> cert_choices_ = std::make_shared<slint::VectorModel<DropChoice>>();
 	std::shared_ptr<slint::VectorModel<slint::SharedString>> tab_titles_ =
 	  std::make_shared<slint::VectorModel<slint::SharedString>>();
 
-	// The open dialog's state.
-	struct new_field
-	{
-		std::string name;
-		std::string value;
-		bool required = false;
-	};
-	std::string dialog_dn_{};
-	std::vector<std::string> new_classes_{};// custom template: chosen classes
-	std::vector<new_field> new_fields_{};
-	std::vector<std::string> new_rdn_choices_{};
-	std::string file_attribute_{};
-	int file_index_ = -1;
-	// The photo dialog's attribute; the last pending photo shown, decoded once.
-	std::string photo_attribute_{};
-	std::string photo_shown_bytes_{};
-	slint::Image photo_shown_{};
-	std::vector<std::string> delete_list_{};
 	// The dialog's long operation (delete, export, import): its Cancel stops
 	// it between requests; a write already sent is let finish.
 	std::stop_source operation_stop_{};// the latest operation's own; Cancel stops it alone
 	int operation_serial_ = 0;// the latest operation: an earlier one's done leaves the dialog alone
 	std::function<void()> closing_{};
-	std::string replace_agreed_{};// the existing file the user agreed to replace
-	int picker_serial_ = 0;
-	std::vector<std::string> form_mechanisms_{};// the form's connect_params::mechanisms
-	std::vector<int> form_auths_{};// the auth method of each choice shown
-	// The "unsaved" dialog: whose edits, and what to do once they are settled.
-	std::weak_ptr<tab> guarded_{};
-	std::function<void(const std::shared_ptr<tab> &)> after_guard_{};
-	// The import dialog: the records read, one row each.
-	std::vector<ldif_record> import_records_{};
-	std::shared_ptr<slint::VectorModel<ImportRow>> import_model_ = std::make_shared<slint::VectorModel<ImportRow>>();
-	int import_generation_ = 0;
-	// The palette: what it matches, read when it opens.
-	std::vector<palette_candidate> palette_candidates_{};
-	std::vector<palette_hit> palette_hits_{};
-	std::shared_ptr<slint::VectorModel<NavBookmark>> bookmark_model_ = std::make_shared<slint::VectorModel<NavBookmark>>();
-	std::shared_ptr<slint::VectorModel<PaletteRow>> palette_model_ = std::make_shared<slint::VectorModel<PaletteRow>>();
 	std::unique_ptr<history_page> history_page_;
 	std::unique_ptr<recycle_page> recycle_page_;
 	std::unique_ptr<compare_page> compare_page_;
@@ -401,13 +219,19 @@ class app
 	std::unique_ptr<results_view> results_page_;
 	std::unique_ptr<reports_page> reports_page_;
 	std::unique_ptr<tree_filtering> filtering_page_;
+	std::unique_ptr<ldif_dialogs> ldif_page_;
+	std::unique_ptr<file_paths> files_page_;
+	std::unique_ptr<photo_editor> photo_page_;
+	std::unique_ptr<rights_panel> rights_page_;
+	std::unique_ptr<navigation> nav_page_;
+	std::unique_ptr<entry_editor> editor_page_;
+	std::unique_ptr<reconnector> reconnection_page_;
+	std::unique_ptr<connection_manager> connections_page_;
 	// Touched only on secrets_worker_.
 	std::unique_ptr<secret_store> secrets_;
 	int secret_jobs_ = 0;
 	// Last: joined first.
 	worker secrets_worker_;
-	// Last: joined before what its result would touch.
-	std::jthread picker_{};
 };
 
 }// namespace browser

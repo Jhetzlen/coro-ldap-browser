@@ -1,6 +1,9 @@
 // The accounts half of app (Active Directory, AD LDS, OpenLDAP's ppolicy): the entry's account state in
 // the header, edit mode's account actions and the password dialog.
 #include "app_account.hpp"
+#include "app_connect.hpp"
+#include "app_edit.hpp"
+#include "app_nav.hpp"
 #include "values.hpp"
 
 #include <format>
@@ -144,7 +147,7 @@ void account_panel::show(const std::shared_ptr<tab> &t,
 		}
 	}
 	push(*t);
-	app_.push_edit(*t);
+	app_.editor().push(*t);
 }
 
 void account_panel::push(const tab &t)
@@ -323,30 +326,30 @@ void account_panel::submit_password(const std::shared_ptr<tab> &t)
 		  refresh(t);
 		  if (own) {
 			  t->password = password;// the tab's reconnects and live feed
-			  if (const profile *saved = app_.saved_profile(*t); saved != nullptr && saved->remember_password) {
+			  if (const profile *saved = app_.nav().saved_profile(*t); saved != nullptr && saved->remember_password) {
 				  saved_password_ = password;
 				  a.set_offer_save(true);// asked first
 				  return;
 			  }
 		  }
-		  app_.close_dialog();
+		  app_.editor().close_dialog();
 	  });
 }
 
 void account_panel::update_saved_password(const std::shared_ptr<tab> &t)
 {
 	if (saved_password_.empty()) {
-		app_.close_dialog();
+		app_.editor().close_dialog();
 		return;
 	}
 	auto p = t->params;
 	p.password = std::exchange(saved_password_, {});
-	auto stored = app_.store_profile(t->title, p, t->title, true, [this, weak = std::weak_ptr<tab>(t)](std::string error) {
+	auto stored = app_.connections().store_profile(t->title, p, t->title, true, [this, weak = std::weak_ptr<tab>(t)](std::string error) {
 		if (const auto t = weak.lock()) {
 			set_status(*t, "The saved password could not be updated", true, std::move(error));
 		}
 	});
-	app_.close_dialog();
+	app_.editor().close_dialog();
 	if (!stored) {
 		set_status(*t, std::format("The saved password could not be updated: {}", stored.error()), true);
 		return;

@@ -3,6 +3,8 @@
 // exports it as LDIF), then sends the writes with Cancel stopping between
 // requests and shows each entry's outcome. What to send is bulk_edit.hpp's.
 #include "app_bulk.hpp"
+#include "app_edit.hpp"
+#include "app_files.hpp"
 #include "file_io.hpp"
 #include "results_table.hpp"
 #include "text.hpp"
@@ -123,7 +125,7 @@ void bulk_editor::open(const std::shared_ptr<tab> &t)
 	}
 	const bool ad = ad_family(t->server_type);
 	const auto &g = ui_->global<BulkEdit>();
-	app_.forget_replace();
+	app_.files().forget_replace();
 	g.set_stage(0);
 	g.set_active_directory(ad);
 	// Never the last use's operation or target.
@@ -315,7 +317,7 @@ void bulk_editor::review(const std::shared_ptr<tab> &t)
 			  return;
 		  }
 		  if (!read) {
-			  app_.dialog_failed(read.error());
+			  app_.editor().dialog_failed(read.error());
 			  return;
 		  }
 		  ui_->global<Browser>().set_dialog_busy(false);
@@ -350,10 +352,10 @@ void bulk_editor::export_plan()
 	}
 	const auto &g = ui_->global<BulkEdit>();
 	const std::string path = expand_home(to_string(g.get_export_path()));
-	if (path.empty() || !app_.may_write(to_string(g.get_export_path()))) {
+	if (path.empty() || !app_.files().may_write(to_string(g.get_export_path()))) {
 		return;
 	}
-	app_.forget_replace();
+	app_.files().forget_replace();
 	if (write_file(path, bulk_ldif(*bulk_->plan))) {
 		g.set_export_note(slint::SharedString(
 		  std::format("Saved {} change records to {}: nothing has been sent yet", bulk_->plan->changes(), path)));

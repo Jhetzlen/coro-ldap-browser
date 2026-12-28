@@ -1,4 +1,6 @@
 #include "app_live.hpp"
+#include "app_edit.hpp"
+#include "app_files.hpp"
 #include "file_io.hpp"
 #include "values.hpp"
 
@@ -327,10 +329,10 @@ void live_page::export_events(tab &t)
 		set_status(t, "Choose the JSON file to export to", true);
 		return;
 	}
-	if (!app_.may_write(t.live.export_path)) {
+	if (!app_.files().may_write(t.live.export_path)) {
 		return;
 	}
-	app_.forget_replace();
+	app_.files().forget_replace();
 	const auto path = expand_home(t.live.export_path);
 	const std::vector<live_event> oldest_first(t.live.events.rbegin(), t.live.events.rend());
 	if (!write_file(path, to_json(oldest_first))) {
@@ -362,7 +364,7 @@ void live_page::open_event(const std::shared_ptr<tab> &t, std::uint64_t serial, 
 		if (reveal) {
 			app_.reveal(target->dn);
 		} else {
-			app_.open_entry(t, target->dn);
+			app_.editor().open_entry(t, target->dn);
 		}
 		return;
 	}
@@ -375,7 +377,7 @@ void live_page::open_event(const std::shared_ptr<tab> &t, std::uint64_t serial, 
 		return;
 	}
 	auto lost = lost_memberships(t->live.events, deletion);
-	app_.leave_entry(t, [this, deletion, lost = std::move(lost)](const std::shared_ptr<tab> &t) mutable {
+	app_.editor().leave_entry(t, [this, deletion, lost = std::move(lost)](const std::shared_ptr<tab> &t) mutable {
 		show_deleted(t, deletion, std::move(lost));
 	});
 }
@@ -426,9 +428,9 @@ void live_page::show_deleted(const std::shared_ptr<tab> &t, const live_event &de
 	t->entry_initials = initials(t->entry_title);
 	t->entry_slot = avatar_slot(t->entry_title);
 	assign(*t->class_model, std::move(classes));
-	app_.push_attributes(*t);
+	app_.editor().push_attributes(*t);
 	app_.push_entry(*t);
-	app_.push_edit(*t);
+	app_.editor().push(*t);
 	app_.push_groups(*t);
 	push_deleted(*t);
 	set_status(*t, t->deleted->note);
@@ -483,7 +485,7 @@ void live_page::restore_entry(const std::shared_ptr<tab> &t)
 	  },
 	  [this, dn](const std::shared_ptr<tab> &t, restored r) {
 		  if (!r.added) {
-			  app_.dialog_failed(r.added.error());
+			  app_.editor().dialog_failed(r.added.error());
 			  return;
 		  }
 		  if (!r.failures.empty()) {
@@ -498,13 +500,13 @@ void live_page::restore_entry(const std::shared_ptr<tab> &t)
 			  push_deleted(*t);
 			  return;
 		  }
-		  app_.close_dialog();
+		  app_.editor().close_dialog();
 		  t->deleted.reset();
 		  push_deleted(*t);
 		  set_status(*t,
 			r.regrouped > 0 ? std::format("Restored {} and re-added it to {} groups", rdn_label(dn), r.regrouped)
 							: std::format("Restored {}", rdn_label(dn)));
-		  app_.refresh_and_reveal(t, parent_text(dn), dn);
+		  app_.editor().refresh_and_reveal(t, parent_text(dn), dn);
 	  });
 }
 

@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "app_connect.hpp"
 #include "screenshot.hpp"
 
 #include <slint-platform.h>
@@ -201,12 +202,12 @@ namespace {
 	{
 		using step = std::function<void()>;
 		if (o.scene == "welcome") {
-			return { [&a] { a.show_welcome(); } };
+			return { [&a] { a.connections().show_welcome(); } };
 		}
 		if (o.scene == "connect") {
 			return { [&a] {
-				a.new_connection();
-				a.fill_form(
+				a.connections().new_connection();
+				a.connections().fill_form(
 				  {
 					.security = transport::ldaps,
 					.host = "ldap.staging.example.org",
@@ -248,8 +249,8 @@ namespace {
 		if (o.scene == "form") {
 			// The form filled in from the command line, not submitted.
 			return { [&a, &o] {
-				a.new_connection();
-				a.fill_form(o.params, o.name);
+				a.connections().new_connection();
+				a.connections().fill_form(o.params, o.name);
 			} };
 		}
 		const auto press = [&a](std::string_view text) {
@@ -262,8 +263,8 @@ namespace {
 		if (o.scene == "form-test") {
 			// The form filled in, then "Test connection".
 			return { [&a, &o] {
-						a.new_connection();
-						a.fill_form(o.params, o.name);
+						a.connections().new_connection();
+						a.connections().fill_form(o.params, o.name);
 					},
 				[&a] { a.window()->global<Browser>().invoke_form_test(); } };
 		}
@@ -272,22 +273,22 @@ namespace {
 			// as if it had listed --search alone.
 			if (!o.search.empty()) {
 				return { [&a, &o] {
-					a.new_connection();
+					a.connections().new_connection();
 					auto p = o.params;
 					p.mechanisms = { o.search };
-					a.fill_form(p, o.name);
+					a.connections().fill_form(p, o.name);
 				} };
 			}
 			return { [&a, &o] {
-						a.new_connection();
-						a.fill_form(o.params, o.name);
+						a.connections().new_connection();
+						a.connections().fill_form(o.params, o.name);
 					},
 				[&a] { a.window()->global<Browser>().invoke_form_auth_detect(); } };
 		}
 		if (o.scene == "form-keys") {
 			// The new-connection form by the keyboard: Tab to the first button after
 			// the sidebar's, the ring shown; what each Tab reaches is drawn in turn.
-			std::vector<step> tabs{ [&a] { a.new_connection(); } };
+			std::vector<step> tabs{ [&a] { a.connections().new_connection(); } };
 			for (int i = 0; i < o.tabs; ++i) {
 				tabs.emplace_back([press, tab_key] { press(tab_key); });
 			}
@@ -295,20 +296,20 @@ namespace {
 		}
 		std::vector<step> steps{
 			[&a, &o] {
-				a.fill_form(o.params, o.name);
-				a.submit();
+				a.connections().fill_form(o.params, o.name);
+				a.connections().submit();
 			},
 		};
 		if (o.scene == "browse" || o.scene == "disconnect") {
 			for (int i = 1; i < o.tabs; ++i) {
 				steps.emplace_back([&a, &o, i] {
-					a.new_connection();
+					a.connections().new_connection();
 					auto anonymous = o.params;
 					anonymous.auth = auth_method::anonymous;
 					anonymous.bind_dn.clear();
 					anonymous.password.clear();
-					a.fill_form(anonymous, i == 1 ? std::string("Public directory") : std::format("Public directory {}", i));
-					a.submit();
+					a.connections().fill_form(anonymous, i == 1 ? std::string("Public directory") : std::format("Public directory {}", i));
+					a.connections().submit();
 				});
 			}
 			steps.emplace_back([&a] { a.activate(0); });
@@ -402,8 +403,8 @@ namespace {
 			// The bulk edit of a search's results: a group looked up by name, or
 			// an attribute's name begun (--select).
 			steps.front() = [&a, &o] {
-				a.fill_form(o.params, o.name);
-				a.submit();
+				a.connections().fill_form(o.params, o.name);
+				a.connections().submit();
 			};
 			steps.back() = [&a] { a.set_search_text("martin"); a.search(); };
 			steps.emplace_back([&a] { a.window()->global<BulkEdit>().invoke_opened(); });
@@ -422,9 +423,9 @@ namespace {
 		if (o.scene == "compare") {
 			// A second connection open: the compare page picks it, then compares.
 			steps.emplace_back([&a, &o] {
-				a.new_connection();
-				a.fill_form(o.params, "Second");
-				a.submit();
+				a.connections().new_connection();
+				a.connections().fill_form(o.params, "Second");
+				a.connections().submit();
 			});
 			steps.emplace_back([&a, browser] {
 				a.activate(0);
@@ -481,9 +482,9 @@ namespace {
 			// has it), and a second one; the header's Disconnect on the first: the
 			// form, with its settings.
 			steps.front() = [&a, &o, browser] {
-				a.fill_form(o.params, o.name);
+				a.connections().fill_form(o.params, o.name);
 				browser().set_form_save(false);
-				a.submit();
+				a.connections().submit();
 			};
 			steps.emplace_back([browser] { browser().invoke_disconnect_requested(0); });
 		}
@@ -513,9 +514,9 @@ namespace {
 			// Saved with the password remembered, then disconnected: the sidebar
 			// keeps its row, offline; "reconnect" double-clicks it.
 			steps.front() = [&a, &o, browser] {
-				a.fill_form(o.params, o.name);
+				a.connections().fill_form(o.params, o.name);
 				browser().set_form_remember_password(true);
-				a.submit();
+				a.connections().submit();
 			};
 			steps.emplace_back([browser] { browser().invoke_sidebar_closed(0); });
 			if (o.scene == "reconnect") {
@@ -551,9 +552,9 @@ namespace {
 				browser().invoke_value_edited("mail", 2, "j.doe@example.org");
 			});
 			steps.emplace_back([&a, &o] {
-				a.new_connection();
-				a.fill_form(o.params, "Someone else");
-				a.submit();
+				a.connections().new_connection();
+				a.connections().fill_form(o.params, "Someone else");
+				a.connections().submit();
 			});
 			steps.emplace_back([&a, &o] { a.reveal(o.select); });
 			steps.emplace_back([browser] { browser().invoke_edit_toggled(); });
