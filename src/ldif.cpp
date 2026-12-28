@@ -73,6 +73,13 @@ namespace {
 		std::string message;
 	};
 
+	// Whether the line is "name:", with any value; keywords ignore case (RFC 2849).
+	auto is_named(std::string_view line, std::string_view name) -> bool
+	{
+		const auto colon = line.find(':');
+		return colon != std::string_view::npos && text::iequals(line.substr(0, colon), name);
+	}
+
 	auto split(const logical_line &l, const ldif_url_loader &load) -> std::expected<attr_value, bad_record>
 	{
 		const auto colon = l.text.find(':');
@@ -153,16 +160,16 @@ namespace {
 		if (!type) {
 			return std::unexpected(type.error());
 		}
-		if (type->value == "add") {
+		if (text::iequals(type->value, "add")) {
 			return ldif_change::add;
 		}
-		if (type->value == "delete") {
+		if (text::iequals(type->value, "delete")) {
 			return ldif_change::remove;
 		}
-		if (type->value == "modify") {
+		if (text::iequals(type->value, "modify")) {
 			return ldif_change::modify;
 		}
-		if (type->value == "modrdn" || type->value == "moddn") {
+		if (text::iequals(type->value, "modrdn") || text::iequals(type->value, "moddn")) {
 			return ldif_change::modrdn;
 		}
 		return std::unexpected(bad_record{ at, std::format("unknown changetype \"{}\"", type->value) });
@@ -305,10 +312,10 @@ namespace {
 			return std::unexpected(dn.error());
 		}
 		ldif_record r{ .dn = std::move(*dn), .content = true, .line = lines[0].number };
-		while (!in.done() && in.line().text.starts_with("control:")) {
+		while (!in.done() && is_named(in.line().text, "control")) {
 			++in.i;
 		}
-		if (!in.done() && in.line().text.starts_with("changetype:")) {
+		if (!in.done() && is_named(in.line().text, "changetype")) {
 			const auto change = read_changetype(in);
 			if (!change) {
 				return std::unexpected(change.error());
@@ -407,9 +414,9 @@ auto parse_ldif(std::string_view text, const ldif_url_loader &load) -> ldif_docu
 {
 	ldif_document doc;
 	auto groups = records_of(text);
-	if (!groups.empty() && groups.front().front().text.starts_with("version:")) {
+	if (!groups.empty() && is_named(groups.front().front().text, "version")) {
 		const auto &v = groups.front().front();
-		if (v.text != "version: 1" && v.text != "version:1") {
+		if (!text::iequals(v.text, "version: 1") && !text::iequals(v.text, "version:1")) {
 			doc.problems.push_back({ .line = v.number, .message = "only LDIF version 1 is known" });
 		}
 		groups.front().erase(groups.front().begin());
@@ -532,7 +539,7 @@ auto to_ldif(std::span<const ldap::entry> entries) -> std::string
 auto file_url_path(std::string_view url) -> std::optional<std::string>
 {
 	constexpr std::string_view scheme = "file://";
-	if (!url.starts_with(scheme)) {
+	if (!text::iequals(url.substr(0, scheme.size()), scheme)) {
 		return std::nullopt;
 	}
 	url.remove_prefix(scheme.size());

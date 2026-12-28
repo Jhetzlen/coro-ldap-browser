@@ -188,6 +188,53 @@ TEST_CASE("LDIF parsing: comments, CRLF, folded base64, controls, URLs")
 	CHECK(no_loader.problems[0].line == 2);
 }
 
+TEST_CASE("LDIF keywords ignore case")
+{
+	const auto doc = parse_ldif(
+	  "Version: 1\n"
+	  "DN: cn=a,dc=example,dc=org\n"
+	  "Control: 1.2.840.113556.1.4.805 true\n"
+	  "changeType: Delete\n"
+	  "\n"
+	  "dn: cn=b,dc=example,dc=org\n"
+	  "CHANGETYPE: ADD\n"
+	  "cn: b\n"
+	  "\n"
+	  "dn: cn=c,dc=example,dc=org\n"
+	  "ChangeType: Modify\n"
+	  "Replace: mail\n"
+	  "Mail: c@example.org\n"
+	  "-\n"
+	  "\n"
+	  "dn: cn=d,dc=example,dc=org\n"
+	  "Changetype: ModRDN\n"
+	  "NewRDN: cn=e\n"
+	  "DeleteOldRDN: 0\n"
+	  "\n"
+	  "dn: cn=f,dc=example,dc=org\n"
+	  "changetype: MODDN\n"
+	  "newrdn: cn=g\n"
+	  "\n"
+	  "dn: cn=h,dc=example,dc=org\n"
+	  "changeType: Frobnicate\n");
+	REQUIRE(doc.records.size() == 5);
+	CHECK(doc.records[0].change == ldif_change::remove);
+	CHECK(doc.records[0].line == 2);
+	CHECK_FALSE(doc.records[0].content);
+	CHECK(doc.records[1].change == ldif_change::add);
+	CHECK_FALSE(doc.records[1].content);
+	CHECK(doc.records[1].attributes.size() == 1);
+	CHECK(doc.records[2].change == ldif_change::modify);
+	REQUIRE(doc.records[2].modifications.size() == 1);
+	CHECK(doc.records[2].modifications[0].values == std::vector<std::string>{ "c@example.org" });
+	CHECK(doc.records[3].change == ldif_change::modrdn);
+	CHECK_FALSE(doc.records[3].delete_old_rdn);
+	CHECK(doc.records[4].change == ldif_change::modrdn);
+	REQUIRE(doc.problems.size() == 1);
+	CHECK(doc.problems[0].line == 26);
+	CHECK(doc.problems[0].message == "unknown changetype \"Frobnicate\"");
+}
+
 TEST_CASE("bad records are left out with their line and why")
 {
 	const std::string text =
@@ -298,5 +345,6 @@ TEST_CASE("file URLs name local files only")
 	CHECK(file_url_path("file:///C:/a%20b.jpg") == "C:/a b.jpg");
 #else
 	CHECK(file_url_path("file:///tmp/a%20b.jpg") == "/tmp/a b.jpg");
+	CHECK(file_url_path("FILE:///tmp/a.jpg") == "/tmp/a.jpg");
 #endif
 }
