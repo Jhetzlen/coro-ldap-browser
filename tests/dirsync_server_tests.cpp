@@ -5,10 +5,10 @@
 // BROWSER_TEST_AD_ADMIN_PASSWORD (a domain admin, "CORP\\Administrator"),
 // BROWSER_TEST_AD_USER and BROWSER_TEST_AD_USER_PASSWORD (an ordinary user).
 // Binds with NTLM; writes contacts in OU=sandbox-dirsync-* under the base.
-#include "blocking_session.hpp"
 #include "edit.hpp"
 #include "live_feed.hpp"
 #include "model.hpp"
+#include "server_support.hpp"
 #include "session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -16,10 +16,6 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
-#include <condition_variable>
-#include <cstdlib>
-#include <format>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -30,112 +26,7 @@ namespace {
 // DirSync answers after a change notification, or the 30 s poll interval.
 constexpr std::chrono::seconds patience{ 45 };
 
-auto env(const char *name) -> std::string
-{
-	const char *v = std::getenv(name);// NOLINT(concurrency-mt-unsafe): read-only
-	return v != nullptr ? v : "";
-}
-
-auto ad_base() -> std::string
-{
-	if (env("BROWSER_TEST_AD_HOST").empty()) {
-		SKIP("BROWSER_TEST_AD_HOST not set: no Active Directory to test DirSync against");
-	}
-	return env("BROWSER_TEST_AD_BASE");
-}
-
-auto as(const char *user, const char *password) -> connect_params
-{
-	(void)ad_base();// skips the test without a server
-	return {
-		.host = env("BROWSER_TEST_AD_HOST"),
-		.port = env("BROWSER_TEST_AD_PORT"),
-		.auth = auth_method::ntlm,
-		.username = env(user),
-		.password = env(password),
-	};
-}
-
-class collector
-{
-  public:
-	auto sink() -> live_feed::sink
-	{
-		return {
-			.events =
-			  [this](std::vector<live_event> events) {
-				  const std::scoped_lock lock(mutex_);
-				  for (auto &e : events) {
-					  events_.push_back(std::move(e));
-				  }
-				  changed_.notify_all();
-			  },
-			.status =
-			  [this](feed_status s) {
-				  const std::scoped_lock lock(mutex_);
-				  states_.push_back(s.state);
-				  last_ = std::move(s);
-				  changed_.notify_all();
-			  },
-		};
-	}
-
-	auto wait_live() -> bool
-	{
-		std::unique_lock lock(mutex_);
-		return changed_.wait_for(lock, patience, [this] {
-			return std::ranges::find(states_, feed_state::live) != states_.end()
-				   || std::ranges::find(states_, feed_state::failed) != states_.end();
-		}) && std::ranges::find(states_, feed_state::live) != states_.end();
-	}
-
-	// The first event of `kind` about `dn` after `from`, once there.
-	auto wait_event(change_kind kind, std::string_view dn, std::size_t from = 0) -> std::optional<live_event>
-	{
-		std::unique_lock lock(mutex_);
-		std::optional<live_event> found;
-		(void)changed_.wait_for(lock, patience, [&] {
-			for (std::size_t i = from; i < events_.size(); ++i) {
-				if (events_[i].kind == kind && same_dn(events_[i].dn, dn)) {
-					found = events_[i];
-					return true;
-				}
-			}
-			return false;
-		});
-		return found;
-	}
-
-	// Every event so far, one per line, for a failure message.
-	auto describe() -> std::string
-	{
-		const std::scoped_lock lock(mutex_);
-		std::string out;
-		for (const auto &e : events_) {
-			out += std::format("{} {} (from {})\n", static_cast<int>(e.kind), e.dn, e.old_dn);
-		}
-		return out;
-	}
-
-	auto count() -> std::size_t
-	{
-		const std::scoped_lock lock(mutex_);
-		return events_.size();
-	}
-
-	auto last() -> feed_status
-	{
-		const std::scoped_lock lock(mutex_);
-		return last_;
-	}
-
-  private:
-	std::mutex mutex_;
-	std::condition_variable changed_;
-	std::vector<live_event> events_;
-	std::vector<feed_state> states_;
-	feed_status last_;
-};
+const std::vector<std::string> contact{ "top", "person", "organizationalPerson", "contact" };
 
 auto same_name(std::string_view a, std::string_view b) -> bool
 {
@@ -152,58 +43,17 @@ auto change(const live_event &e, std::string_view name) -> const attribute_chang
 	return it != e.changes.end() ? &*it : nullptr;
 }
 
-// A fresh OU for one test, emptied first.
-auto sandbox(blocking_session &s, std::string_view name) -> std::string
-{
-	const auto dn = std::format("OU={},{}", name, ad_base());
-	if (auto all = s.subtree(dn)) {
-		(void)s.remove(*all);
-	}
-	REQUIRE(s.add(dn,
-	  add_attributes(template_classes(entry_template::unit), { { .name = "ou", .values = { std::string(name) } } })));
-	return dn;
-}
-
-auto add_contact(blocking_session &s, std::string_view cn, std::string_view parent) -> std::string
-{
-	const auto dn = child_dn("CN", cn, parent);
-	REQUIRE(s.add(dn,
-	  add_attributes({ "top", "person", "organizationalPerson", "contact" },
-		{ { .name = "cn", .values = { std::string(cn) } }, { .name = "sn", .values = { "Test" } } })));
-	return dn;
-}
-
-void set_mail(blocking_session &s, const std::string &dn, std::string_view mail)
-{
-	auto read = s.read(dn);
-	REQUIRE(read);
-	entry_edit e(read->user, s.schema());
-	if (const auto *old = read->user.find("mail"); old != nullptr && !old->empty()) {
-		REQUIRE(e.set_value("mail", 0, std::string(mail)).empty());
-	} else {
-		REQUIRE(e.add_value("mail", std::string(mail)).empty());
-	}
-	REQUIRE(s.modify(dn, e.changes(), std::nullopt));
-}
-
-void clean(blocking_session &s, const std::string &base)
-{
-	if (auto all = s.subtree(base)) {
-		(void)s.remove(*all);
-	}
-}
-
 }// namespace
 
 TEST_CASE("DirSync: adds, modifies, renames and deletes, as a domain admin")
 {
-	const auto admin = as("BROWSER_TEST_AD_ADMIN", "BROWSER_TEST_AD_ADMIN_PASSWORD");
+	const auto admin = ad_as("BROWSER_TEST_AD_ADMIN", "BROWSER_TEST_AD_ADMIN_PASSWORD");
 	auto writer = blocking_session::open(admin);
 	REQUIRE(writer);
-	const auto base = sandbox(*writer, "sandbox-dirsync-admin");
+	const auto base = fresh_unit(*writer, "sandbox-dirsync-admin", ad_base());
 
 	auto resume = std::make_shared<feed_resume>(feed_resume{ .query = { .base = base } });
-	collector seen;
+	collector seen(patience);
 	{
 		live_feed feed(admin, resume, seen.sink());
 		const bool seen_live = seen.wait_live();
@@ -213,7 +63,7 @@ TEST_CASE("DirSync: adds, modifies, renames and deletes, as a domain admin")
 		INFO(seen.last().message);
 		CHECK(seen.last().message.find("only what this account may read") == std::string::npos);
 
-		const auto dn = add_contact(*writer, "Zoë Ångström", base);
+		const auto dn = add_person(*writer, "Zoë Ångström", base, contact);
 		const auto added = seen.wait_event(change_kind::added, dn);
 		REQUIRE(added);
 		REQUIRE(change(*added, "sn") != nullptr);
@@ -240,22 +90,22 @@ TEST_CASE("DirSync: adds, modifies, renames and deletes, as a domain admin")
 		REQUIRE(deleted);
 		CHECK(deleted->snapshot.has_value());
 	}
-	clean(*writer, base);
+	remove_tree(*writer, base);
 }
 
 TEST_CASE("DirSync: an ordinary user falls back to object security and still sees changes")
 {
-	const auto admin = as("BROWSER_TEST_AD_ADMIN", "BROWSER_TEST_AD_ADMIN_PASSWORD");
-	const auto user = as("BROWSER_TEST_AD_USER", "BROWSER_TEST_AD_USER_PASSWORD");
+	const auto admin = ad_as("BROWSER_TEST_AD_ADMIN", "BROWSER_TEST_AD_ADMIN_PASSWORD");
+	const auto user = ad_as("BROWSER_TEST_AD_USER", "BROWSER_TEST_AD_USER_PASSWORD");
 	if (user.username.empty()) {
 		SKIP("BROWSER_TEST_AD_USER not set");
 	}
 	auto writer = blocking_session::open(admin);
 	REQUIRE(writer);
-	const auto base = sandbox(*writer, "sandbox-dirsync-user");
+	const auto base = fresh_unit(*writer, "sandbox-dirsync-user", ad_base());
 
 	auto resume = std::make_shared<feed_resume>(feed_resume{ .query = { .base = base } });
-	collector seen;
+	collector seen(patience);
 	{
 		live_feed feed(user, resume, seen.sink());
 		const bool seen_live = seen.wait_live();
@@ -265,7 +115,7 @@ TEST_CASE("DirSync: an ordinary user falls back to object security and still see
 		INFO(seen.last().message);
 		CHECK(seen.last().message.find("only what this account may read") != std::string::npos);
 
-		const auto dn = add_contact(*writer, "Visible", base);
+		const auto dn = add_person(*writer, "Visible", base, contact);
 		CHECK(seen.wait_event(change_kind::added, dn));
 		set_mail(*writer, dn, "visible@example.test");
 		CHECK(seen.wait_event(change_kind::modified, dn));
@@ -274,21 +124,21 @@ TEST_CASE("DirSync: an ordinary user falls back to object security and still see
 		INFO("events:\n" << seen.describe());
 		CHECK(seen.wait_event(change_kind::deleted, dn));
 	}
-	clean(*writer, base);
+	remove_tree(*writer, base);
 }
 
 TEST_CASE("DirSync: a restarted feed resumes from its cookie with what changed meanwhile")
 {
-	const auto admin = as("BROWSER_TEST_AD_ADMIN", "BROWSER_TEST_AD_ADMIN_PASSWORD");
+	const auto admin = ad_as("BROWSER_TEST_AD_ADMIN", "BROWSER_TEST_AD_ADMIN_PASSWORD");
 	auto writer = blocking_session::open(admin);
 	REQUIRE(writer);
-	const auto base = sandbox(*writer, "sandbox-dirsync-resume");
-	const auto kept = add_contact(*writer, "Kept", base);
-	const auto dropped = add_contact(*writer, "Dropped", base);
+	const auto base = fresh_unit(*writer, "sandbox-dirsync-resume", ad_base());
+	const auto kept = add_person(*writer, "Kept", base, contact);
+	const auto dropped = add_person(*writer, "Dropped", base, contact);
 
 	auto resume = std::make_shared<feed_resume>(feed_resume{ .query = { .base = base } });
 	{
-		collector first;
+		collector first(patience);
 		live_feed feed(admin, resume, first.sink());
 		const bool first_live = first.wait_live();
 		INFO("feed: " << first.last().message << " | " << first.last().details);
@@ -298,9 +148,9 @@ TEST_CASE("DirSync: a restarted feed resumes from its cookie with what changed m
 
 	set_mail(*writer, kept, "kept@example.test");
 	REQUIRE(writer->remove({ dropped }).deleted == 1);
-	const auto added = add_contact(*writer, "Nouveau", base);
+	const auto added = add_person(*writer, "Nouveau", base, contact);
 
-	collector second;
+	collector second(patience);
 	live_feed feed(admin, resume, second.sink());
 	const bool second_live = second.wait_live();
 	INFO("feed: " << second.last().message << " | " << second.last().details);
@@ -309,5 +159,5 @@ TEST_CASE("DirSync: a restarted feed resumes from its cookie with what changed m
 	CHECK(second.wait_event(change_kind::deleted, dropped));
 	CHECK(second.wait_event(change_kind::added, added));
 	feed.stop();
-	clean(*writer, base);
+	remove_tree(*writer, base);
 }

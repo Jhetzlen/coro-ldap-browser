@@ -1,18 +1,14 @@
 // The live feed against the slapd of tests/run_test_server.sh (syncprov):
 // a second session writes, the feed reports; skipped without the server.
-#include "blocking_session.hpp"
 #include "edit.hpp"
 #include "live_feed.hpp"
+#include "server_support.hpp"
 #include "session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <chrono>
-#include <condition_variable>
-#include <cstdlib>
-#include <format>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -22,126 +18,10 @@ namespace {
 
 constexpr std::chrono::seconds patience{ 15 };
 
-auto env(const char *name) -> std::string
-{
-	const char *v = std::getenv(name);// NOLINT(concurrency-mt-unsafe): read-only
-	return v != nullptr ? v : "";
-}
-
-auto admin() -> connect_params
-{
-	connect_params p{ .host = env("BROWSER_TEST_HOST"),
-		.port = env("BROWSER_TEST_PORT"),
-		.auth = auth_method::simple,
-		.bind_dn = env("BROWSER_TEST_BIND_DN"),
-		.password = env("BROWSER_TEST_PASSWORD"),
-		.allow_cleartext_passwords = true };
-	if (p.host.empty()) {
-		SKIP("BROWSER_TEST_HOST not set: run under tests/run_test_server.sh");
-	}
-	return p;
-}
-
-// What a feed reported, for the test thread to wait on.
-class collector
-{
-  public:
-	auto sink() -> live_feed::sink
-	{
-		return {
-			.events =
-			  [this](std::vector<live_event> events) {
-				  const std::scoped_lock lock(mutex_);
-				  for (auto &e : events) {
-					  events_.push_back(std::move(e));
-				  }
-				  changed_.notify_all();
-			  },
-			.status =
-			  [this](feed_status s) {
-				  const std::scoped_lock lock(mutex_);
-				  states_.push_back(s.state);
-				  last_ = std::move(s);
-				  changed_.notify_all();
-			  },
-		};
-	}
-
-	auto wait_live() -> bool
-	{
-		std::unique_lock lock(mutex_);
-		return changed_.wait_for(lock, patience, [this] {
-			return std::ranges::find(states_, feed_state::live) != states_.end()
-				   || std::ranges::find(states_, feed_state::failed) != states_.end();
-		}) && std::ranges::find(states_, feed_state::live) != states_.end();
-	}
-
-	auto wait_state(feed_state state) -> bool
-	{
-		std::unique_lock lock(mutex_);
-		return changed_.wait_for(
-		  lock, patience, [this, state] { return std::ranges::find(states_, state) != states_.end(); });
-	}
-
-	// The first `n` events, once there.
-	auto wait_events(std::size_t n) -> std::vector<live_event>
-	{
-		std::unique_lock lock(mutex_);
-		(void)changed_.wait_for(lock, patience, [this, n] { return events_.size() >= n; });
-		return events_;
-	}
-
-	auto last() -> feed_status
-	{
-		const std::scoped_lock lock(mutex_);
-		return last_;
-	}
-
-  private:
-	std::mutex mutex_;
-	std::condition_variable changed_;
-	std::vector<live_event> events_;
-	std::vector<feed_state> states_;
-	feed_status last_;
-};
-
 auto change(const live_event &e, std::string_view name) -> const attribute_change *
 {
 	const auto it = std::ranges::find(e.changes, name, &attribute_change::name);
 	return it != e.changes.end() ? &*it : nullptr;
-}
-
-auto unit(blocking_session &s, std::string_view name) -> std::string
-{
-	const auto dn = std::format("ou={},dc=example,dc=org", name);
-	if (auto all = s.subtree(dn)) {
-		(void)s.remove(*all);
-	}
-	REQUIRE(s.add(dn,
-	  add_attributes(template_classes(entry_template::unit), { { .name = "ou", .values = { std::string(name) } } })));
-	return dn;
-}
-
-auto add_person(blocking_session &s, std::string_view cn, std::string_view parent) -> std::string
-{
-	const auto dn = child_dn("cn", cn, parent);
-	REQUIRE(s.add(dn,
-	  add_attributes(template_classes(entry_template::person),
-		{ { .name = "cn", .values = { std::string(cn) } }, { .name = "sn", .values = { "Test" } } })));
-	return dn;
-}
-
-void set_mail(blocking_session &s, const std::string &dn, std::string_view mail)
-{
-	auto read = s.read(dn);
-	REQUIRE(read);
-	entry_edit e(read->user, s.schema());
-	if (const auto *old = read->user.find("mail"); old != nullptr && !old->empty()) {
-		REQUIRE(e.set_value("mail", 0, std::string(mail)).empty());
-	} else {
-		REQUIRE(e.add_value("mail", std::string(mail)).empty());
-	}
-	REQUIRE(s.modify(dn, e.changes(), std::nullopt));
 }
 
 }// namespace
@@ -151,10 +31,10 @@ TEST_CASE("syncrepl: adds, modifies, renames and deletes from another session, w
 	const auto p = admin();
 	auto writer = blocking_session::open(p);
 	REQUIRE(writer);
-	const auto base = unit(*writer, "sandbox-live");
+	const auto base = fresh_unit(*writer, "sandbox-live");
 
 	auto resume = std::make_shared<feed_resume>(feed_resume{ .query = { .base = base } });
-	collector seen;
+	collector seen(patience);
 	{
 		live_feed feed(p, resume, seen.sink());
 		REQUIRE(seen.wait_live());
@@ -198,13 +78,13 @@ TEST_CASE("syncrepl: a restarted feed resumes from its cookie and reports what c
 	const auto p = admin();
 	auto writer = blocking_session::open(p);
 	REQUIRE(writer);
-	const auto base = unit(*writer, "sandbox-resume");
+	const auto base = fresh_unit(*writer, "sandbox-resume");
 	const auto kept = add_person(*writer, "Kept", base);
 	const auto dropped = add_person(*writer, "Dropped", base);
 
 	auto resume = std::make_shared<feed_resume>(feed_resume{ .query = { .base = base } });
 	{
-		collector first;
+		collector first(patience);
 		live_feed feed(p, resume, first.sink());
 		REQUIRE(first.wait_live());
 	}
@@ -215,7 +95,7 @@ TEST_CASE("syncrepl: a restarted feed resumes from its cookie and reports what c
 	REQUIRE(writer->remove({ dropped }).deleted == 1);
 	const auto added = add_person(*writer, "Nouveau", base);
 
-	collector second;
+	collector second(patience);
 	live_feed feed(p, resume, second.sink());
 	REQUIRE(second.wait_live());
 	const auto events = second.wait_events(3);
@@ -246,7 +126,7 @@ TEST_CASE("the feed reconnects after its connection is refused, and stops at onc
 {
 	auto p = admin();
 	p.port = "1";// nothing listens
-	collector seen;
+	collector seen(patience);
 	const auto start = std::chrono::steady_clock::now();
 	{
 		live_feed feed(p, std::make_shared<feed_resume>(), seen.sink());

@@ -1,13 +1,12 @@
 // The change history and its undo against the slapd of tests/run_test_server.sh, each test in a
 // sandbox OU it removes; skipped without the server.
-#include "blocking_session.hpp"
 #include "edit.hpp"
+#include "server_support.hpp"
 #include "session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
-#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <memory>
@@ -17,72 +16,6 @@
 using namespace browser;
 
 namespace {
-
-auto env(const char *name) -> std::string
-{
-	const char *v = std::getenv(name);// NOLINT(concurrency-mt-unsafe): read-only
-	return v != nullptr ? v : "";
-}
-
-auto admin() -> connect_params
-{
-	connect_params p{ .host = env("BROWSER_TEST_HOST"),
-		.port = env("BROWSER_TEST_PORT"),
-		.auth = auth_method::simple,
-		.bind_dn = env("BROWSER_TEST_BIND_DN"),
-		.password = env("BROWSER_TEST_PASSWORD"),
-		.allow_cleartext_passwords = true };
-	if (p.host.empty()) {
-		SKIP("BROWSER_TEST_HOST not set: run under tests/run_test_server.sh");
-	}
-	return p;
-}
-
-[[maybe_unused]] auto as(std::string dn, std::string password) -> connect_params
-{
-	auto p = admin();
-	p.bind_dn = std::move(dn);
-	p.password = std::move(password);
-	return p;
-}
-
-// ou=<name>,dc=example,dc=org for one test, removed with everything below.
-class sandbox
-{
-  public:
-	sandbox(blocking_session &s, std::string_view name) : s_(s), dn_(std::format("ou={},dc=example,dc=org", name))
-	{
-		clear();
-		REQUIRE(s_.add(dn_,
-		  add_attributes(
-			template_classes(entry_template::unit), { { .name = "ou", .values = { std::string(name) } } })));
-	}
-	sandbox(const sandbox &) = delete;
-	auto operator=(const sandbox &) -> sandbox & = delete;
-	~sandbox() { clear(); }
-
-	[[nodiscard]] auto dn() const -> const std::string & { return dn_; }
-
-	auto person(std::string_view cn) -> std::string
-	{
-		const auto dn = child_dn("cn", cn, dn_);
-		REQUIRE(s_.add(dn,
-		  add_attributes(template_classes(entry_template::person),
-			{ { .name = "cn", .values = { std::string(cn) } }, { .name = "sn", .values = { "Test" } } })));
-		return dn;
-	}
-
-  private:
-	void clear()
-	{
-		if (auto all = s_.subtree(dn_)) {
-			(void)s_.remove(*all);
-		}
-	}
-
-	blocking_session &s_;
-	std::string dn_;
-};
 
 // The ids of the changes recorded, newest first.
 auto newest(change_log &log) -> std::vector<std::uint64_t>

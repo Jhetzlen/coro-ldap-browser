@@ -1,37 +1,19 @@
 // Memberships by tokenGroups and the in-chain rule against
 // tests/fake_ranged_ad.py; skipped unless BROWSER_TEST_RANGED_HOST is set
 // (and BROWSER_TEST_RANGED_PORT).
-#include "blocking_session.hpp"
 #include "model.hpp"
+#include "server_support.hpp"
 #include "session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
-#include <cstdlib>
 #include <format>
 #include <string>
 
 using namespace browser;
 
 namespace {
-
-auto env(const char *name) -> std::string
-{
-	const char *v = std::getenv(name);// NOLINT(concurrency-mt-unsafe): read-only
-	return v != nullptr ? v : "";
-}
-
-auto fake_ad() -> blocking_session
-{
-	const connect_params p{ .host = env("BROWSER_TEST_RANGED_HOST"), .port = env("BROWSER_TEST_RANGED_PORT") };
-	if (p.host.empty()) {
-		SKIP("BROWSER_TEST_RANGED_HOST not set: run tests/fake_ranged_ad.py");
-	}
-	auto s = blocking_session::open(p);
-	REQUIRE(s);
-	return std::move(*s);
-}
 
 const std::string base = "DC=corp,DC=example,DC=com";
 const std::string deep_user = "CN=Deep User,OU=Deep," + base;

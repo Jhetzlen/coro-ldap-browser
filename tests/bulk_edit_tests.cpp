@@ -1,6 +1,7 @@
 // Bulk edits of search results: the plan from what was read, its preview and
 // LDIF, the writes sent in order and stopped between requests.
 #include "bulk_edit.hpp"
+#include "entries.hpp"
 #include "model.hpp"
 #include "runtime.hpp"
 
@@ -23,18 +24,10 @@ namespace {
 
 auto make_entry(const std::string &dn,
   std::initializer_list<std::string_view> classes,
-  std::initializer_list<std::pair<std::string_view, std::vector<std::string>>> attributes) -> ldap::entry
+  entry_attributes attributes) -> ldap::entry
 {
-	ldap::entry e;
-	e.dn = dn;
-	e.attributes.emplace_back(ldap::attribute_description::unchecked("objectClass"), classes);
-	for (const auto &[name, values] : attributes) {
-		auto &a = e.attributes.emplace_back(
-		  ldap::attribute_description::unchecked(name), std::initializer_list<std::string_view>{});
-		for (const auto &v : values) {
-			a.values.emplace_back(v);
-		}
-	}
+	auto e = browser::make_entry(dn, attributes);
+	e.attributes.emplace(e.attributes.begin(), ldap::attribute_description::unchecked("objectClass"), classes);
 	return e;
 }
 

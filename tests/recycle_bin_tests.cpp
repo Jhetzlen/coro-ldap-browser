@@ -1,3 +1,4 @@
+#include "entries.hpp"
 #include "recycle_bin.hpp"
 
 #include "jhetz/ldap/ad/controls.hpp"
@@ -15,27 +16,12 @@ using namespace browser;
 
 namespace {
 
-auto entry(std::string_view dn, std::initializer_list<std::pair<std::string_view, std::vector<std::string_view>>> attrs)
-  -> ldap::entry
-{
-	ldap::entry e;
-	e.dn = dn;
-	for (const auto &[name, values] : attrs) {
-		auto &a = e.attributes.emplace_back();
-		a.type = ldap::attribute_description::unchecked(name);
-		for (const auto v : values) {
-			a.values.emplace_back(v);
-		}
-	}
-	return e;
-}
-
 constexpr std::string_view jane_dn =
   "CN=Jane Doe\\0ADEL:4b5c3a1e-1f2d-4c3b-9a8e-7d6c5b4a3f2e,CN=Deleted Objects,DC=corp,DC=example";
 
 auto jane() -> ldap::entry
 {
-	return entry(jane_dn,
+	return make_entry(jane_dn,
 	  { { "objectClass", { "top", "person", "organizationalPerson", "user" } },
 		{ "lastKnownParent", { "OU=Staff,DC=corp,DC=example" } },
 		{ "whenChanged", { "20261201103000.0Z" } },
@@ -98,7 +84,7 @@ TEST_CASE("A deleted object is read from its tombstone's attributes", "[recycle]
 	}
 	SECTION("isRecycled")
 	{
-		auto e = entry(jane_dn, { { "objectClass", { "top", "group" } }, { "isRecycled", { "TRUE" } } });
+		auto e = make_entry(jane_dn, { { "objectClass", { "top", "group" } }, { "isRecycled", { "TRUE" } } });
 		const auto recycled = read_deleted_object(e);
 		REQUIRE(recycled);
 		CHECK(recycled->recycled);
@@ -107,8 +93,8 @@ TEST_CASE("A deleted object is read from its tombstone's attributes", "[recycle]
 	}
 	SECTION("the container itself is not a deleted object")
 	{
-		CHECK_FALSE(read_deleted_object(entry("CN=Deleted Objects,DC=corp,DC=example", {})));
-		CHECK_FALSE(read_deleted_object(entry("not a dn", {})));
+		CHECK_FALSE(read_deleted_object(make_entry("CN=Deleted Objects,DC=corp,DC=example", {})));
+		CHECK_FALSE(read_deleted_object(make_entry("not a dn", {})));
 	}
 }
 

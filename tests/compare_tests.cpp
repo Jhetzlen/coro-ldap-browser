@@ -1,33 +1,16 @@
-#include "blocking_session.hpp"
 #include "compare.hpp"
+#include "entries.hpp"
+#include "server_support.hpp"
 #include "session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
-#include <cstdlib>
 #include <string>
 
 using namespace browser;
 
 namespace {
-
-auto env(const char *name) -> std::string
-{
-	const char *v = std::getenv(name);// NOLINT(concurrency-mt-unsafe): read-only
-	return v != nullptr ? v : "";
-}
-
-auto entry(std::string dn,
-  std::initializer_list<std::pair<std::string_view, std::initializer_list<std::string_view>>> attrs) -> ldap::entry
-{
-	ldap::entry e;
-	e.dn = dn;
-	for (const auto &[type, values] : attrs) {
-		e.attributes.emplace_back(ldap::attribute_description::unchecked(type), values);
-	}
-	return e;
-}
 
 const auto schema = directory_schema(ldap::server_schema::parse(
   std::vector<std::pmr::string>{
@@ -62,17 +45,17 @@ TEST_CASE("values compare by their equality rule")
 
 TEST_CASE("entries are keyed by their DN below the base")
 {
-	const auto e = compared(entry("CN=Jürgen,ou=People,dc=a", {}), "ou=people,dc=a");
+	const auto e = compared(make_entry("CN=Jürgen,ou=People,dc=a", {}), "ou=people,dc=a");
 	CHECK(e.relative == "CN=Jürgen");
-	CHECK(e.key == compared(entry("cn=JÜRGEN,ou=people,dc=a", {}), "ou=people,dc=a").key);
-	CHECK(compared(entry("ou=people,dc=a", {}), "ou=People,dc=a").key.empty());
+	CHECK(e.key == compared(make_entry("cn=JÜRGEN,ou=people,dc=a", {}), "ou=people,dc=a").key);
+	CHECK(compared(make_entry("ou=people,dc=a", {}), "ou=People,dc=a").key.empty());
 	compared_entry outside;
-	CHECK_FALSE(make_compared(entry("cn=x,ou=groups,dc=a", {}), "ou=people,dc=a", &schema, {}, outside));
+	CHECK_FALSE(make_compared(make_entry("cn=x,ou=groups,dc=a", {}), "ou=people,dc=a", &schema, {}, outside));
 }
 
 TEST_CASE("two entries give an attribute diff")
 {
-	const auto left = compared(entry("uid=j,ou=p,dc=prod",
+	const auto left = compared(make_entry("uid=j,ou=p,dc=prod",
 								 { { "uid", { "j" } },
 								   { "commonName", { "Jane Doe" } },
 								   { "telephoneNumber", { "+33 1 23" } },
@@ -81,7 +64,7 @@ TEST_CASE("two entries give an attribute diff")
 								   { "userPassword", { "secret" } } }),
 	  "ou=p,dc=prod",
 	  { "userpassword" });
-	const auto right = compared(entry("uid=J,ou=p,dc=staging",
+	const auto right = compared(make_entry("uid=J,ou=p,dc=staging",
 								  { { "uid", { "J" } },
 									{ "cn", { "jane doe" } },
 									{ "telephoneNumber", { "+33123" } },
@@ -114,12 +97,12 @@ TEST_CASE("a subtree compare lists entries only on one side or different, parent
 {
 	subtree_compare c(3);
 	CHECK(c.add(compare_side::left,
-	  { compared(entry("ou=p,dc=l", {}), "ou=p,dc=l"),
-		compared(entry("cn=b,ou=p,dc=l", { { "cn", { "b" } } }), "ou=p,dc=l") }));
+	  { compared(make_entry("ou=p,dc=l", {}), "ou=p,dc=l"),
+		compared(make_entry("cn=b,ou=p,dc=l", { { "cn", { "b" } } }), "ou=p,dc=l") }));
 	CHECK(c.add(compare_side::right,
-			{ compared(entry("cn=c,ou=p,dc=r", {}), "ou=p,dc=r"),
-			  compared(entry("cn=B,ou=p,dc=r", { { "cn", { "B" } }, { "uid", { "b" } } }), "ou=p,dc=r"),
-			  compared(entry("ou=p,dc=r", {}), "ou=p,dc=r") })
+			{ compared(make_entry("cn=c,ou=p,dc=r", {}), "ou=p,dc=r"),
+			  compared(make_entry("cn=B,ou=p,dc=r", { { "cn", { "B" } }, { "uid", { "b" } } }), "ou=p,dc=r"),
+			  compared(make_entry("ou=p,dc=r", {}), "ou=p,dc=r") })
 		  == false);
 	CHECK(c.capped());
 	const auto rows = c.rows();
@@ -137,12 +120,12 @@ TEST_CASE("the differences as text, of the kinds shown")
 {
 	subtree_compare c;
 	(void)c.add(compare_side::left,
-	  { compared(entry("ou=p,dc=l", {}), "ou=p,dc=l"),
-		compared(entry("cn=a,ou=p,dc=l", {}), "ou=p,dc=l"),
-		compared(entry("cn=b,ou=p,dc=l", { { "description", { "old" } } }), "ou=p,dc=l") });
+	  { compared(make_entry("ou=p,dc=l", {}), "ou=p,dc=l"),
+		compared(make_entry("cn=a,ou=p,dc=l", {}), "ou=p,dc=l"),
+		compared(make_entry("cn=b,ou=p,dc=l", { { "description", { "old" } } }), "ou=p,dc=l") });
 	(void)c.add(compare_side::right,
-	  { compared(entry("ou=p,dc=r", {}), "ou=p,dc=r"),
-		compared(entry("cn=b,ou=p,dc=r", { { "description", { "new" } } }), "ou=p,dc=r") });
+	  { compared(make_entry("ou=p,dc=r", {}), "ou=p,dc=r"),
+		compared(make_entry("cn=b,ou=p,dc=r", { { "description", { "new" } } }), "ou=p,dc=r") });
 	const auto rows = c.rows();
 	CHECK(compare_report(c, rows, { true, true, true, false })
 		  == "Only on the left: cn=a,ou=p,dc=l\n"
@@ -161,16 +144,7 @@ TEST_CASE("the other side starts at the same DN when that server holds it")
 
 TEST_CASE("session pages a subtree for a compare")
 {
-	connect_params p{ .host = env("BROWSER_TEST_HOST"),
-		.port = env("BROWSER_TEST_PORT"),
-		.auth = auth_method::simple,
-		.bind_dn = env("BROWSER_TEST_BIND_DN"),
-		.password = env("BROWSER_TEST_PASSWORD"),
-		.allow_cleartext_passwords = true };
-	if (p.host.empty()) {
-		SKIP("BROWSER_TEST_HOST not set: run under tests/run_test_server.sh");
-	}
-	auto s = blocking_session::open(p);
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	const std::string base = "ou=people,dc=example,dc=org";
 	subtree_compare c;
