@@ -1,8 +1,8 @@
 // Group membership changes, in edit mode: the pickers ("Add to group…",
 // "Add members…"), removal from the groups view, the confirmation and the
 // result. What to send is membership.hpp's; this is the dialog around it.
-#include "app_detail.hpp"
 
+#include "app_membership.hpp"
 #include <algorithm>
 #include <format>
 #include <utility>
@@ -45,14 +45,14 @@ namespace {
 
 }// namespace
 
-void app::connect_membership_callbacks()
+void membership_editor::connect_callbacks()
 {
 	const auto &m = ui_->global<Membership>();
-	m.on_add_clicked(with_active([this](const auto &t) { open_membership_picker(t); }));
+	m.on_add_clicked(with_active([this](const auto &t) { open_picker(t); }));
 	m.on_remove_clicked(with_active([this](const auto &t, const slint::SharedString &dn, const slint::SharedString &title) {
-		open_membership_removal(t, to_string(dn), to_string(title));
+		open_removal(t, to_string(dn), to_string(title));
 	}));
-	m.on_query_changed(with_active([this](const auto &t, bool typed) { search_membership(t, typed); }));
+	m.on_query_changed(with_active([this](const auto &t, bool typed) { search(t, typed); }));
 	m.on_toggled([this](const slint::SharedString &text) {
 		const std::string dn = to_string(text);
 		auto &chosen = membership_.chosen;
@@ -63,19 +63,19 @@ void app::connect_membership_callbacks()
 				   hit != membership_.results.end()) {
 			chosen.emplace_back(hit->dn, hit->title);
 		}
-		push_membership_choices();
+		push_choices();
 	});
-	m.on_review(with_active([this](const auto &t) { review_membership(t); }));
+	m.on_review(with_active([this](const auto &t) { review(t); }));
 	m.on_back([this] {
 		membership_.plan.reset();
 		ui_->global<Browser>().set_dialog_error("");
 		ui_->global<Membership>().set_stage(0);
-		push_membership_choices();
+		push_choices();
 	});
-	m.on_apply(with_active([this](const auto &t) { run_membership(t); }));
+	m.on_apply(with_active([this](const auto &t) { apply(t); }));
 }
 
-void app::open_membership_picker(const std::shared_ptr<tab> &t)
+void membership_editor::open_picker(const std::shared_ptr<tab> &t)
 {
 	if (t->deleted || !t->has_current || t->selected.empty()) {
 		return;
@@ -83,7 +83,7 @@ void app::open_membership_picker(const std::shared_ptr<tab> &t)
 	const bool group = is_group(t->current.user);
 	// Adding members changes this entry: its own pending edits first.
 	if (group && unsaved(*t)) {
-		leave_entry(t, [this](const std::shared_ptr<tab> &t) { open_membership_picker(t); });
+		app_.leave_entry(t, [this](const std::shared_ptr<tab> &t) { open_picker(t); });
 		return;
 	}
 	membership_.stop.request_stop();
@@ -117,22 +117,22 @@ void app::open_membership_picker(const std::shared_ptr<tab> &t)
 	m.set_search_note("");
 	m.set_headline("");
 	m.set_lines(std::make_shared<slint::VectorModel<PlanLine>>());
-	push_membership_choices();
+	push_choices();
 	const auto &b = ui_->global<Browser>();
 	b.set_dialog_error("");
 	b.set_dialog_busy(false);
 	b.set_dialog("membership");
 }
 
-void app::open_membership_removal(const std::shared_ptr<tab> &t, std::string dn, std::string title)
+void membership_editor::open_removal(const std::shared_ptr<tab> &t, std::string dn, std::string title)
 {
 	if (t->deleted || !t->has_current || t->selected.empty()) {
 		return;
 	}
 	const bool group = is_group(t->current.user);
 	if (group && unsaved(*t)) {
-		leave_entry(t, [this, dn = std::move(dn), title = std::move(title)](const std::shared_ptr<tab> &t) {
-			open_membership_removal(t, dn, title);
+		app_.leave_entry(t, [this, dn = std::move(dn), title = std::move(title)](const std::shared_ptr<tab> &t) {
+			open_removal(t, dn, title);
 		});
 		return;
 	}
@@ -158,10 +158,10 @@ void app::open_membership_removal(const std::shared_ptr<tab> &t, std::string dn,
 	b.set_dialog_error("");
 	b.set_dialog_busy(false);
 	b.set_dialog("membership");
-	review_membership(t);
+	review(t);
 }
 
-void app::search_membership(const std::shared_ptr<tab> &t, bool typed)
+void membership_editor::search(const std::shared_ptr<tab> &t, bool typed)
 {
 	const auto &m = ui_->global<Membership>();
 	const std::string text = to_string(m.get_query());
@@ -173,7 +173,7 @@ void app::search_membership(const std::shared_ptr<tab> &t, bool typed)
 			membership_.results.clear();
 			m.set_search_note(typed ? "" : "Type two letters or more");
 			m.set_searching(false);
-			push_membership_choices();
+			push_choices();
 		}
 		return;
 	}
@@ -195,17 +195,17 @@ void app::search_membership(const std::shared_ptr<tab> &t, bool typed)
 			  }
 			  membership_.results.clear();
 			  m.set_search_note(slint::SharedString(explain(hits.error()).summary));
-			  push_membership_choices();
+			  push_choices();
 			  return;
 		  }
 		  membership_.results = std::move(hits->entries);
 		  m.set_search_note(slint::SharedString(hits->note));
-		  push_membership_choices();
+		  push_choices();
 	  },
 	  { .read = true });
 }
 
-void app::push_membership_choices()
+void membership_editor::push_choices()
 {
 	const auto &d = membership_;
 	const auto chosen = [&d](const std::string &dn) {
@@ -249,7 +249,7 @@ void app::push_membership_choices()
 	m.set_chosen_text(slint::SharedString(std::format("{} chosen: {}", d.chosen.size(), text)));
 }
 
-void app::review_membership(const std::shared_ptr<tab> &t)
+void membership_editor::review(const std::shared_ptr<tab> &t)
 {
 	if (membership_.chosen.empty()) {
 		return;
@@ -280,7 +280,7 @@ void app::review_membership(const std::shared_ptr<tab> &t)
 			  return;
 		  }
 		  if (!context) {
-			  dialog_failed(context.error());
+			  app_.dialog_failed(context.error());
 			  return;
 		  }
 		  ui_->global<Browser>().set_dialog_busy(false);
@@ -297,7 +297,7 @@ void app::review_membership(const std::shared_ptr<tab> &t)
 	  { .read = true });
 }
 
-void app::run_membership(const std::shared_ptr<tab> &t)
+void membership_editor::apply(const std::shared_ptr<tab> &t)
 {
 	if (!membership_.plan || membership_.plan->changes.empty()) {
 		return;
@@ -317,7 +317,7 @@ void app::run_membership(const std::shared_ptr<tab> &t)
 			  select(t, t->selected);
 		  } else {
 			  t->groups_for.clear();
-			  load_groups(t);
+			  app_.load_groups(t);
 		  }
 		  if (generation != membership_.generation || ui_->global<Browser>().get_dialog() != "membership") {
 			  return;

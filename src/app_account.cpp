@@ -1,6 +1,6 @@
 // The accounts half of app (Active Directory, AD LDS, OpenLDAP's ppolicy): the entry's account state in
 // the header, edit mode's account actions and the password dialog.
-#include "app_detail.hpp"
+#include "app_account.hpp"
 #include "values.hpp"
 
 #include <format>
@@ -65,26 +65,26 @@ namespace {
 
 }// namespace
 
-void app::connect_account_callbacks()
+void account_panel::connect_callbacks()
 {
 	const auto &a = ui_->global<Account>();
 	const auto with_account = [this](auto f) {
 		return with_active(
 		  std::move(f), [](const tab &t) { return t.account && t.account->state.applies && !t.account_busy; });
 	};
-	a.on_unlock(with_account([this](const auto &t) { run_account_change(t, account_action::unlock, unlock_change(t->account->state.kind)); }));
+	a.on_unlock(with_account([this](const auto &t) { run_change(t, account_action::unlock, unlock_change(t->account->state.kind)); }));
 	a.on_set_disabled(with_account([this](const auto &t, bool disabled) {
-		run_account_change(t,
+		run_change(t,
 		  disabled ? account_action::disable : account_action::enable,
 		  set_disabled_change(t->account->state, disabled));
 	}));
 	a.on_set_must_change(with_account([this](const auto &t, bool must) {
-		run_account_change(t, account_action::must_change, must_change_change(must, t->account->state.kind));
+		run_change(t, account_action::must_change, must_change_change(must, t->account->state.kind));
 	}));
 	a.on_regenerate([this] { ui_->global<Account>().set_generated(slint::SharedString(generate_password())); });
 	a.on_submit_password([this] {
 		if (auto t = active()) {
-			submit_account_password(t);
+			submit_password(t);
 		}
 	});
 	a.on_update_saved([this] {
@@ -94,11 +94,11 @@ void app::connect_account_callbacks()
 	});
 }
 
-void app::load_account(const std::shared_ptr<tab> &t)
+void account_panel::load(const std::shared_ptr<tab> &t)
 {
 	if (!t->has_current || t->selected.empty() || !may_be_account(t->current)) {
 		t->account.reset();
-		push_account(*t);
+		push(*t);
 		return;
 	}
 	run(
@@ -114,12 +114,12 @@ void app::load_account(const std::shared_ptr<tab> &t)
 		  co_return std::optional<account_read>(std::move(*read));
 	  },
 	  [this, dn = t->selected](const std::shared_ptr<tab> &t, ldap::result<std::optional<account_read>> read) {
-		  show_account(t, dn, std::move(read));
+		  show(t, dn, std::move(read));
 	  },
 	  { .read = true, .stop = t->entry_stop.get_token() });
 }
 
-void app::show_account(const std::shared_ptr<tab> &t,
+void account_panel::show(const std::shared_ptr<tab> &t,
   const std::string &dn,
   ldap::result<std::optional<account_read>> read)
 {
@@ -129,7 +129,7 @@ void app::show_account(const std::shared_ptr<tab> &t,
 	t->account.reset();
 	if (read && *read && t->has_current && may_be_account(t->current)) {
 		if ((*read)->policy_pending) {
-			load_account(t);// the default policy looked for, without holding up the entry
+			load(t);// the default policy looked for, without holding up the entry
 			return;
 		}
 		auto state = state_of(**read, kind_of_accounts(t->server_type), t->current.operational);
@@ -143,11 +143,11 @@ void app::show_account(const std::shared_ptr<tab> &t,
 			};
 		}
 	}
-	push_account(*t);
-	push_edit(*t);
+	push(*t);
+	app_.push_edit(*t);
 }
 
-void app::push_account(const tab &t)
+void account_panel::push(const tab &t)
 {
 	if (active().get() != &t) {
 		return;
@@ -177,22 +177,22 @@ void app::push_account(const tab &t)
 	a.set_is_self(t.account && t.account->self);
 }
 
-void app::refresh_account_entry(const std::shared_ptr<tab> &t)
+void account_panel::refresh(const std::shared_ptr<tab> &t)
 {
 	// Pending edits stay: only the account state is read again (their
 	// apply then meets the changed entry and offers Reload).
 	if (unsaved(*t)) {
-		load_account(t);
+		load(t);
 		return;
 	}
 	select(t, t->selected);
 }
 
-void app::run_account_change(const std::shared_ptr<tab> &t, account_action action, account_change change)
+void account_panel::run_change(const std::shared_ptr<tab> &t, account_action action, account_change change)
 {
 	const auto kind = t->account->state.kind;
 	t->account_busy = true;
-	push_account(*t);
+	push(*t);
 	run(
 	  t,
 	  [dn = t->account->dn, change = std::move(change)](
@@ -200,11 +200,11 @@ void app::run_account_change(const std::shared_ptr<tab> &t, account_action actio
 	  [this, action, kind](const std::shared_ptr<tab> &t, ldap::result<void> done) {
 		  t->account_busy = false;
 		  if (!done) {
-			  push_account(*t);// the checkbox back as it was
+			  push(*t);// the checkbox back as it was
 			  const auto why = explain(done.error(), kind != account_kind::ppolicy);
 			  set_status(*t, explain_account_error(done.error(), action, kind), true, why.details);
 			  if (done.error().code == ldap::errc::assertion_failed || done.error().code == ldap::errc::no_such_attribute) {
-				  refresh_account_entry(t);
+				  refresh(t);
 			  }
 			  return;
 		  }
@@ -220,21 +220,21 @@ void app::run_account_change(const std::shared_ptr<tab> &t, account_action actio
 																									 : "Account updated");
 		  set_status(*t, text);
 		  ui_->global<Browser>().set_toast(slint::SharedString(text));
-		  refresh_account_entry(t);
+		  refresh(t);
 	  });
 }
 
-void app::open_account_password(const tab &t)
+void account_panel::open_password(const tab &t)
 {
 	const auto &a = ui_->global<Account>();
-	clear_account_dialog();
+	clear_dialog();
 	a.set_mode(t.account && t.account->self ? 1 : 0);
 	a.set_is_self(t.account && t.account->self);
 	a.set_computer(t.account && t.account->state.computer);
 	a.set_encrypted(t.account && t.account->encrypted);
 }
 
-void app::clear_account_dialog()
+void account_panel::clear_dialog()
 {
 	const auto &a = ui_->global<Account>();
 	a.set_current_password("");
@@ -247,7 +247,7 @@ void app::clear_account_dialog()
 	saved_password_.clear();
 }
 
-void app::submit_account_password(const std::shared_ptr<tab> &t)
+void account_panel::submit_password(const std::shared_ptr<tab> &t)
 {
 	const auto &a = ui_->global<Account>();
 	const auto &b = ui_->global<Browser>();
@@ -320,33 +320,33 @@ void app::submit_account_password(const std::shared_ptr<tab> &t)
 			  set_status(*t, said);
 		  }
 		  b.set_toast(slint::SharedString(said));
-		  refresh_account_entry(t);
+		  refresh(t);
 		  if (own) {
 			  t->password = password;// the tab's reconnects and live feed
-			  if (const profile *saved = saved_profile(*t); saved != nullptr && saved->remember_password) {
+			  if (const profile *saved = app_.saved_profile(*t); saved != nullptr && saved->remember_password) {
 				  saved_password_ = password;
 				  a.set_offer_save(true);// asked first
 				  return;
 			  }
 		  }
-		  close_dialog();
+		  app_.close_dialog();
 	  });
 }
 
-void app::update_saved_password(const std::shared_ptr<tab> &t)
+void account_panel::update_saved_password(const std::shared_ptr<tab> &t)
 {
 	if (saved_password_.empty()) {
-		close_dialog();
+		app_.close_dialog();
 		return;
 	}
 	auto p = t->params;
 	p.password = std::exchange(saved_password_, {});
-	auto stored = store_profile(t->title, p, t->title, true, [this, weak = std::weak_ptr<tab>(t)](std::string error) {
+	auto stored = app_.store_profile(t->title, p, t->title, true, [this, weak = std::weak_ptr<tab>(t)](std::string error) {
 		if (const auto t = weak.lock()) {
 			set_status(*t, "The saved password could not be updated", true, std::move(error));
 		}
 	});
-	close_dialog();
+	app_.close_dialog();
 	if (!stored) {
 		set_status(*t, std::format("The saved password could not be updated: {}", stored.error()), true);
 		return;

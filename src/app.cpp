@@ -1,9 +1,16 @@
 #include "app.hpp"
+#include "app_account.hpp"
+#include "app_bulk.hpp"
 #include "app_compare.hpp"
 #include "app_detail.hpp"
+#include "app_filter.hpp"
 #include "app_history.hpp"
+#include "app_info.hpp"
 #include "app_live.hpp"
+#include "app_membership.hpp"
 #include "app_recycle.hpp"
+#include "app_reports.hpp"
+#include "app_table.hpp"
 #include "fan_out.hpp"
 #include "photo.hpp"
 #include "text.hpp"
@@ -112,7 +119,14 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	history_page_(std::make_unique<history_page>(*this)),
 	recycle_page_(std::make_unique<recycle_page>(*this)),
 	compare_page_(std::make_unique<compare_page>(*this)),
-	live_page_(std::make_unique<live_page>(*this)), secrets_(std::move(secrets))
+	live_page_(std::make_unique<live_page>(*this)),
+	bulk_page_(std::make_unique<bulk_editor>(*this)),
+	membership_page_(std::make_unique<membership_editor>(*this)),
+	account_page_(std::make_unique<account_panel>(*this)),
+	pages_page_(std::make_unique<server_pages>(*this)),
+	results_page_(std::make_unique<results_view>(*this)),
+	reports_page_(std::make_unique<reports_page>(*this)),
+	filtering_page_(std::make_unique<tree_filtering>(*this)), secrets_(std::move(secrets))
 {
 	const auto &b = ui_->global<Browser>();
 	b.set_connections(tab_model_);
@@ -149,7 +163,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		search(true);
 	}));
 	b.on_tree_key(with_active([this](const auto &t, const slint::SharedString &key) { tree_key(t, to_string(key)); }));
-	b.on_filter_tree_toggled(with_active([this](const auto &t) { filter_toggled(t); }));
+	b.on_filter_tree_toggled(with_active([this](const auto &t) { filtering().toggled(t); }));
 	b.on_refresh(with_active([this](const auto &t) { refresh(t); }));
 	b.on_upgrade_tls(with_active([this](const auto &t) { upgrade_tls(t); }));
 	b.on_reveal([this](const slint::SharedString &dn) { reveal(to_string(dn)); });
@@ -190,17 +204,17 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	}));
 	connect_edit_callbacks();
 	connect_photo_callbacks();
-	connect_account_callbacks();
+	account().connect_callbacks();
 	live().connect_callbacks();
 	connect_io_callbacks();
 	connect_file_callbacks();
-	connect_info_callbacks();
+	pages().connect_callbacks();
 	compare().connect_callbacks();
-	connect_membership_callbacks();
-	connect_bulk_callbacks();
+	membership().connect_callbacks();
+	bulk().connect_callbacks();
 	connect_nav_callbacks();
-	connect_table_callbacks();
-	connect_report_callbacks();
+	results().connect_callbacks();
+	reports().connect_callbacks();
 	recycle().connect_callbacks();
 	history().connect_callbacks();
 	ui_->window().on_close_requested([this] { return close_requested(); });
@@ -263,18 +277,18 @@ void app::show(tab &t)
 	b.set_attribute_filter(slint::SharedString(t.attribute_filter));
 	b.set_entry_view(t.entry_view);
 	b.set_group_rows(t.group_model);
-	push_filter(t);
+	filtering().push(t);
 	set_page(page_browse);
 	push_scope(t);
 	push_entry(t);
 	push_edit(t);
 	push_groups(t);
 	live().push_deleted(t);
-	push_account(t);
+	account().push(t);
 	push_rights(t);
-	push_view(t);
+	pages().push(t);
 	live().push(t, true);
-		push_table(t);// its settings, read once
+		results().push(t);// its settings, read once
 	push_status(t);
 	push_nav(t);
 }
@@ -334,7 +348,7 @@ void app::push_entry(const tab &t)
 void app::push_tree(tab &t)
 {
 	std::vector<TreeRow> rows;
-	for (auto &r : tree_rows(t)) {
+	for (auto &r : filtering().tree_rows(t)) {
 		rows.push_back({
 		  .depth = r.depth,
 		  .dn = slint::SharedString(r.dn),
@@ -586,7 +600,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 			  assign(*t->class_model, {});
 			  push_attributes(*t);
 			  push_entry(*t);
-			  load_account(t);
+			  account().load(t);
 			  load_rights(t);
 			  fail(*t, e.error());
 			  return;
@@ -626,7 +640,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  push_entry(*t);
 		  push_edit(*t);
 		  load_groups(t);
-		  show_account(t, dn, std::move(loaded.account));
+		  account().show(t, dn, std::move(loaded.account));
 		  show_rights(t, dn, std::move(loaded.rights));
 		  set_status(*t, std::format("{} attributes", std::ranges::count_if(t->rows, &attribute_row::first)));
 	  },
@@ -706,7 +720,7 @@ void app::load_groups(const std::shared_ptr<tab> &t)
 
 void app::continue_reveal(const std::shared_ptr<tab> &t)
 {
-	if (t->filtered && reveal_filtered(t)) {
+	if (t->filtered && filtering().reveal(t)) {
 		return;
 	}
 	const auto step = t->tree.reveal(t->reveal_target);
@@ -755,7 +769,7 @@ void app::follow_link(const std::shared_ptr<tab> &t, const std::string &dn)
 
 void app::scroll_tree_to(tab &t, const std::string &dn)
 {
-	const auto rows = tree_rows(t);
+	const auto rows = filtering().tree_rows(t);
 	const auto it = std::ranges::find_if(rows, [&dn](const tree_row &r) { return !r.more && same_dn(r.dn, dn); });
 	if (it == rows.end()) {
 		return;
@@ -789,7 +803,7 @@ void app::reveal(std::string dn)
 
 void app::tree_key(const std::shared_ptr<tab> &t, std::string_view key)
 {
-	auto rows = tree_rows(*t);
+	auto rows = filtering().tree_rows(*t);
 	if (key == "down") {
 		const auto here =
 		  std::ranges::find_if(rows, [&t](const tree_row &r) { return !r.more && r.dn == t->selected; });
@@ -844,7 +858,7 @@ void app::refresh(const std::shared_ptr<tab> &t)
 		return;
 	}
 	if (t->view != 0) {
-		load_view(t, true);
+		pages().load(t, true);
 		return;
 	}
 	if (unsaved(*t)) {
@@ -876,10 +890,10 @@ void app::search(bool typed)
 	for (const auto &w : words) {
 		letters += fold_length(w);
 	}
-	const int query = new_query(*t);
+	const int query = results().new_query(*t);
 	if (typed && !raw && letters < min_search_letters) {
 		if (words.empty()) {
-			clear_results(t);
+			results().clear(t);
 		}
 		return;
 	}
@@ -887,13 +901,13 @@ void app::search(bool typed)
 	t->results = { .base = base, .scope = t->scope, .text = t->search_text, .mode = t->search_mode };
 	if (t->table.report) {
 		t->table.report.reset();// a search of the user's: no longer the report
-		push_table(*t);// its title and columns gone
+		results().push(*t);// its title and columns gone
 	}
 	const auto columns = t->table.requested();
 	run(t,
 	  results_page(*t, false, columns),
 	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
-		  show_query_results(t, query, std::move(hits), columns);
+		  results().show_query(t, query, std::move(hits), columns);
 	  },
 	  { .read = true });
 }
@@ -924,12 +938,12 @@ void app::more_results(const std::shared_ptr<tab> &t)
 			  }
 			  return;
 		  }
-		  prepare_hits(*t, hits->entries, columns);
+		  results().prepare_hits(*t, hits->entries, columns);
 		  // Counted after the report post-filter: the rows shown, not the entries read.
 		  t->note = hits->note_for(t->result_model->row_count() + hits->entries.size());
 		  t->results.next = hits->next;
 		  push_results(*t, hits->entries, true);
-		  filter_results(t, hits->entries, true);
+		  filtering().show(t, hits->entries, true);
 		  set_status(*t, std::format("{} found", t->result_model->row_count() == 1 ? std::string("1 entry") : std::format("{} entries", t->result_model->row_count())));
 		  if (after) {
 			  after(t, {});
@@ -967,7 +981,7 @@ void app::push_results(tab &t, const std::vector<search_hit> &hits, bool append)
 	} else {
 		assign(*t.result_model, std::move(rows));
 	}
-	table_results(t, hits, append);
+	results().show(t, hits, append);
 	push_status(t);
 }
 
@@ -979,7 +993,7 @@ void app::show_browse(tab &t)
 	}
 	t.view = 0;
 	if (shown(t)) {
-		push_view(t);
+		pages().push(t);
 	}
 }
 

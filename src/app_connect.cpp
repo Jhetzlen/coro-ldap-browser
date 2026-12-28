@@ -2,6 +2,7 @@
 // is filled in, saved, opened and closed; the certificate pickers.
 #include "app_detail.hpp"
 #include "app_history.hpp"
+#include "app_info.hpp"
 #include "values.hpp"
 
 #include <algorithm>
@@ -528,7 +529,7 @@ void app::connected(const std::shared_ptr<tab> &t, const std::vector<std::string
 		  if (info) {
 			  t->server = std::move(*info);
 		  }
-		  push_server(*t);
+		  pages().push_server(*t);
 	  },
 	  { .read = true });
 }

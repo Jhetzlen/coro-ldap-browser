@@ -2,6 +2,7 @@
 // (right), read a page at a time on each tab's worker.
 
 #include "app_compare.hpp"
+#include "app_info.hpp"
 #include <format>
 #include <utility>
 
@@ -117,7 +118,7 @@ void compare_page::connect_callbacks()
 		}
 		default_side(*t);
 		t->view = view_compare;
-		app_.push_view(*t);
+		app_.pages().push(*t);
 	}));
 }
 
@@ -323,7 +324,7 @@ void compare_page::open_compared(const std::shared_ptr<tab> &t, compare_side sid
 		app_.activate(static_cast<std::size_t>(it - app_.tabs().begin()));
 	}
 	target->view = 0;
-	app_.push_view(*target);
+	app_.pages().push(*target);
 	app_.reveal(std::move(dn));
 }
 

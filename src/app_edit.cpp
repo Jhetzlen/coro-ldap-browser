@@ -1,4 +1,5 @@
 // The editing half of app: edit mode, pending changes and the dialogs.
+#include "app_account.hpp"
 #include "app_detail.hpp"
 #include "app_live.hpp"
 #include "file_io.hpp"
@@ -643,7 +644,7 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 		b.set_generate_password(false);
 		b.set_generated_password("");
 	} else if (kind == "ad-password") {
-		open_account_password(*t);
+		account().open_password(*t);
 	} else if (kind == "file") {
 		b.set_file_attribute(slint::SharedString(file_attribute_));
 		b.set_file_path("");
@@ -691,7 +692,7 @@ void app::close_dialog()
 	b.set_confirm_password("");
 	b.set_dialog_busy(false);
 	b.set_dialog_stopping(false);
-	clear_account_dialog();
+	account().clear_dialog();
 }
 
 void app::dialog_failed(const ldap::error &e)

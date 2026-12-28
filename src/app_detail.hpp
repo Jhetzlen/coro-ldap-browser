@@ -2,7 +2,7 @@
 #pragma once
 
 #include "app.hpp"
-#include "app_table.hpp"
+#include "table_view.hpp"
 #include "edit.hpp"
 #include "live_feed.hpp"
 #include "tree_filter.hpp"

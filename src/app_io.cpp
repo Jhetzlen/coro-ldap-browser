@@ -1,6 +1,7 @@
 // LDIF and CSV export, LDIF import with a preview, a dry run and per-record results.
 #include "app.hpp"
 #include "app_detail.hpp"
+#include "app_table.hpp"
 #include "file_io.hpp"
 
 #include <expected>
@@ -182,7 +183,7 @@ void app::run_export(const std::shared_ptr<tab> &t)
 		export_rest(t);
 		return;
 	}
-	if (scope == 2 && export_table(*t, path, csv)) {
+	if (scope == 2 && results().export_shown(*t, path, csv)) {
 		return;// the table's columns, in its order
 	}
 	std::vector<std::string> dns;
