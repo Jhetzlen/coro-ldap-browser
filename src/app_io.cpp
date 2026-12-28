@@ -210,8 +210,9 @@ void ldif_dialogs::export_rest(const std::shared_ptr<tab> &t)
 
 void ldif_dialogs::load_rest(const std::shared_ptr<tab> &t, const std::stop_token &stop, int op)
 {
-	t->results.when_loaded = [this, stop, op](const std::shared_ptr<tab> &t, const std::string &error) {
-		if (op != app_.operation() || !shown(*t)) {
+	t->results.when_loaded = [this, stop, op, ticket = app_.editor().dialog_ticket()](
+							   const std::shared_ptr<tab> &t, const std::string &error) {
+		if (op != app_.operation() || !app_.editor().still_open(ticket)) {
 			return;
 		}
 		const auto &b = ui_->global<Browser>();
@@ -310,9 +311,10 @@ void ldif_dialogs::run_export(const std::shared_ptr<tab> &t)
 		  }
 		  co_return found->size();
 	  },
-	  [this, path, op](const std::shared_ptr<tab> &t, std::expected<std::size_t, std::string> written) {
+	  [this, path, op, ticket = app_.editor().dialog_ticket()](
+		const std::shared_ptr<tab> &t, std::expected<std::size_t, std::string> written) {
 		  const auto &b = ui_->global<Browser>();
-		  if (op != app_.operation()) {
+		  if (op != app_.operation() || !app_.editor().still_open(ticket)) {
 			  set_status(*t, written ? std::format("Exported {} to {}", *written, path) : written.error(), !written);
 			  return;
 		  }
@@ -371,9 +373,10 @@ void ldif_dialogs::read_import(const std::shared_ptr<tab> &t)
 		  });
 		  return r;
 	  },
-	  [this, generation](const std::shared_ptr<tab> &, std::expected<read_result, std::string> read) {
+	  [this, generation, ticket = app_.editor().dialog_ticket()](
+		const std::shared_ptr<tab> &, std::expected<read_result, std::string> read) {
 		  const auto &b = ui_->global<Browser>();
-		  if (generation != import_generation_) {
+		  if (generation != import_generation_ || !app_.editor().still_open(ticket)) {
 			  return;
 		  }
 		  b.set_dialog_busy(false);

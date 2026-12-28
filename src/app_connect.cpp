@@ -516,7 +516,13 @@ void connection_manager::connected(const std::shared_ptr<tab> &t, const std::vec
 	t->tree.reset(roots);
 	app_.push_tree(*t);
 	app_.add_tab(t);
-	app_.activate(app_.tabs().size() - 1);
+	const auto &b = ui_->global<Browser>();
+	if (std::string_view(b.get_dialog()).empty()) {
+		app_.activate(app_.tabs().size() - 1);
+	} else {
+		// The open dialog acts on the connection shown.
+		b.set_toast(slint::SharedString(std::format("Connected to {}", t->title)));
+	}
 	set_status(*t, std::format("Connected as {}", identity(t->params)));
 	if (roots.size() == 1) {
 		app_.toggle(t, roots.front());

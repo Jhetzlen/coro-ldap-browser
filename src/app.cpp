@@ -736,6 +736,12 @@ void app::load_groups(const std::shared_ptr<tab> &t)
 
 void app::continue_reveal(const std::shared_ptr<tab> &t)
 {
+	if (!same_dn(t->reveal_target, t->selected) && editor().holds_entry(*t)) {
+		t->reveal_target.clear();
+		t->reveal_quiet = false;
+		push_tree(*t);
+		return;
+	}
 	if (t->filtered && filtering().reveal(t)) {
 		return;
 	}

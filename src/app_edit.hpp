@@ -18,8 +18,16 @@ class entry_editor : public app_page
 	void open_entry(const std::shared_ptr<tab> &t, const std::string &dn);
 	void close_dialog();
 	void dialog_failed(const ldap::error &e);
+	// Names the dialog open now, for an operation's answer: Cancel leaves the operation
+	// running, and another dialog may be open once it ends.
+	[[nodiscard]] auto dialog_ticket() const noexcept -> int { return dialog_ticket_; }
+	[[nodiscard]] auto still_open(int ticket) const noexcept -> bool { return ticket == dialog_ticket_; }
+	// The error in the dialog that asked, else in the status line, after `what`.
+	void operation_failed(int ticket, tab &t, std::string_view what, const ldap::error &e);
 	// Reloads `parent`'s children in the tree, then shows `dn` there.
 	void refresh_and_reveal(const std::shared_ptr<tab> &t, const std::string &parent, const std::string &dn);
+	// Whether t's entry must stay the one selected: an open dialog or pending edits are on it.
+	[[nodiscard]] auto holds_entry(const tab &t) const -> bool;
 	void connect_callbacks();
 	void push_addable(const tab &t);
 	[[nodiscard]] auto dialog_dn() noexcept -> std::string & { return dialog_dn_; }
@@ -64,6 +72,7 @@ class entry_editor : public app_page
 		bool required = false;
 	};
 	std::string dialog_dn_{};
+	int dialog_ticket_ = 0;
 	std::vector<std::string> new_classes_{};// custom template: chosen classes
 	std::vector<new_field> new_fields_{};
 	std::vector<std::string> new_rdn_choices_{};
@@ -72,7 +81,6 @@ class entry_editor : public app_page
 	// The "delete" dialog: the entries counted, and the tab they are on.
 	std::vector<std::string> delete_list_{};
 	std::weak_ptr<tab> delete_tab_{};
-	int delete_generation_ = 0;// one per dialog opened: older answers are dropped
 	// The "unsaved" dialog: whose edits, and what to do once they are settled.
 	std::weak_ptr<tab> guarded_{};
 	std::function<void(const std::shared_ptr<tab> &)> after_guard_{};

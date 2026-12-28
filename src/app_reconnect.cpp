@@ -3,6 +3,7 @@
 
 #include "app_reconnect.hpp"
 #include "app_connect.hpp"
+#include "app_edit.hpp"
 #include "app_nav.hpp"
 #include <format>
 #include <utility>
@@ -139,7 +140,9 @@ void reconnector::reconnect_tab(const std::shared_ptr<tab> &t)
 		  t->error.clear();
 		  t->details.clear();
 		  set_status(*t, std::format("Reconnected as {}", identity(t->params)));
-		  app_.refresh(t);
+		  if (t->view != 0 || !t->has_current || !app_.editor().holds_entry(*t)) {
+			  app_.refresh(t);
+		  }
 	  });
 }
 

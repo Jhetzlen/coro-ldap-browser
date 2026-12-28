@@ -257,6 +257,10 @@ void account_panel::submit_password(const std::shared_ptr<tab> &t)
 	if (!t->account || b.get_dialog_busy()) {
 		return;
 	}
+	if (!same_dn(t->account->dn, app_.editor().dialog_dn())) {
+		b.set_dialog_error("Another entry is shown now: close this dialog and open it again");
+		return;
+	}
 	if (!t->account->encrypted) {
 		b.set_dialog_error(slint::SharedString(unencrypted_password_refusal));
 		return;
@@ -297,22 +301,33 @@ void account_panel::submit_password(const std::shared_ptr<tab> &t)
 		  }
 		  co_return out;
 	  },
-	  [this, change, own, password](const std::shared_ptr<tab> &t, password_outcome out) {
+	  [this, dn = t->account->dn, change, own, password, ticket = app_.editor().dialog_ticket()](
+		const std::shared_ptr<tab> &t, password_outcome out) {
 		  const auto &b = ui_->global<Browser>();
-		  if (b.get_dialog() != "ad-password") {
-			  return;
+		  const bool open = app_.editor().still_open(ticket);
+		  if (open) {
+			  b.set_dialog_busy(false);
 		  }
-		  b.set_dialog_busy(false);
 		  if (!out.password) {
-			  b.set_dialog_error(slint::SharedString(explain_account_error(
-				out.password.error(), change ? account_action::change_password : account_action::reset_password)));
+			  const auto why = explain_account_error(
+				out.password.error(), change ? account_action::change_password : account_action::reset_password);
+			  if (open) {
+				  b.set_dialog_error(slint::SharedString(why));
+			  } else {
+				  set_status(*t, std::format("The password of {} was not changed: {}", rdn_label(dn), why), true);
+			  }
 			  return;
 		  }
 		  const auto &a = ui_->global<Account>();
-		  a.set_current_password("");
-		  a.set_new_password("");
-		  a.set_confirm_password("");
+		  if (open) {
+			  a.set_current_password("");
+			  a.set_new_password("");
+			  a.set_confirm_password("");
+		  }
 		  std::string said = change ? "Password changed" : "Password reset";
+		  if (!open) {
+			  said += std::format(" for {}", rdn_label(dn));
+		  }
 		  if (out.must_change && !*out.must_change) {
 			  set_status(*t,
 				std::format("{}, but \"must change at next logon\" was not set: {}",
@@ -323,9 +338,16 @@ void account_panel::submit_password(const std::shared_ptr<tab> &t)
 			  set_status(*t, said);
 		  }
 		  b.set_toast(slint::SharedString(said));
-		  refresh(t);
+		  if (open || std::string_view(b.get_dialog()).empty()) {
+			  refresh(t);
+		  }
 		  if (own) {
 			  t->password = password;// the tab's reconnects and live feed
+		  }
+		  if (!open) {
+			  return;
+		  }
+		  if (own) {
 			  if (const profile *saved = app_.nav().saved_profile(*t); saved != nullptr && saved->remember_password) {
 				  saved_password_ = password;
 				  a.set_offer_save(true);// asked first
