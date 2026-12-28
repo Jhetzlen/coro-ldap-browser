@@ -508,7 +508,7 @@ template<class Work, class Done> void app::run_secret(Work work, Done done)
 
 template<class F, class When> auto app::with_active(F f, When when)
 {
-	return [this, f = std::move(f), when = std::move(when)](auto... args) {
+	return [this, f = std::move(f), when = std::move(when)](const auto &...args) {
 		if (auto t = active(); t && when(*t)) {
 			f(t, args...);
 		}

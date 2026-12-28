@@ -10,7 +10,11 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <format>
 #include <future>
+#include <random>
+#include <string>
+#include <string_view>
 #include <thread>
 #endif
 
@@ -160,6 +164,64 @@ class fake_portal
 	std::thread thread_{};
 };
 
+// A session bus of the test's own, and the address where the app looks for one. Not
+// GTestDBus: it forks this program, and the copy then runs its exit handlers. Its
+// configuration names no services: the system's would start the desktop's real portal.
+class private_bus
+{
+  public:
+	explicit private_bus(const char *daemon)
+	{
+		const char *before = g_getenv("DBUS_SESSION_BUS_ADDRESS");
+		had_address_ = before != nullptr;
+		before_ = had_address_ ? before : "";
+		std::filesystem::create_directories(folder_);
+		std::ofstream(folder_ / "bus.conf") << "<busconfig><type>session</type><listen>unix:tmpdir=" << folder_.string()
+											<< "</listen><policy context=\"default\"><allow send_destination=\"*\"/>"
+											   "<allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>";
+		const std::string config = "--config-file=" + (folder_ / "bus.conf").string();
+		process_ = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE,
+		  nullptr,
+		  daemon,
+		  config.c_str(),
+		  "--nofork",
+		  "--nopidfile",
+		  "--print-address=1",
+		  nullptr);
+		REQUIRE(process_ != nullptr);
+		auto *lines = g_data_input_stream_new(g_subprocess_get_stdout_pipe(process_));
+		gchar *line = g_data_input_stream_read_line(lines, nullptr, nullptr, nullptr);
+		g_object_unref(lines);
+		address_ = line != nullptr ? line : "";
+		g_free(line);
+		g_setenv("DBUS_SESSION_BUS_ADDRESS", address_.c_str(), TRUE);
+	}
+	private_bus(const private_bus &) = delete;
+	auto operator=(const private_bus &) -> private_bus & = delete;
+	~private_bus()
+	{
+		if (had_address_) {
+			g_setenv("DBUS_SESSION_BUS_ADDRESS", before_.c_str(), TRUE);
+		} else {
+			g_unsetenv("DBUS_SESSION_BUS_ADDRESS");
+		}
+		g_subprocess_force_exit(process_);
+		g_subprocess_wait(process_, nullptr, nullptr);
+		g_object_unref(process_);
+		std::filesystem::remove_all(folder_);
+	}
+
+	[[nodiscard]] auto address() const -> const char * { return address_.c_str(); }
+
+  private:
+	std::filesystem::path folder_ =
+	  std::filesystem::temp_directory_path() / std::format("browser-bus-{:08x}", std::random_device{}());
+	GSubprocess *process_ = nullptr;
+	std::string address_{};
+	std::string before_{};
+	bool had_address_ = false;
+};
+
 }// namespace
 
 TEST_CASE("the desktop's file window is asked over D-Bus")
@@ -168,9 +230,9 @@ TEST_CASE("the desktop's file window is asked over D-Bus")
 	if (daemon == nullptr) {
 		SKIP("no dbus-daemon");
 	}
+	const private_bus bus(daemon);
 	g_free(daemon);
-	auto *bus = g_test_dbus_new(G_TEST_DBUS_NONE);
-	g_test_dbus_up(bus);
+	REQUIRE_FALSE(std::string_view(bus.address()).empty());
 
 	SECTION("no portal: said, with what to do")
 	{
@@ -180,7 +242,7 @@ TEST_CASE("the desktop's file window is asked over D-Bus")
 	}
 	SECTION("a portal")
 	{
-		fake_portal portal(g_test_dbus_get_bus_address(bus));
+		fake_portal portal(bus.address());
 		portal.uri = "file:///tmp/M%C3%BCller%20%25.pem";
 		const file_request open{ .title = "Open", .filters = { { .name = "PEM", .extensions = { "pem" } } } };
 		auto chosen = choose_file(open, {});
@@ -223,8 +285,6 @@ TEST_CASE("the desktop's file window is asked over D-Bus")
 		REQUIRE(waiting.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
 		CHECK_FALSE(waiting.get());
 	}
-	g_test_dbus_down(bus);
-	g_object_unref(bus);
 }
 
 #endif

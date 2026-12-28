@@ -224,7 +224,7 @@ namespace {
 
 }// namespace
 
-auto choose_file(const file_request &request, std::stop_token stop)
+auto choose_file(const file_request &request, const std::stop_token &stop)
   -> std::expected<std::optional<std::string>, std::string>
 {
 	const std::unique_ptr<GMainContext, freed_by<g_main_context_unref>> context(g_main_context_new());

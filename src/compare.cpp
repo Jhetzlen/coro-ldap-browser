@@ -82,7 +82,7 @@ auto make_compared(const ldap::entry &e,
 	const auto &rdns = dn->rdns();
 	const std::size_t below = rdns.size() - base_dn->rdns().size();
 	for (std::size_t i = 0; i < base_dn->rdns().size(); ++i) {
-		if (dn_key(std::string(rdns[below + i].to_string())) != dn_key(std::string(base_dn->rdns()[i].to_string()))) {
+		if (dn_key(rdns[below + i].to_string()) != dn_key(base_dn->rdns()[i].to_string())) {
 			return false;
 		}
 	}

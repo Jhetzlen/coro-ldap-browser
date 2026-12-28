@@ -74,9 +74,9 @@ namespace {
 			   && std::ranges::any_of(*classes, [name](const auto &c) { return text::iequals(c, name); });
 	}
 
-	auto replace(std::string_view attribute, std::string value) -> ldap::modify_change
+	auto replace(std::string_view attribute, std::string_view value) -> ldap::modify_change
 	{
-		return ldap::mod::replace(attribute, { std::string_view(value) });
+		return ldap::mod::replace(attribute, { value });
 	}
 
 }// namespace

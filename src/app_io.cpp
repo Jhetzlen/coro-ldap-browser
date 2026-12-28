@@ -124,7 +124,7 @@ void app::export_rest(const std::shared_ptr<tab> &t)
 	load_rest(t, stop, op);
 }
 
-void app::load_rest(const std::shared_ptr<tab> &t, std::stop_token stop, int op)
+void app::load_rest(const std::shared_ptr<tab> &t, const std::stop_token &stop, int op)
 {
 	t->results.when_loaded = [this, stop, op](const std::shared_ptr<tab> &t, const std::string &error) {
 		if (op != operation_serial_ || !shown(*t)) {

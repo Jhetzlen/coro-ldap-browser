@@ -148,6 +148,15 @@ tests/run_test_server.sh ctest --test-dir build --output-on-failure
 tests/run_test_server.sh       # just the server, until Ctrl-C
 ```
 
+CI also runs these on every pull request, with the toolchain of the Linux package
+(needs [pixi](https://pixi.sh)); any finding fails the build:
+
+```sh
+scripts/check-code.sh tidy      # clang-tidy, with the checks in .clang-tidy
+scripts/check-code.sh address   # the tests under the address and undefined-behaviour sanitizers
+scripts/check-code.sh thread    # the tests under the thread sanitizer
+```
+
 Without the server, the session tests are skipped.
 `BROWSER_TEST_SECRET_SERVICE=1` adds a test that writes and erases one item in
 the real keyring.

@@ -77,6 +77,25 @@ jobs:
           path: build/dist/*.AppImage
           if-no-files-found: error
 
+  checks:
+    name: Checks (${{ matrix.check }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [tidy, address, thread]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
+        with:
+          pixi-version: v0.87.0
+          manifest-path: packaging/linux/pixi.toml
+          environments: checks
+          locked: true
+          cache: false
+      - run: scripts/check-code.sh ${{ matrix.check }}
+
   windows:
     name: Windows exe
     runs-on: windows-2025-vs2026
@@ -171,7 +190,7 @@ jobs:
 
   release:
     name: Release
-    needs: [version, linux, windows]
+    needs: [version, checks, linux, windows]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:

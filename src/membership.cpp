@@ -122,7 +122,7 @@ auto group_class_filter() -> std::string
 
 auto picker_filter(std::string_view quick, bool groups_only) -> std::string
 {
-	const std::string base = quick.empty() ? std::string("(objectClass=*)") : std::string(quick);
+	std::string base = quick.empty() ? std::string("(objectClass=*)") : std::string(quick);
 	if (!groups_only) {
 		return base;
 	}

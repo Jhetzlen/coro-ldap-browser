@@ -29,3 +29,11 @@ expat = "*"
 # Making the AppImage.
 patchelf = "*"
 squashfs-tools = "*"
+
+# scripts/check-code.sh: the same toolchain, with clang-tidy.
+[feature.checks.dependencies]
+clang = "23.*"
+clang-tools = "23.*"
+
+[environments]
+checks = ["checks"]

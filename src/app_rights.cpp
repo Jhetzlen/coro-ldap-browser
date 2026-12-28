@@ -112,7 +112,7 @@ auto app::new_entry_classes(const tab &t, const std::string &parent, ldap::objec
 		|| !same_dn(t.rights->dn, parent)) {
 		return names;
 	}
-	const auto creatable = creatable_classes(*t.rights, t.schema.get());
+	auto creatable = creatable_classes(*t.rights, t.schema.get());
 	if (names.empty()) {
 		return creatable;// no schema read: the server's list
 	}

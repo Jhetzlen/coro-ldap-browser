@@ -83,9 +83,9 @@ auto photo_attribute(bool active_directory, std::span<const std::string> present
 auto limits_for(std::string_view attribute) -> photo_limits
 {
 	if (iequals(attribute, thumbnail_photo)) {
-		return { .max_side = 96, .max_bytes = 100U * 1024U, .square = true };
+		return { .max_side = 96, .max_bytes = std::size_t{ 100 } * 1024, .square = true };
 	}
-	return { .max_side = 256, .max_bytes = 100U * 1024U, .square = false };
+	return { .max_side = 256, .max_bytes = std::size_t{ 100 } * 1024, .square = false };
 }
 
 auto fit_within(image_size size, std::uint32_t max_side) -> image_size

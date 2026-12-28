@@ -101,7 +101,7 @@ namespace {
 
 // `stop` goes unused: the window keeps its owner disabled, so nothing in the
 // app can ask for another meanwhile.
-auto choose_file(const file_request &request, std::stop_token /*stop*/)
+auto choose_file(const file_request &request, const std::stop_token & /*stop*/)
   -> std::expected<std::optional<std::string>, std::string>
 {
 	const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);

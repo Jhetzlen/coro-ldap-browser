@@ -39,7 +39,7 @@ inline constexpr std::string_view jpeg_photo = "jpegPhoto";
 struct photo_limits
 {
 	std::uint32_t max_side = 96;// pixels, the longer side
-	std::size_t max_bytes = 100U * 1024U;
+	std::size_t max_bytes = std::size_t{ 100 } * 1024;
 	bool square = true;// center-cropped first
 };
 

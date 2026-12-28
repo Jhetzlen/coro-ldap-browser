@@ -281,7 +281,7 @@ namespace {
 	auto csv_cell(std::string_view value) -> std::string
 	{
 		// Anyone who may edit their own entry chooses these values.
-		const std::string text = formula(value) ? "'" + std::string(value) : std::string(value);
+		std::string text = formula(value) ? "'" + std::string(value) : std::string(value);
 		const bool quote =
 		  text.find_first_of(",\"\r\n") != std::string_view::npos || text.starts_with(' ') || text.ends_with(' ');
 		if (!quote) {

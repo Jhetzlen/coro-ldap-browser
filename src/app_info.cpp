@@ -9,7 +9,6 @@ namespace browser {
 
 namespace {
 
-	using detail::assign;
 	using detail::to_string;
 
 	constexpr int view_browse = 0;
@@ -38,7 +37,7 @@ namespace {
 		return rows;
 	}
 
-	auto info_section(std::string title, std::vector<InfoRow> rows, std::string note = {}) -> InfoSection
+	auto info_section(std::string_view title, std::vector<InfoRow> rows, std::string_view note = {}) -> InfoSection
 	{
 		return { .note = slint::SharedString(note),
 			.rows = std::make_shared<slint::VectorModel<InfoRow>>(std::move(rows)),

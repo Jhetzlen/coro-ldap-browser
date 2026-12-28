@@ -1,0 +1,3 @@
+# OpenSSL's legacy provider, loaded once for old .pfx files and kept until the end
+# (src/cert_store.cpp); OpenSSL does not free its context at exit.
+leak:load_legacy_provider_once

@@ -102,7 +102,7 @@ void app::read_ancestors(const std::shared_ptr<tab> &t, std::vector<std::string>
 		  }
 		  co_return out;
 	  },
-	  [this, query = t->query](const std::shared_ptr<tab> &t, std::vector<std::pair<std::string, entry_kind>> kinds) {
+	  [this, query = t->query](const std::shared_ptr<tab> &t, const std::vector<std::pair<std::string, entry_kind>> &kinds) {
 		  if (query != t->query || !t->filtered) {
 			  return;
 		  }

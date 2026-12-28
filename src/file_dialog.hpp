@@ -38,7 +38,7 @@ struct file_start
 
 // Blocks until the user chose: call it on a thread of its own. The path; none
 // when cancelled or stopped; or why there is no such window here.
-[[nodiscard]] auto choose_file(const file_request &request, std::stop_token stop)
+[[nodiscard]] auto choose_file(const file_request &request, const std::stop_token &stop)
   -> std::expected<std::optional<std::string>, std::string>;
 
 }// namespace browser

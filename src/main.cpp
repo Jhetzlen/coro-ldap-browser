@@ -9,6 +9,8 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <cstdio>
+#include <exception>
 #include <format>
 #include <iostream>
 #include <string>
@@ -244,11 +246,8 @@ auto run_gui(const options &o) -> int
 	return browser::headless::run_scene(a, o);
 }
 
-}// namespace
-
-auto main(int argc, char **argv) -> int
+auto run(int argc, char **argv) -> int
 {
-	browser::win_shell::attach_parent_console();
 	const options o = parse_args(argc, argv);
 	if (o.list_certificates) {
 		std::cout << "Trust stores:\n";
@@ -282,4 +281,17 @@ auto main(int argc, char **argv) -> int
 	// the libraries' exit handlers run.
 	browser::runtime().shutdown();
 	return status;
+}
+
+}// namespace
+
+auto main(int argc, char **argv) -> int
+{
+	browser::win_shell::attach_parent_console();
+	try {
+		return run(argc, argv);
+	} catch (const std::exception &e) {
+		std::fprintf(stderr, "coro-ldap-browser: %s\n", e.what());
+		return 1;
+	}
 }
