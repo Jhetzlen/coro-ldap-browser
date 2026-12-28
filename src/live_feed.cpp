@@ -29,6 +29,73 @@ namespace {
 		return v != nullptr && std::ranges::find(*v, value) != v->end();
 	}
 
+	struct query_target
+	{
+		ldap::dn base{};
+		ldap::filter filter{};
+	};
+
+	auto parse_target(const live_query &q) -> ldap::result<query_target>
+	{
+		auto base = ldap::dn::parse(q.base);
+		if (!base) {
+			return std::unexpected(std::move(base.error()));
+		}
+		auto filter = ldap::filter::parse(q.filter.empty() ? std::string_view("(objectClass=*)") : q.filter);
+		if (!filter) {
+			return std::unexpected(std::move(filter.error()));
+		}
+		return query_target{ .base = std::move(*base), .filter = std::move(*filter) };
+	}
+
+	// The root of the naming context holding `base`; nullopt when the root DSE
+	// names none.
+	auto naming_context_of(ldap::connection &c, const std::string &base) -> task<std::optional<ldap::dn>>
+	{
+		auto dse = co_await c.search(ldap::root_dse({ "namingContexts" }));
+		if (!dse || dse->entries.empty()) {
+			co_return std::nullopt;
+		}
+		std::string best;
+		if (const auto *ncs = dse->entries.front().find("namingContexts"); ncs != nullptr) {
+			for (const auto &nc : *ncs) {
+				if (nc.size() > best.size() && dn_within(base, nc)) {
+					best = nc;
+				}
+			}
+		}
+		if (auto parsed = ldap::dn::parse(best); !best.empty() && parsed) {
+			co_return std::move(*parsed);
+		}
+		co_return std::nullopt;
+	}
+
+	// What the DirSync polls of one connection share.
+	struct dirsync_search
+	{
+		query_target target{};
+		ldap::dn root{};// of the naming context
+		ldap::ad::dirsync_flags flags = ldap::ad::dirsync_flags::none;
+		bool deletions_checked = true;
+
+		[[nodiscard]] auto object_security() const noexcept -> bool
+		{
+			return flags == ldap::ad::dirsync_flags::object_security;
+		}
+	};
+
+	// What the feed's status says it cannot see.
+	auto limits_note(const dirsync_search &s) -> std::string
+	{
+		if (!s.object_security()) {
+			return {};
+		}
+		return s.deletions_checked
+				 ? std::string(", only what this account may read")
+				 : std::format(
+					 ", only what this account may read; deletions are not reported above {} objects", max_listed);
+	}
+
 }// namespace
 
 // The feed's state, shared by the live_feed and its coroutine, which may
@@ -95,6 +162,12 @@ struct live_feed::core
 	auto watch(ldap::connection &c, int &attempt) -> task<outcome>;
 	auto syncrepl(ldap::connection &c, int &attempt) -> task<outcome>;
 	auto dirsync(ldap::connection &c, int &attempt) -> task<outcome>;
+	// nullopt: polled to the end; else how the watch ends.
+	auto dirsync_poll(ldap::connection &c, dirsync_search &s) -> task<std::optional<outcome>>;
+	// nullopt: poll again, now with object security.
+	auto dirsync_refused(const ldap::error &e, dirsync_search &s) -> std::optional<outcome>;
+	auto dirsync_deletions(ldap::connection &c, dirsync_search &s) -> task<std::vector<live_event>>;
+	auto dirsync_follow(ldap::connection &c, dirsync_search &s) -> task<outcome>;
 };
 
 live_feed::live_feed(connect_params p, std::shared_ptr<feed_resume> resume, sink out)
@@ -194,19 +267,15 @@ auto live_feed::core::syncrepl(ldap::connection &c, int &attempt) -> task<outcom
 	mode = "syncrepl";
 	auto &t = resume->sync;
 	const auto &q = resume->query;
-	auto base = ldap::dn::parse(q.base);
-	if (!base) {
-		co_return failed(base.error());
-	}
-	auto filter = ldap::filter::parse(q.filter.empty() ? std::string_view("(objectClass=*)") : q.filter);
-	if (!filter) {
-		co_return failed(filter.error());
+	auto target = parse_target(q);
+	if (!target) {
+		co_return failed(target.error());
 	}
 	t.begin_refresh();
 	ldap::search_params params{
-		.base = std::move(*base),
+		.base = std::move(target->base),
 		.scope = q.scope,
-		.filter = std::move(*filter),
+		.filter = std::move(target->filter),
 		.controls = { ldap::sync_request{ .mode = ldap::sync_mode::refresh_and_persist, .cookie = t.cookie() } },
 		.timeout = ldap::no_timeout,
 		.intermediate_responses = true,
@@ -286,108 +355,110 @@ auto live_feed::core::dirsync(ldap::connection &c, int &attempt) -> task<outcome
 	mode = "DirSync";
 	auto &t = resume->dirsync;
 	const auto &q = resume->query;
-	auto base = ldap::dn::parse(q.base);
-	if (!base) {
-		co_return failed(base.error());
-	}
-	auto filter = ldap::filter::parse(q.filter.empty() ? std::string_view("(objectClass=*)") : q.filter);
-	if (!filter) {
-		co_return failed(filter.error());
+	auto target = parse_target(q);
+	if (!target) {
+		co_return failed(target.error());
 	}
 	// DirSync and subtree notifications take the root of a naming context:
 	// the one holding the base; the tracker keeps what is under the base.
-	auto root = *base;
-	if (auto dse = co_await c.search(ldap::root_dse({ "namingContexts" })); dse && !dse->entries.empty()) {
-		std::string best;
-		if (const auto *ncs = dse->entries.front().find("namingContexts"); ncs != nullptr) {
-			for (const auto &nc : *ncs) {
-				if (nc.size() > best.size() && dn_within(q.base, nc)) {
-					best = nc;
-				}
-			}
-		}
-		if (auto parsed = ldap::dn::parse(best); !best.empty() && parsed) {
-			root = std::move(*parsed);
-		}
-	}
+	auto root = co_await naming_context_of(c, q.base);
+	dirsync_search s{ .target = std::move(*target) };
+	s.root = root ? std::move(*root) : s.target.base;
 	t.watch(q.base);
-	auto flags = ldap::ad::dirsync_flags::none;
-	bool deletions_checked = true;
-	// nullopt: polled to the end; else how the watch ends.
-	const auto poll = [&]() -> task<std::optional<outcome>> {
-		for (;;) {
-			auto r = co_await ldap::ad::dirsync(c,
-			  ldap::search_params{ .base = root, .filter = *filter },
-			  ldap::ad::dirsync_request{ .flags = flags, .cookie = t.cookie() });
-			if (!r) {
-				if (stopped()) {
-					co_return outcome::stopped;
-				}
-				if (missing_replication_right(r.error())) {
-					if (flags == ldap::ad::dirsync_flags::none) {
-						flags = ldap::ad::dirsync_flags::object_security;
-						continue;
-					}
-					report({
-					  .state = feed_state::failed,
-					  .message = std::format("DirSync needs the “Replicating Directory Changes” right on {}: "
-											 "ask a domain administrator to grant it to this account",
-						q.base),
-					  .details = std::string(r.error().message()),
-					});
-					co_return outcome::failed;
-				}
-				co_return failed(r.error());
-			}
-			std::vector<live_event> events;
-			for (const auto &e : r->entries) {
-				if (auto ev = t.apply(e)) {
-					events.push_back(std::move(*ev));
-				}
-			}
-			t.finish_poll(std::move(r->cookie), r->more_results);
-			if (!r->more_results && flags == ldap::ad::dirsync_flags::object_security) {
-				// Deleted objects stay out of this mode's results: what is no
-				// longer under the base was deleted (or moved away).
-				deletions_checked = t.size() <= max_listed;
-				if (deletions_checked) {
-					auto listed = co_await c.search(ldap::search_params{ .base = *base,
-					  .scope = ldap::search_scope::whole_subtree,
-					  .filter = *filter,
-					  .attributes = { "objectGUID" } });
-					if (listed) {
-						auto gone = t.vanished(listed->entries);
-						events.insert(
-						  events.end(), std::make_move_iterator(gone.begin()), std::make_move_iterator(gone.end()));
-					}
-				}
-			}
-			emit(std::move(events));
-			if (!r->more_results) {
-				co_return std::nullopt;
-			}
-		}
-	};
 	report({ .state = feed_state::loading,
 	  .message = t.loaded() ? "Catching up on the changes missed…" : "Loading the objects…",
 	  .entries = t.size() });
-	if (auto o = co_await poll()) {
+	if (auto o = co_await dirsync_poll(c, s)) {
 		co_return *o;
 	}
 	attempt = 0;
-	const bool limited_mode = flags == ldap::ad::dirsync_flags::object_security;
-	const std::string limited = !limited_mode ? std::string()
-								: deletions_checked
-								  ? std::string(", only what this account may read")
-								  : std::format(", only what this account may read; deletions are not reported above {} objects",
-									  max_listed);
-	// Deleted objects notify only with the show-deleted control (not critical:
-	// an account that may not see them still gets the other changes).
-	auto note_search = ldap::ad::notification_search(root, ldap::search_scope::whole_subtree, { "objectGUID" });
-	note_search.controls.push_back(ldap::ad::show_deleted{ .critical = false });
+	co_return co_await dirsync_follow(c, s);
+}
+
+auto live_feed::core::dirsync_poll(ldap::connection &c, dirsync_search &s) -> task<std::optional<outcome>>
+{
+	auto &t = resume->dirsync;
+	for (;;) {
+		auto r = co_await ldap::ad::dirsync(c,
+		  ldap::search_params{ .base = s.root, .filter = s.target.filter },
+		  ldap::ad::dirsync_request{ .flags = s.flags, .cookie = t.cookie() });
+		if (!r) {
+			if (auto o = dirsync_refused(r.error(), s)) {
+				co_return o;
+			}
+			continue;
+		}
+		std::vector<live_event> events;
+		for (const auto &e : r->entries) {
+			if (auto ev = t.apply(e)) {
+				events.push_back(std::move(*ev));
+			}
+		}
+		t.finish_poll(std::move(r->cookie), r->more_results);
+		if (!r->more_results && s.object_security()) {
+			auto gone = co_await dirsync_deletions(c, s);
+			events.insert(events.end(), std::make_move_iterator(gone.begin()), std::make_move_iterator(gone.end()));
+		}
+		emit(std::move(events));
+		if (!r->more_results) {
+			co_return std::nullopt;
+		}
+	}
+}
+
+auto live_feed::core::dirsync_refused(const ldap::error &e, dirsync_search &s) -> std::optional<outcome>
+{
+	if (stopped()) {
+		return outcome::stopped;
+	}
+	if (!missing_replication_right(e)) {
+		return failed(e);
+	}
+	if (s.flags == ldap::ad::dirsync_flags::none) {
+		s.flags = ldap::ad::dirsync_flags::object_security;
+		return std::nullopt;
+	}
+	report({
+	  .state = feed_state::failed,
+	  .message = std::format("DirSync needs the “Replicating Directory Changes” right on {}: "
+							 "ask a domain administrator to grant it to this account",
+		resume->query.base),
+	  .details = std::string(e.message()),
+	});
+	return outcome::failed;
+}
+
+// Deleted objects stay out of the object security mode's results: what is no
+// longer under the base was deleted (or moved away).
+auto live_feed::core::dirsync_deletions(ldap::connection &c, dirsync_search &s) -> task<std::vector<live_event>>
+{
+	auto &t = resume->dirsync;
+	s.deletions_checked = t.size() <= max_listed;
+	if (!s.deletions_checked) {
+		co_return std::vector<live_event>{};
+	}
+	auto listed = co_await c.search(ldap::search_params{ .base = s.target.base,
+	  .scope = ldap::search_scope::whole_subtree,
+	  .filter = s.target.filter,
+	  .attributes = { "objectGUID" } });
+	if (!listed) {
+		co_return std::vector<live_event>{};
+	}
+	co_return t.vanished(listed->entries);
+}
+
+// Polls at each change notification, or every poll_interval without them.
+auto live_feed::core::dirsync_follow(ldap::connection &c, dirsync_search &s) -> task<outcome>
+{
+	const auto &t = resume->dirsync;
+	const std::string limited = limits_note(s);
 	// With object security, deletions may not notify this account: polled.
 	std::optional<ldap::result<ldap::search_stream>> notes;
-	if (!limited_mode) {
+	if (!s.object_security()) {
+		// Deleted objects notify only with the show-deleted control (not critical:
+		// an account that may not see them still gets the other changes).
+		auto note_search = ldap::ad::notification_search(s.root, ldap::search_scope::whole_subtree, { "objectGUID" });
+		note_search.controls.push_back(ldap::ad::show_deleted{ .critical = false });
 		notes.emplace(co_await c.search_stream(std::move(note_search)));
 	}
 	bool notified = notes && notes->has_value();
@@ -422,7 +493,7 @@ auto live_feed::core::dirsync(ldap::connection &c, int &attempt) -> task<outcome
 		} else if (!co_await wait(poll_interval)) {
 			co_return outcome::stopped;
 		}
-		if (auto o = co_await poll()) {
+		if (auto o = co_await dirsync_poll(c, s)) {
 			co_return *o;
 		}
 	}

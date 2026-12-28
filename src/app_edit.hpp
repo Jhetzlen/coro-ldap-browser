@@ -25,6 +25,11 @@ class entry_editor : public app_page
 	[[nodiscard]] auto dialog_dn() noexcept -> std::string & { return dialog_dn_; }
 
   private:
+	void connect_edits();
+	void connect_guard();
+	void connect_dialogs();
+	void connect_pickers();
+	void connect_new_entry();
 	void set_editing(const std::shared_ptr<tab> &t, bool on);
 	void focus_value(const tab &t, const std::string &attribute);
 	// `then` runs once the changes are applied.
@@ -33,6 +38,16 @@ class entry_editor : public app_page
 	void reload_entry(const std::shared_ptr<tab> &t);
 	void push_classes(const tab &t);
 	void open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::string dn);
+	[[nodiscard]] auto password_dialog(tab &t) -> std::string;
+	void open_new_entry(const tab &t, const std::string &dn);
+	void open_rename(const std::string &dn);
+	void open_move(const tab &t, const std::string &dn);
+	void open_delete(const std::shared_ptr<tab> &t, const std::string &dn);
+	void open_password();
+	void open_file();
+	void open_restore(const tab &t);
+	void open_import();
+	void toggle_new_class(const tab &t, const std::string &n);
 	void build_new_entry(const tab &t, bool reset);
 	void create_entry(const std::shared_ptr<tab> &t);
 	void rename_entry(const std::shared_ptr<tab> &t, bool move);

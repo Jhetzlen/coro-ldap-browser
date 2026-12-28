@@ -59,6 +59,98 @@ namespace {
 		bulk_context context{};
 	};
 
+	auto request_of(const BulkEdit &g) -> bulk_request
+	{
+		return { .op = static_cast<bulk_op>(std::clamp(g.get_op(), 0, 5)),
+			.attribute = to_string(g.get_attribute()),
+			.values = { to_string(g.get_value()) },
+			.group = to_string(g.get_group()) };
+	}
+
+	auto chosen_of(const std::vector<bulk_target> &targets, const std::vector<bool> &chosen) -> std::vector<bulk_target>
+	{
+		std::vector<bulk_target> out;
+		for (std::size_t i = 0; i < targets.size(); ++i) {
+			if (chosen[i]) {
+				out.push_back(targets[i]);
+			}
+		}
+		return out;
+	}
+
+	// The search's later pages, as "More results" would read them, added to `targets`.
+	auto read_rest(session &s, const tab::result_pages &rest, std::vector<bulk_target> &targets)
+	  -> task<ldap::result<void>>
+	{
+		std::set<std::string> seen;
+		for (const auto &x : targets) {
+			seen.insert(dn_key(x.dn));
+		}
+		std::optional<page_token> next = rest.next;
+		while (next && targets.size() < max_bulk_entries) {
+			auto page = co_await s.quick_search(rest.base,
+			  detail::scope_of(rest.scope),
+			  rest.text,
+			  static_cast<match_mode>(rest.mode),
+			  {},
+			  search_size_limit,
+			  &*next);
+			if (!page) {
+				co_return std::unexpected(std::move(page.error()));
+			}
+			for (auto &h : page->entries) {
+				if (seen.insert(dn_key(h.dn)).second) {
+					targets.push_back({ .dn = std::move(h.dn), .title = std::move(h.title) });
+				}
+			}
+			next = std::move(page->next);
+		}
+		co_return ldap::result<void>{};
+	}
+
+	auto read_for_plan(session &s,
+	  bulk_request request,
+	  std::vector<bulk_target> targets,
+	  std::optional<tab::result_pages> rest) -> task<ldap::result<bulk_read>>
+	{
+		bulk_read out{ .targets = std::move(targets) };
+		if (rest) {
+			if (auto done = co_await read_rest(s, *rest, out.targets); !done) {
+				co_return std::unexpected(std::move(done.error()));
+			}
+		}
+		std::vector<std::string> dns;
+		dns.reserve(out.targets.size());
+		for (const auto &x : out.targets) {
+			dns.push_back(x.dn);
+		}
+		auto context = co_await s.bulk_state(std::move(request), std::move(dns));
+		if (!context) {
+			co_return std::unexpected(std::move(context.error()));
+		}
+		out.context = std::move(*context);
+		co_return out;
+	}
+
+	void show_preview(const BulkEdit &g, const bulk_plan &plan)
+	{
+		const std::size_t changes = plan.changes();
+		const std::size_t unchanged = plan.count(bulk_status::unchanged);
+		const std::size_t blocked = plan.count(bulk_status::blocked);
+		std::string headline = bulk_headline(plan) + (changes > 0 ? "?" : "");
+		if (unchanged > 0 || blocked > 0) {
+			headline += std::format(" ({} unchanged, {} skipped)", unchanged, blocked);
+		}
+		g.set_headline(slint::SharedString(headline));
+		g.set_warning(slint::SharedString(text::joined(plan.warnings, " ")));
+		g.set_lines(rows_of(preview_lines(plan)));
+		g.set_can_apply(changes > 0);
+		g.set_apply_label(slint::SharedString(changes > 0 ? bulk_headline(plan) : std::string("Nothing to change")));
+		g.set_export_note("");
+		g.set_finished(false);
+		g.set_stage(1);
+	}
+
 }// namespace
 
 void bulk_editor::connect_callbacks()
@@ -244,21 +336,13 @@ void bulk_editor::review(const std::shared_ptr<tab> &t)
 {
 	const auto &g = ui_->global<BulkEdit>();
 	const auto &b = ui_->global<Browser>();
-	bulk_request request{ .op = static_cast<bulk_op>(std::clamp(g.get_op(), 0, 5)),
-		.attribute = to_string(g.get_attribute()),
-		.values = { to_string(g.get_value()) },
-		.group = to_string(g.get_group()) };
+	bulk_request request = request_of(g);
 	if (const auto why = bulk_input_error(request); !why.empty()) {
 		b.set_dialog_error(slint::SharedString(why));
 		return;
 	}
 	auto &d = *bulk_;
-	std::vector<bulk_target> targets;
-	for (std::size_t i = 0; i < d.targets.size(); ++i) {
-		if (d.chosen[i]) {
-			targets.push_back(d.targets[i]);
-		}
-	}
+	std::vector<bulk_target> targets = chosen_of(d.targets, d.chosen);
 	std::optional<tab::result_pages> rest;
 	if (g.get_whole_search() && t->results.next) {
 		rest = t->results;
@@ -271,46 +355,8 @@ void bulk_editor::review(const std::shared_ptr<tab> &t)
 	const int generation = ++d.generation;
 	run(
 	  t,
-	  [request, targets = std::move(targets), rest = std::move(rest)](
-		std::unique_ptr<session> &s) mutable -> task<ldap::result<bulk_read>> {
-		  bulk_read out{ .targets = std::move(targets) };
-		  if (rest) {
-			  // The search's later pages, as "More results" would read them.
-			  std::set<std::string> seen;
-			  for (const auto &x : out.targets) {
-				  seen.insert(dn_key(x.dn));
-			  }
-			  std::optional<page_token> next = rest->next;
-			  while (next && out.targets.size() < max_bulk_entries) {
-				  auto page = co_await s->quick_search(rest->base,
-					detail::scope_of(rest->scope),
-					rest->text,
-					static_cast<match_mode>(rest->mode),
-					{},
-					search_size_limit,
-					&*next);
-				  if (!page) {
-					  co_return std::unexpected(std::move(page.error()));
-				  }
-				  for (auto &h : page->entries) {
-					  if (seen.insert(dn_key(h.dn)).second) {
-						  out.targets.push_back({ .dn = std::move(h.dn), .title = std::move(h.title) });
-					  }
-				  }
-				  next = std::move(page->next);
-			  }
-		  }
-		  std::vector<std::string> dns;
-		  dns.reserve(out.targets.size());
-		  for (const auto &x : out.targets) {
-			  dns.push_back(x.dn);
-		  }
-		  auto context = co_await s->bulk_state(std::move(request), std::move(dns));
-		  if (!context) {
-			  co_return std::unexpected(std::move(context.error()));
-		  }
-		  out.context = std::move(*context);
-		  co_return out;
+	  [request, targets = std::move(targets), rest = std::move(rest)](std::unique_ptr<session> &s) mutable {
+		  return read_for_plan(*s, std::move(request), std::move(targets), std::move(rest));
 	  },
 	  [this, generation, request](const std::shared_ptr<tab> &t, ldap::result<bulk_read> read) {
 		  if (generation != bulk_->generation || ui_->global<Browser>().get_dialog() != "bulk") {
@@ -324,22 +370,7 @@ void bulk_editor::review(const std::shared_ptr<tab> &t)
 		  read->context.is_self = [params = t->params](
 									std::string_view dn, const ldap::entry &e) { return bound_to(params, dn, e); };
 		  auto plan = plan_bulk(request, read->targets, read->context);
-		  const auto &g = ui_->global<BulkEdit>();
-		  const std::size_t changes = plan.changes();
-		  const std::size_t unchanged = plan.count(bulk_status::unchanged);
-		  const std::size_t blocked = plan.count(bulk_status::blocked);
-		  std::string headline = bulk_headline(plan) + (changes > 0 ? "?" : "");
-		  if (unchanged > 0 || blocked > 0) {
-			  headline += std::format(" ({} unchanged, {} skipped)", unchanged, blocked);
-		  }
-		  g.set_headline(slint::SharedString(headline));
-		  g.set_warning(slint::SharedString(text::joined(plan.warnings, " ")));
-		  g.set_lines(rows_of(preview_lines(plan)));
-		  g.set_can_apply(changes > 0);
-		  g.set_apply_label(slint::SharedString(changes > 0 ? bulk_headline(plan) : std::string("Nothing to change")));
-		  g.set_export_note("");
-		  g.set_finished(false);
-		  g.set_stage(1);
+		  show_preview(ui_->global<BulkEdit>(), plan);
 		  bulk_->plan = std::move(plan);
 	  },
 	  { .read = true });

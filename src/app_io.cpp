@@ -8,6 +8,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <set>
 #include <span>
 
@@ -73,6 +74,89 @@ namespace {
 		bool cancelled = false;// Cancel: the records left not tried
 		std::vector<std::string> touched{};// DNs whose parents' children changed
 	};
+
+	struct import_job
+	{
+		std::vector<ldif_record> records{};
+		bool dry = false;
+		bool stop_on_error = false;
+		std::stop_token stop{};
+	};
+
+	// The record tried at `index`, why it failed (empty if it did not) and how many are done.
+	using import_progress = std::function<void(std::size_t index, const std::string &problem, std::size_t done)>;
+
+	void note_touched(std::vector<std::string> &touched, const ldif_record &r)
+	{
+		touched.push_back(r.dn);
+		if (r.change == ldif_change::modrdn) {
+			// The new DN: under the new superior, else the same parent.
+			const std::string parent = r.new_superior.empty() ? parent_text(r.dn) : r.new_superior;
+			touched.push_back(parent.empty() ? r.new_rdn : std::format("{},{}", r.new_rdn, parent));
+		}
+	}
+
+	// `job` and `progress` outlive the task.
+	auto import_all(session &s, const import_job &job, const import_progress &progress) -> task<import_outcome>
+	{
+		import_outcome out;
+		dry_run state;
+		const auto batch = s.together("LDIF import");
+		if (job.dry) {
+			co_await s.prefetch(job.records, state);// every DN asked about, in one batched pass
+		}
+		for (std::size_t i = 0; i < job.records.size(); ++i) {
+			// Between records only: one sent is let finish.
+			if (job.stop.stop_requested()) {
+				out.cancelled = true;
+				break;
+			}
+			const auto &r = job.records[i];
+			std::string problem;
+			if (job.dry) {
+				problem = co_await s.check(r, state);
+			} else if (auto done = co_await s.apply(r); !done) {
+				problem = explain(done.error()).summary;
+			}
+			++out.done;
+			if (problem.empty()) {
+				note_touched(out.touched, r);
+			} else {
+				++out.failed;
+			}
+			progress(i, problem, out.done);
+			if (!problem.empty() && job.stop_on_error) {
+				out.stopped = i + 1 < job.records.size();
+				break;
+			}
+		}
+		co_return out;
+	}
+
+	auto import_summary(const import_outcome &out, bool dry, std::size_t total) -> std::string
+	{
+		const std::size_t ok = out.done - out.failed;
+		std::string result = dry ? std::format("Dry run: {} of {} records would go through", ok, total)
+								 : std::format("Applied {} of {} records", ok, total);
+		if (out.failed > 0) {
+			result += std::format(", {} failed", out.failed);
+		}
+		if (out.stopped) {
+			result += std::format("; stopped at the first error, {} not tried", total - out.done);
+		}
+		if (out.cancelled) {
+			result += std::format("; cancelled, {} not tried", total - out.done);
+		}
+		return result;
+	}
+
+	void set_outcome(slint::VectorModel<ImportRow> &model, std::size_t i, int status, const std::string &message)
+	{
+		auto row = *model.row_data(i);
+		row.status = status;
+		row.message = slint::SharedString(message);
+		model.set_row_data(i, row);
+	}
 
 }// namespace
 
@@ -334,10 +418,7 @@ void ldif_dialogs::run_import(const std::shared_ptr<tab> &t, bool dry)
 	const int generation = ++import_generation_;
 	const bool stop_on_error = b.get_import_stop_on_error();
 	for (std::size_t i = 0; i < import_model_->row_count(); ++i) {
-		auto row = *import_model_->row_data(i);
-		row.status = 0;
-		row.message = "";
-		import_model_->set_row_data(i, row);
+		set_outcome(*import_model_, i, 0, "");
 	}
 	b.set_import_state(2);
 	b.set_import_dry(dry);
@@ -347,59 +428,22 @@ void ldif_dialogs::run_import(const std::shared_ptr<tab> &t, bool dry)
 	b.set_dialog_stopping(false);
 	const auto operation = app_.start_operation();
 	const int op = operation.second;
-	const std::stop_token stop = operation.first;
+	import_job job{ .records = import_records_, .dry = dry, .stop_on_error = stop_on_error, .stop = operation.first };
+	import_progress progress = [this, generation](std::size_t i, const std::string &problem, std::size_t done) {
+		slint::invoke_from_event_loop([this, generation, i, problem, done] {
+			if (generation != import_generation_ || i >= import_model_->row_count()) {
+				return;
+			}
+			set_outcome(*import_model_, i, problem.empty() ? 1 : 2, problem);
+			ui_->global<Browser>().set_import_done(static_cast<int>(done));
+		});
+	};
 	run(
 	  t,
-	  [this, generation, dry, stop_on_error, records = import_records_, stop](
-		std::unique_ptr<session> &s) -> task<import_outcome> {
-		  import_outcome out;
-		  dry_run state;
-		  const auto batch = s->together("LDIF import");
-		  if (dry) {
-			  co_await s->prefetch(records, state);// every DN asked about, in one batched pass
-		  }
-		  for (std::size_t i = 0; i < records.size(); ++i) {
-			  // Between records only: one sent is let finish.
-			  if (stop.stop_requested()) {
-				  out.cancelled = true;
-				  break;
-			  }
-			  const auto &r = records[i];
-			  std::string problem;
-			  if (dry) {
-				  problem = co_await s->check(r, state);
-			  } else if (auto done = co_await s->apply(r); !done) {
-				  problem = explain(done.error()).summary;
-			  }
-			  ++out.done;
-			  if (problem.empty()) {
-				  out.touched.push_back(r.dn);
-				  if (r.change == ldif_change::modrdn) {
-					  // The new DN: under the new superior, else the same parent.
-					  const std::string parent = r.new_superior.empty() ? parent_text(r.dn) : r.new_superior;
-					  out.touched.push_back(parent.empty() ? r.new_rdn : std::format("{},{}", r.new_rdn, parent));
-				  }
-			  } else {
-				  ++out.failed;
-			  }
-			  slint::invoke_from_event_loop([this, generation, i, ok = problem.empty(), problem, n = out.done] {
-				  if (generation != import_generation_ || i >= import_model_->row_count()) {
-					  return;
-				  }
-				  auto row = *import_model_->row_data(i);
-				  row.status = ok ? 1 : 2;
-				  row.message = slint::SharedString(problem);
-				  import_model_->set_row_data(i, row);
-				  ui_->global<Browser>().set_import_done(static_cast<int>(n));
-			  });
-			  if (!problem.empty() && stop_on_error) {
-				  out.stopped = i + 1 < records.size();
-				  break;
-			  }
-		  }
-		  co_return out;
-	  },
-	  [this, generation, dry, op, total = import_records_.size()](const std::shared_ptr<tab> &t, import_outcome out) {
+	  [job = std::move(job), progress = std::move(progress)](
+		std::unique_ptr<session> &s) { return import_all(*s, job, progress); },
+	  [this, generation, dry, op, total = import_records_.size()](
+		const std::shared_ptr<tab> &t, const import_outcome &out) {
 		  if (generation != import_generation_) {
 			  return;
 		  }
@@ -408,18 +452,7 @@ void ldif_dialogs::run_import(const std::shared_ptr<tab> &t, bool dry)
 		  if (op == app_.operation()) {
 			  b.set_dialog_stopping(false);
 		  }
-		  const std::size_t ok = out.done - out.failed;
-		  std::string result = dry ? std::format("Dry run: {} of {} records would go through", ok, total)
-								   : std::format("Applied {} of {} records", ok, total);
-		  if (out.failed > 0) {
-			  result += std::format(", {} failed", out.failed);
-		  }
-		  if (out.stopped) {
-			  result += std::format("; stopped at the first error, {} not tried", total - out.done);
-		  }
-		  if (out.cancelled) {
-			  result += std::format("; cancelled, {} not tried", total - out.done);
-		  }
+		  const std::string result = import_summary(out, dry, total);
 		  b.set_import_result(slint::SharedString(result));
 		  if (!dry) {
 			  set_status(*t, result);

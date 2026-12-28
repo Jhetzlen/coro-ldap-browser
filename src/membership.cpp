@@ -84,6 +84,137 @@ namespace {
 		return it == c.attributes.end() ? 0 : it->values.size();
 	}
 
+	// Plans the change of one group, `g`: into plan.changes, or plan.notes for why not.
+	class group_planner
+	{
+	  public:
+		group_planner(membership_plan &plan, const group_state &g)
+		  : plan_(plan), g_(g), style_(member_style_of(g.classes)),
+			change_{ .group = g.dn, .group_title = g.title.empty() ? rdn_label(g.dn) : g.title }
+		{}
+
+		void run(std::span<const member_subject> subjects)
+		{
+			if (!g_.found) {
+				note({}, note_kind::blocked, "not found, or not readable with this bind identity");
+				return;
+			}
+			if (style_ == member_style::none && plan_.op == membership_op::add) {
+				note({},
+				  note_kind::blocked,
+				  "not a group, groupOfNames, groupOfUniqueNames or posixGroup: no member attribute to add to");
+				return;
+			}
+			for (const auto &s : subjects) {
+				if (!s.dn.empty() && same_dn(s.dn, g_.dn)) {
+					note(subject_title(s), note_kind::skipped, "a group cannot be a member of itself");
+				} else if (plan_.op == membership_op::add) {
+					add(s);
+				} else {
+					remove(s);
+				}
+			}
+			if (change_.attributes.empty()) {
+				return;
+			}
+			if (plan_.op == membership_op::remove) {
+				warn_if_emptied();
+			}
+			plan_.changes.push_back(std::move(change_));
+		}
+
+	  private:
+		void note(std::string subject, note_kind kind, std::string text)
+		{
+			plan_.notes.push_back({ .group_title = change_.group_title,
+			  .subject = std::move(subject),
+			  .kind = kind,
+			  .text = std::move(text) });
+		}
+
+		[[nodiscard]] auto primary_group_of(const member_subject &s) const -> bool
+		{
+			return !g_.primary_token.empty() && s.primary_group_id == g_.primary_token;
+		}
+
+		void add(const member_subject &s)
+		{
+			const std::string who = subject_title(s);
+			if (primary_group_of(s)) {
+				note(who,
+				  note_kind::skipped,
+				  "already in it: it is the primary group (primaryGroupID), which Active Directory does not list in "
+				  "member");
+				return;
+			}
+			if (!listed(g_, s).empty()) {
+				note(who, note_kind::skipped, "already a member");
+				return;
+			}
+			if (style_ == member_style::member_uid) {
+				if (s.uids.empty()) {
+					note(who, note_kind::skipped, "has no uid: a posixGroup lists its members by uid (memberUid)");
+					return;
+				}
+				add_value(change_, "memberUid", s.uids.front());
+			} else {
+				if (s.dn.empty()) {
+					note(who, note_kind::skipped, "names no entry");
+					return;
+				}
+				add_value(change_, member_attribute(style_), s.dn);
+			}
+			change_.subjects.push_back(who);
+		}
+
+		void remove(const member_subject &s)
+		{
+			const std::string who = subject_title(s);
+			if (primary_group_of(s)) {
+				note(who,
+				  note_kind::blocked,
+				  "it is the primary group (primaryGroupID): Active Directory keeps that membership outside member. "
+				  "Make another group primary first");
+				return;
+			}
+			const auto where = listed(g_, s);
+			if (where.empty()) {
+				note(who,
+				  note_kind::skipped,
+				  "not a direct member (nested memberships are changed in the group in between)");
+				return;
+			}
+			for (const auto &f : where) {
+				add_value(change_, f.attribute, f.value);
+			}
+			change_.subjects.push_back(who);
+		}
+
+		void warn_if_emptied()
+		{
+			const bool names = has_class(g_.classes, "groupOfNames");
+			const bool unique = has_class(g_.classes, "groupOfUniqueNames");
+			const bool last_member =
+			  names && !g_.members.empty() && removed_count(change_, "member") == g_.members.size();
+			const bool last_unique = unique && !g_.unique_members.empty()
+									 && removed_count(change_, "uniqueMember") == g_.unique_members.size();
+			if (last_member || last_unique) {
+				change_.empties_required = true;
+				note({},
+				  note_kind::warning,
+				  std::format("this removes its last member, and a {} must have at least one ({}): the server will "
+							  "likely refuse it. Add another member first, or cancel",
+					last_member ? "groupOfNames" : "groupOfUniqueNames",
+					last_member ? "member" : "uniqueMember"));
+			}
+		}
+
+		membership_plan &plan_;
+		const group_state &g_;
+		member_style style_;
+		membership_change change_;
+	};
+
 }// namespace
 
 auto member_style_of(std::span<const std::string> object_classes) -> member_style
@@ -158,103 +289,8 @@ auto plan_membership(membership_op op,
   std::span<const member_subject> subjects) -> membership_plan
 {
 	membership_plan plan{ .op = op, .side = side };
-	const auto note = [&plan](const group_state &g, std::string subject, note_kind kind, std::string text) {
-		plan.notes.push_back({ .group_title = g.title.empty() ? rdn_label(g.dn) : g.title,
-		  .subject = std::move(subject),
-		  .kind = kind,
-		  .text = std::move(text) });
-	};
 	for (const auto &g : groups) {
-		const std::string group_title = g.title.empty() ? rdn_label(g.dn) : g.title;
-		if (!g.found) {
-			note(g, {}, note_kind::blocked, "not found, or not readable with this bind identity");
-			continue;
-		}
-		const auto style = member_style_of(g.classes);
-		if (style == member_style::none && op == membership_op::add) {
-			note(g,
-			  {},
-			  note_kind::blocked,
-			  "not a group, groupOfNames, groupOfUniqueNames or posixGroup: no member attribute to add to");
-			continue;
-		}
-		membership_change change{ .group = g.dn, .group_title = group_title };
-		for (const auto &s : subjects) {
-			const std::string who = subject_title(s);
-			if (!s.dn.empty() && same_dn(s.dn, g.dn)) {
-				note(g, who, note_kind::skipped, "a group cannot be a member of itself");
-				continue;
-			}
-			const bool primary = !g.primary_token.empty() && s.primary_group_id == g.primary_token;
-			const auto where = listed(g, s);
-			if (op == membership_op::add) {
-				if (primary) {
-					note(g,
-					  who,
-					  note_kind::skipped,
-					  "already in it: it is the primary group (primaryGroupID), which Active Directory does not list in "
-					  "member");
-					continue;
-				}
-				if (!where.empty()) {
-					note(g, who, note_kind::skipped, "already a member");
-					continue;
-				}
-				if (style == member_style::member_uid) {
-					if (s.uids.empty()) {
-						note(g, who, note_kind::skipped, "has no uid: a posixGroup lists its members by uid (memberUid)");
-						continue;
-					}
-					add_value(change, "memberUid", s.uids.front());
-				} else {
-					if (s.dn.empty()) {
-						note(g, who, note_kind::skipped, "names no entry");
-						continue;
-					}
-					add_value(change, member_attribute(style), s.dn);
-				}
-				change.subjects.push_back(who);
-				continue;
-			}
-			// Remove
-			if (primary) {
-				note(g,
-				  who,
-				  note_kind::blocked,
-				  "it is the primary group (primaryGroupID): Active Directory keeps that membership outside member. "
-				  "Make another group primary first");
-				continue;
-			}
-			if (where.empty()) {
-				note(g, who, note_kind::skipped, "not a direct member (nested memberships are changed in the group in between)");
-				continue;
-			}
-			for (const auto &f : where) {
-				add_value(change, f.attribute, f.value);
-			}
-			change.subjects.push_back(who);
-		}
-		if (change.attributes.empty()) {
-			continue;
-		}
-		if (op == membership_op::remove) {
-			const bool names = has_class(g.classes, "groupOfNames");
-			const bool unique = has_class(g.classes, "groupOfUniqueNames");
-			const bool last_member = names && !g.members.empty() && removed_count(change, "member") == g.members.size();
-			const bool last_unique =
-			  unique && !g.unique_members.empty() && removed_count(change, "uniqueMember") == g.unique_members.size();
-			if (last_member || last_unique) {
-				change.empties_required = true;
-				note(g,
-				  {},
-				  note_kind::warning,
-				  std::format("this removes its last member, and a {} must have at least one ({}): the server will "
-							  "likely refuse it. Add another member first, or cancel",
-					last_member ? "groupOfNames" : "groupOfUniqueNames",
-					last_member ? "member" : "uniqueMember"));
-			}
-		}
-		plan.changes.push_back(std::move(change));
+		group_planner{ plan, g }.run(subjects);
 	}
 	return plan;
 }
