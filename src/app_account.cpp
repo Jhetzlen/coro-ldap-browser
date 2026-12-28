@@ -255,7 +255,7 @@ void app::submit_account_password(const std::shared_ptr<tab> &t)
 		return;
 	}
 	if (!t->account->encrypted) {
-		b.set_dialog_error(slint::SharedString(std::string(unencrypted_password_refusal)));
+		b.set_dialog_error(slint::SharedString(unencrypted_password_refusal));
 		return;
 	}
 	const bool change = a.get_mode() == 1;

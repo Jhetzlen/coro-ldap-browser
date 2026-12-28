@@ -1,0 +1,4 @@
+# GLib is not built with the thread sanitizer, which then misses its locks: what
+# GDBus's own worker thread shares with its callers looks unprotected.
+race:libgio-2.0.so
+race:libglib-2.0.so

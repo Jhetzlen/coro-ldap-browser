@@ -81,7 +81,8 @@ auto app::saved_profile(const tab &t) const -> const profile *
 
 auto app::saved_profile(const tab &t) -> profile *
 {
-	return const_cast<profile *>(std::as_const(*this).saved_profile(t));
+	const auto it = std::ranges::find(profiles_, t.title, &profile::name);
+	return it == profiles_.end() ? nullptr : &*it;
 }
 
 auto app::bookmarks_of(const tab &t) const -> const std::vector<std::string> &

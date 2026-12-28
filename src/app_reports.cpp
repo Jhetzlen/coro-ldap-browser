@@ -104,10 +104,10 @@ void app::push_reports(const tab &t)
 		std::string filter = q ? q->filter : std::string("(pwdChangedTime<=now + N days − pwdMaxAge)");
 		items.push_back({
 		  .days = slint::SharedString(d.takes_days ? std::to_string(d.default_days) : std::string()),
-		  .description = slint::SharedString(std::string(d.description)),
+		  .description = slint::SharedString(d.description),
 		  .filter = slint::SharedString(filter),
 		  .takes_days = d.takes_days,
-		  .title = slint::SharedString(std::string(d.title)),
+		  .title = slint::SharedString(d.title),
 		});
 	}
 	assign(*v.report_model, std::move(items));

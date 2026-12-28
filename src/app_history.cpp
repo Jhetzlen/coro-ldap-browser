@@ -316,7 +316,7 @@ void app::undo_change(const std::shared_ptr<tab> &t, bool last)
 		run(
 		  t,
 		  [ids, stop](std::unique_ptr<session> &s) { return s->undo(ids, stop); },
-		  [this](const std::shared_ptr<tab> &t, undo_report report) {
+		  [this](const std::shared_ptr<tab> &t, const undo_report &report) {
 			  auto &v = t->changes;
 			  v.busy = false;
 			  v.result = result_text(report);

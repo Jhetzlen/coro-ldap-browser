@@ -75,7 +75,7 @@ void app::connect_form_callbacks()
 	b.on_ca_picked([this](const slint::SharedString &key) {
 		const auto &b = ui_->global<Browser>();
 		b.set_form_ca_key(key);
-		if (key != file_key.data()) {
+		if (std::string_view(key) != file_key) {
 			b.set_form_ca_file("");
 		}
 		push_certificate_choices();
@@ -83,7 +83,7 @@ void app::connect_form_callbacks()
 	b.on_cert_picked([this](const slint::SharedString &key) {
 		const auto &b = ui_->global<Browser>();
 		b.set_form_cert_key(key);
-		if (key != file_key.data()) {
+		if (std::string_view(key) != file_key) {
 			b.set_form_cert_file("");
 			b.set_form_key_file("");
 			b.set_form_cert_password("");
@@ -618,9 +618,9 @@ void app::delete_profile(int index)
 void app::save_profile(
   const std::shared_ptr<tab> &t, const std::string &previous, const connect_params &p, const std::string &name, bool remember)
 {
-	auto stored = store_profile(previous, p, name, remember, [this, weak = std::weak_ptr<tab>(t)](std::string error) {
+	auto stored = store_profile(previous, p, name, remember, [this, weak = std::weak_ptr<tab>(t)](const std::string &error) {
 		if (const auto t = weak.lock()) {
-			set_status(*t, "Connected; the password was not saved", true, std::move(error));
+			set_status(*t, "Connected; the password was not saved", true, error);
 		}
 	});
 	if (!stored) {
@@ -662,9 +662,9 @@ auto app::store_profile(const std::string &previous,
 	}
 	const auto before = profiles_;
 	if (slot != profiles_.end()) {
-		*slot = saved;
+		*slot = std::move(saved);
 	} else {
-		profiles_.push_back(saved);
+		profiles_.push_back(std::move(saved));
 	}
 	if (auto written = save_profiles(profiles_file_, profiles_); !written) {
 		profiles_ = before;
@@ -722,7 +722,7 @@ void app::save_form_profile()
 	const std::string name = typed.empty() ? connection_title(p, "") : typed;
 	const bool remember = b.get_form_remember_password() && needs_password(p.auth);
 	const std::string previous = profiles_[static_cast<std::size_t>(index)].name;
-	auto stored = store_profile(previous, p, name, remember, [this](std::string error) {
+	auto stored = store_profile(previous, p, name, remember, [this](const std::string &error) {
 		const auto &b = ui_->global<Browser>();
 		b.set_form_message("Saved, but the password was not");
 		b.set_form_details(slint::SharedString(error));

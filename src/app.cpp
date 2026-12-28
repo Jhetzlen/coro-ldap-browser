@@ -239,7 +239,7 @@ void app::set_page(int page)
 	}
 }
 
-void app::show(const tab &t)
+void app::show(tab &t)
 {
 	const auto &b = ui_->global<Browser>();
 	b.set_tree(t.tree_model);
@@ -266,7 +266,7 @@ void app::show(const tab &t)
 	push_rights(t);
 	push_view(t);
 	push_live(t, true);
-	push_table(const_cast<tab &>(t));// tabs are never const objects: its settings, read once
+		push_table(t);// its settings, read once
 	push_status(t);
 	push_nav(t);
 }
@@ -371,8 +371,8 @@ void app::refresh_tabs()
 		const std::string version = t->server ? t->server->version : std::string();
 		const std::string name = kind.empty() ? vendor : kind;
 		const bool short_version = !version.empty() && version.size() <= 12;// longer ones: the tooltip
-		info.server_type = slint::SharedString(name.empty() || !short_version ? name : name + " " + version);
-		info.server_vendor = slint::SharedString(version.empty() ? vendor : vendor + " " + version);
+		info.server_type = slint::SharedString(name.empty() || !short_version ? name : std::format("{} {}", name, version));
+		info.server_vendor = slint::SharedString(version.empty() ? vendor : std::format("{} {}", vendor, version));
 		infos.push_back(std::move(info));
 	}
 
@@ -953,8 +953,8 @@ void app::push_results(tab &t, const std::vector<search_hit> &hits, bool append)
 		});
 	}
 	if (append) {
-		for (auto &r : rows) {
-			t.result_model->push_back(std::move(r));
+		for (const auto &r : rows) {
+			t.result_model->push_back(r);
 		}
 	} else {
 		assign(*t.result_model, std::move(rows));

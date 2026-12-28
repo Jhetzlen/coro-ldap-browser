@@ -34,6 +34,7 @@ namespace {
 		while (i < length) {
 			out.offsets.push_back(static_cast<std::size_t>(i));
 			UChar32 c = 0;
+			// NOLINTNEXTLINE(bugprone-inc-dec-in-conditions): ICU's macro
 			U8_NEXT(s.data(), i, length, c);
 			out.points.push_back(c < 0 ? 0xFFFD : u_foldCase(c, U_FOLD_CASE_DEFAULT));
 		}

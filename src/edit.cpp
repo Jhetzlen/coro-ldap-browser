@@ -63,8 +63,8 @@ entry_edit::entry_edit(const ldap::entry &user, std::shared_ptr<const directory_
 		}
 		original_.push_back({ .name = std::string(a.type.text()), .values = { a.values.begin(), a.values.end() } });
 	}
-	current_ = original_;
-	original_classes_ = object_classes_;
+	current_ = original_;// NOLINT(cppcoreguidelines-prefer-member-initializer): filled just above
+	original_classes_ = object_classes_;// NOLINT(cppcoreguidelines-prefer-member-initializer)
 	if (auto parsed = ldap::dn::parse(dn_); parsed && !parsed->empty()) {
 		for (const auto &ava : parsed->rdns().front().avas) {
 			rdn_.emplace_back(ava.type.text(), ava.value);

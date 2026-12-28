@@ -106,7 +106,7 @@ class app
 	[[nodiscard]] auto active() const -> std::shared_ptr<tab>;
 	[[nodiscard]] auto shown(const tab &t) const -> bool;
 	void set_page(int page);
-	void show(const tab &t);
+	void show(tab &t);
 	void stash(tab &t);
 	void push_status(const tab &t);
 	void push_tree(tab &t);
@@ -312,7 +312,7 @@ class app
 	void prepare_export(const tab &t, const std::string &dn, bool subtree);
 	void run_export(const std::shared_ptr<tab> &t);
 	void export_rest(const std::shared_ptr<tab> &t);
-	void load_rest(const std::shared_ptr<tab> &t, std::stop_token stop, int op);
+	void load_rest(const std::shared_ptr<tab> &t, const std::stop_token &stop, int op);
 	void read_import(const std::shared_ptr<tab> &t);
 	void run_import(const std::shared_ptr<tab> &t, bool dry);
 	// Reloads the loaded tree nodes that hold `dns`, and the entry shown if it is one.

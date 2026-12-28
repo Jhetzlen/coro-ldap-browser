@@ -343,6 +343,8 @@ class session::notices final : public ldap::client_observer
 {
   public:
 	explicit notices(std::function<void(std::string)> out) : out_(std::move(out)) {}
+	// Out of memory only.
+	// NOLINTNEXTLINE(bugprone-exception-escape)
 	void on_retry(const ldap::url &, const ldap::error &failure, std::chrono::milliseconds delay) noexcept override
 	{
 		if (!out_) {
