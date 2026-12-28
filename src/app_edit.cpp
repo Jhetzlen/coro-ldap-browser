@@ -1,5 +1,6 @@
 // The editing half of app: edit mode, pending changes and the dialogs.
 #include "app_detail.hpp"
+#include "app_live.hpp"
 #include "file_io.hpp"
 #include "text.hpp"
 
@@ -401,7 +402,7 @@ void app::set_editing(const std::shared_ptr<tab> &t, bool on)
 	t->conflict = false;
 	push_attributes(*t);
 	push_edit(*t);
-	push_deleted(*t);
+	live().push_deleted(*t);
 }
 
 void app::leave_entry(const std::shared_ptr<tab> &t, std::function<void(const std::shared_ptr<tab> &)> proceed)
@@ -649,11 +650,11 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 		b.set_file_has_preview(false);
 		b.set_file_info("");
 	} else if (kind == "restore") {
-		restore_groups_.clear();
+		live().restore_groups().clear();
 		std::vector<Choice> rows;
 		if (t->deleted) {
 			for (const auto &m : t->deleted->memberships) {
-				restore_groups_.emplace_back(m, true);
+				live().restore_groups().emplace_back(m, true);
 				rows.push_back({ .checked = true,
 				  .detail = slint::SharedString(std::format("{}: {}", m.attribute, m.value)),
 				  .name = slint::SharedString(m.group) });

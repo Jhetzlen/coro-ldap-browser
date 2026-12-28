@@ -1,5 +1,4 @@
-#include "app.hpp"
-#include "app_detail.hpp"
+#include "app_live.hpp"
 #include "file_io.hpp"
 #include "values.hpp"
 
@@ -85,18 +84,18 @@ namespace {
 
 }// namespace
 
-void app::connect_live_callbacks()
+void live_page::connect_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
-	b.on_live_start(with_active([this](const auto &t) { start_live(t); }));
+	b.on_live_start(with_active([this](const auto &t) { start(t); }));
 	b.on_live_stop(with_active([this](const auto &t) {
-		stop_live(*t);
-		push_live(*t);
+		stop(*t);
+		push(*t);
 	}));
 	b.on_live_search_changed(with_active([this](const auto &t) {
-		stash_live(*t);
-		rebuild_live(*t);
-		push_live(*t);
+		stash(*t);
+		rebuild(*t);
+		push(*t);
 	}));
 	b.on_live_kind_toggled(with_active([this](const auto &t, int kind) {
 		if (kind < 0 || static_cast<std::size_t>(kind) >= change_kinds) {
@@ -104,33 +103,33 @@ void app::connect_live_callbacks()
 		}
 		auto &shown = t->live.filter.kinds[static_cast<std::size_t>(kind)];
 		shown = !shown;
-		stash_live(*t);
-		rebuild_live(*t);
-		push_live(*t);
+		stash(*t);
+		rebuild(*t);
+		push(*t);
 	}));
 	b.on_live_pause_toggled(with_active([this](const auto &t) {
-		stash_live(*t);
+		stash(*t);
 		t->live.paused = !t->live.paused;
 		if (!t->live.paused) {
-			rebuild_live(*t);
+			rebuild(*t);
 		}
-		push_live(*t);
+		push(*t);
 	}));
 	b.on_live_clear(with_active([this](const auto &t) {
-		stash_live(*t);
+		stash(*t);
 		t->live.events.clear();
 		t->live.counts = {};
-		rebuild_live(*t);
-		push_live(*t);
+		rebuild(*t);
+		push(*t);
 	}));
 	b.on_live_export(with_active([this](const auto &t) {
-		stash_live(*t);
-		export_live(*t);
+		stash(*t);
+		export_events(*t);
 	}));
 	b.on_live_open(with_active(
-	  [this](const auto &t, int serial) { open_live_event(t, static_cast<std::uint64_t>(serial), false); }));
+	  [this](const auto &t, int serial) { open_event(t, static_cast<std::uint64_t>(serial), false); }));
 	b.on_live_reveal(
-	  with_active([this](const auto &t, int serial) { open_live_event(t, static_cast<std::uint64_t>(serial), true); }));
+	  with_active([this](const auto &t, int serial) { open_event(t, static_cast<std::uint64_t>(serial), true); }));
 	b.on_restore_group_toggled([this](const slint::SharedString &name) {
 		const std::string group = to_string(name);
 		std::vector<Choice> rows;
@@ -147,7 +146,7 @@ void app::connect_live_callbacks()
 	b.on_restore_entry(with_active([this](const auto &t) { restore_entry(t); }));
 }
 
-void app::push_live(const tab &t, bool fields)
+void live_page::push(const tab &t, bool fields)
 {
 	if (active().get() != &t) {
 		return;
@@ -175,7 +174,7 @@ void app::push_live(const tab &t, bool fields)
 	b.set_live_export_path(slint::SharedString(v.export_path));
 }
 
-void app::stash_live(tab &t)
+void live_page::stash(tab &t)
 {
 	if (active().get() != &t || ui_->global<Browser>().get_page() != 2) {
 		return;
@@ -188,9 +187,9 @@ void app::stash_live(tab &t)
 	t.live.export_path = to_string(b.get_live_export_path());
 }
 
-void app::start_live(const std::shared_ptr<tab> &t)
+void live_page::start(const std::shared_ptr<tab> &t)
 {
-	stash_live(*t);
+	stash(*t);
 	auto &v = t->live;
 	if (v.running) {
 		return;
@@ -216,7 +215,7 @@ void app::start_live(const std::shared_ptr<tab> &t)
 		  [this, weak, generation](std::vector<live_event> events) {
 			  slint::invoke_from_event_loop([this, weak, generation, events = std::move(events)]() mutable {
 				  if (const auto t = weak.lock(); t && t->live.generation == generation) {
-					  live_events(t, std::move(events));
+					  events_arrived(t, std::move(events));
 				  }
 			  });
 		  },
@@ -224,18 +223,18 @@ void app::start_live(const std::shared_ptr<tab> &t)
 		  [this, weak, generation](feed_status s) {
 			  slint::invoke_from_event_loop([this, weak, generation, s = std::move(s)]() mutable {
 				  if (const auto t = weak.lock(); t && t->live.generation == generation) {
-					  live_status(t, std::move(s));
+					  feed_status_changed(t, std::move(s));
 				  }
 			  });
 		  },
 	};
 	v.feed = std::make_unique<live_feed>(std::move(params), v.resume, std::move(out));
-	push_live(*t, true);
+	push(*t, true);
 }
 
 // It may be connecting: it ends on its own on the I/O thread, its last
 // statuses dropped by the live view's generation once restarted.
-void app::stop_live(tab &t)
+void live_page::stop(tab &t)
 {
 	if (!t.live.feed) {
 		return;
@@ -248,18 +247,18 @@ void app::stop_live(tab &t)
 	t.live.feed.reset();
 }
 
-void app::live_status(const std::shared_ptr<tab> &t, feed_status s)
+void live_page::feed_status_changed(const std::shared_ptr<tab> &t, feed_status s)
 {
 	auto &v = t->live;
 	if (s.state == feed_state::stopped || s.state == feed_state::failed) {
 		v.running = false;
-		stop_live(*t);
+		stop(*t);
 	}
 	v.status = std::move(s);
-	push_live(*t);
+	push(*t);
 }
 
-void app::live_events(const std::shared_ptr<tab> &t, std::vector<live_event> events)
+void live_page::events_arrived(const std::shared_ptr<tab> &t, std::vector<live_event> events)
 {
 	auto &v = t->live;
 	bool reload = false;
@@ -303,14 +302,14 @@ void app::live_events(const std::shared_ptr<tab> &t, std::vector<live_event> eve
 	while (v.model->row_count() > live_limit) {
 		v.model->erase(v.model->row_count() - 1);
 	}
-	push_tree(*t);
+	app_.push_tree(*t);
 	if (reload) {
 		select(t, t->selected);
 	}
-	push_live(*t);
+	push(*t);
 }
 
-void app::rebuild_live(tab &t)
+void live_page::rebuild(tab &t)
 {
 	std::vector<LiveRow> rows;
 	for (const auto &e : t.live.events) {
@@ -322,16 +321,16 @@ void app::rebuild_live(tab &t)
 	t.live.unseen = 0;
 }
 
-void app::export_live(tab &t)
+void live_page::export_events(tab &t)
 {
 	if (t.live.export_path.empty()) {
 		set_status(t, "Choose the JSON file to export to", true);
 		return;
 	}
-	if (!may_write(t.live.export_path)) {
+	if (!app_.may_write(t.live.export_path)) {
 		return;
 	}
-	forget_replace();
+	app_.forget_replace();
 	const auto path = expand_home(t.live.export_path);
 	const std::vector<live_event> oldest_first(t.live.events.rbegin(), t.live.events.rend());
 	if (!write_file(path, to_json(oldest_first))) {
@@ -342,18 +341,18 @@ void app::export_live(tab &t)
 	set_status(t, std::format("Exported {} events to {}", oldest_first.size(), path));
 }
 
-void app::flash(const std::shared_ptr<tab> &t, const std::string &dn)
+void live_page::flash(const std::shared_ptr<tab> &t, const std::string &dn)
 {
 	t->flashing.insert(dn);
 	slint::Timer::single_shot(flash_time, [this, weak = std::weak_ptr<tab>(t), dn] {
 		if (const auto t = weak.lock()) {
 			t->flashing.erase(dn);
-			push_tree(*t);
+			app_.push_tree(*t);
 		}
 	});
 }
 
-void app::open_live_event(const std::shared_ptr<tab> &t, std::uint64_t serial, bool reveal)
+void live_page::open_event(const std::shared_ptr<tab> &t, std::uint64_t serial, bool reveal)
 {
 	const auto target = resolve_target(t->live.events, serial);
 	if (!target) {
@@ -361,9 +360,9 @@ void app::open_live_event(const std::shared_ptr<tab> &t, std::uint64_t serial, b
 	}
 	if (!target->deleted) {
 		if (reveal) {
-			this->reveal(target->dn);
+			app_.reveal(target->dn);
 		} else {
-			open_entry(t, target->dn);
+			app_.open_entry(t, target->dn);
 		}
 		return;
 	}
@@ -376,14 +375,14 @@ void app::open_live_event(const std::shared_ptr<tab> &t, std::uint64_t serial, b
 		return;
 	}
 	auto lost = lost_memberships(t->live.events, deletion);
-	leave_entry(t, [this, deletion, lost = std::move(lost)](const std::shared_ptr<tab> &t) mutable {
+	app_.leave_entry(t, [this, deletion, lost = std::move(lost)](const std::shared_ptr<tab> &t) mutable {
 		show_deleted(t, deletion, std::move(lost));
 	});
 }
 
-void app::show_deleted(const std::shared_ptr<tab> &t, const live_event &deletion, std::vector<lost_membership> lost)
+void live_page::show_deleted(const std::shared_ptr<tab> &t, const live_event &deletion, std::vector<lost_membership> lost)
 {
-	stash(*t);
+	app_.stash(*t);
 	++t->query;
 	detail::restart(t->entry_stop);
 	detail::restart(t->groups_stop);
@@ -427,15 +426,15 @@ void app::show_deleted(const std::shared_ptr<tab> &t, const live_event &deletion
 	t->entry_initials = initials(t->entry_title);
 	t->entry_slot = avatar_slot(t->entry_title);
 	assign(*t->class_model, std::move(classes));
-	push_attributes(*t);
-	push_entry(*t);
-	push_edit(*t);
-	push_groups(*t);
+	app_.push_attributes(*t);
+	app_.push_entry(*t);
+	app_.push_edit(*t);
+	app_.push_groups(*t);
 	push_deleted(*t);
 	set_status(*t, t->deleted->note);
 }
 
-void app::push_deleted(const tab &t)
+void live_page::push_deleted(const tab &t)
 {
 	if (active().get() != &t) {
 		return;
@@ -446,7 +445,7 @@ void app::push_deleted(const tab &t)
 	b.set_can_restore(t.deleted && t.deleted->copy);
 }
 
-void app::restore_entry(const std::shared_ptr<tab> &t)
+void live_page::restore_entry(const std::shared_ptr<tab> &t)
 {
 	if (!t->deleted || !t->deleted->copy) {
 		return;
@@ -484,7 +483,7 @@ void app::restore_entry(const std::shared_ptr<tab> &t)
 	  },
 	  [this, dn](const std::shared_ptr<tab> &t, restored r) {
 		  if (!r.added) {
-			  dialog_failed(r.added.error());
+			  app_.dialog_failed(r.added.error());
 			  return;
 		  }
 		  if (!r.failures.empty()) {
@@ -499,13 +498,13 @@ void app::restore_entry(const std::shared_ptr<tab> &t)
 			  push_deleted(*t);
 			  return;
 		  }
-		  close_dialog();
+		  app_.close_dialog();
 		  t->deleted.reset();
 		  push_deleted(*t);
 		  set_status(*t,
 			r.regrouped > 0 ? std::format("Restored {} and re-added it to {} groups", rdn_label(dn), r.regrouped)
 							: std::format("Restored {}", rdn_label(dn)));
-		  refresh_and_reveal(t, parent_text(dn), dn);
+		  app_.refresh_and_reveal(t, parent_text(dn), dn);
 	  });
 }
 

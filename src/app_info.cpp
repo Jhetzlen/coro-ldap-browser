@@ -1,5 +1,8 @@
 // The schema browser and the server page of a tab.
+#include "app_compare.hpp"
 #include "app_detail.hpp"
+#include "app_history.hpp"
+#include "app_recycle.hpp"
 #include "text.hpp"
 
 #include <format>
@@ -95,9 +98,9 @@ void app::connect_info_callbacks()
 void app::load_view(const std::shared_ptr<tab> &t, bool force)
 {
 	if (t->view == view_compare) {
-		init_compare(*t);
+		compare().init(*t);
 		if (force && t->compare.done && !t->compare.running) {
-			start_compare(t);
+			compare().start(t);
 		}
 	}
 	push_view(*t);
@@ -165,9 +168,9 @@ void app::push_view(const tab &t)
 	b.set_schema_error(slint::SharedString(t.schema_error));
 	push_schema_info(t);
 	push_server(t);
-	push_compare(t);
-	push_recycle(t);
-	push_history(t);
+	compare().push(t);
+	recycle().push(t);
+	history().push(t);
 }
 
 void app::push_schema_list(tab &t)

@@ -1,5 +1,9 @@
 #include "app.hpp"
+#include "app_compare.hpp"
 #include "app_detail.hpp"
+#include "app_history.hpp"
+#include "app_live.hpp"
+#include "app_recycle.hpp"
 #include "fan_out.hpp"
 #include "photo.hpp"
 #include "text.hpp"
@@ -104,7 +108,11 @@ app::app(slint::ComponentHandle<AppWindow> ui,
   std::unique_ptr<secret_store> secrets)
   : ui_(std::move(ui)), profiles_file_(std::move(profiles_file)), profiles_(load_profiles(profiles_file_)),
 	tab_model_(std::make_shared<slint::VectorModel<ConnectionInfo>>()),
-	profile_model_(std::make_shared<slint::VectorModel<ProfileCard>>()), secrets_(std::move(secrets))
+	profile_model_(std::make_shared<slint::VectorModel<ProfileCard>>()),
+	history_page_(std::make_unique<history_page>(*this)),
+	recycle_page_(std::make_unique<recycle_page>(*this)),
+	compare_page_(std::make_unique<compare_page>(*this)),
+	live_page_(std::make_unique<live_page>(*this)), secrets_(std::move(secrets))
 {
 	const auto &b = ui_->global<Browser>();
 	b.set_connections(tab_model_);
@@ -183,18 +191,18 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 	connect_edit_callbacks();
 	connect_photo_callbacks();
 	connect_account_callbacks();
-	connect_live_callbacks();
+	live().connect_callbacks();
 	connect_io_callbacks();
 	connect_file_callbacks();
 	connect_info_callbacks();
-	connect_compare_callbacks();
+	compare().connect_callbacks();
 	connect_membership_callbacks();
 	connect_bulk_callbacks();
 	connect_nav_callbacks();
 	connect_table_callbacks();
 	connect_report_callbacks();
-	connect_recycle_callbacks();
-	connect_history_callbacks();
+	recycle().connect_callbacks();
+	history().connect_callbacks();
 	ui_->window().on_close_requested([this] { return close_requested(); });
 	reset_form();
 	set_page(profiles_.empty() ? page_form : page_welcome);
@@ -261,11 +269,11 @@ void app::show(tab &t)
 	push_entry(t);
 	push_edit(t);
 	push_groups(t);
-	push_deleted(t);
+	live().push_deleted(t);
 	push_account(t);
 	push_rights(t);
 	push_view(t);
-	push_live(t, true);
+	live().push(t, true);
 		push_table(t);// its settings, read once
 	push_status(t);
 	push_nav(t);
@@ -285,8 +293,8 @@ void app::stash(tab &t)
 	t.attribute_filter = to_string(b.get_attribute_filter());
 	t.entry_view = std::clamp(b.get_entry_view(), 0, 1);
 	t.filter_on = b.get_filter_tree();
-	stash_live(t);
-	stash_compare(t);
+	live().stash(t);
+	compare().stash(t);
 }
 
 void app::push_status(const tab &t)
@@ -551,7 +559,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 	scroll_tree_to(*t, dn);
 	t->entry_loading = true;
 	t->deleted.reset();
-	push_deleted(*t);
+	live().push_deleted(*t);
 	t->groups_for.clear();
 	t->groups_loading = false;
 	t->groups_summary.clear();
@@ -1026,7 +1034,7 @@ void app::close_tab_now(const std::shared_ptr<tab> &closing)
 	const bool browsing = ui_->global<Browser>().get_page() == page_browse;
 	tabs_.erase(it);
 	retire(closing);
-	compare_lost(closing);
+	compare().connection_closed(closing);
 	if (tabs_.empty()) {
 		active_ = -1;
 		ui_->global<Browser>().set_status("");// the closed tab's last message
@@ -1050,7 +1058,7 @@ void app::close_tab_now(const std::shared_ptr<tab> &closing)
 void app::retire(const std::shared_ptr<tab> &t)
 {
 	++t->generation;
-	stop_live(*t);
+	live().stop(*t);
 	if (t->io) {
 		t->io->stop.request_stop();
 		backend::post(t->io, [io = t->io.get()]() -> task<void> {

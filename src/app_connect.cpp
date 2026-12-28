@@ -1,6 +1,7 @@
 // The connect form, the saved connections (profiles) and the sidebar: what
 // is filled in, saved, opened and closed; the certificate pickers.
 #include "app_detail.hpp"
+#include "app_history.hpp"
 #include "values.hpp"
 
 #include <algorithm>
@@ -441,7 +442,7 @@ void app::submit()
 	t->params = p;
 	t->password = p.password;
 	t->params.password.clear();
-	t->log = history_for(p);
+	t->log = history().log_for(p);
 	connecting_ = t;
 	b.set_form_busy(true);
 	refresh_tabs();

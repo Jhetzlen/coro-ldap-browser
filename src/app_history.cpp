@@ -1,7 +1,6 @@
 // The History page: the changes made from the app on the tab's server
 // (change_log.hpp), what each did, and their undo.
-#include "app.hpp"
-#include "app_detail.hpp"
+#include "app_history.hpp"
 #include "text.hpp"
 #include "time_format.hpp"
 #include "values.hpp"
@@ -185,7 +184,7 @@ namespace {
 
 }// namespace
 
-auto app::history_for(const connect_params &p) -> std::shared_ptr<change_log>
+auto history_page::log_for(const connect_params &p) -> std::shared_ptr<change_log>
 {
 	// One history per server, however it is reached: LDAP and LDAPS on their
 	// usual ports are the same directory.
@@ -193,7 +192,7 @@ auto app::history_for(const connect_params &p) -> std::shared_ptr<change_log>
 	if (!p.port.empty() && p.port != "389" && p.port != "636") {
 		server += ":" + p.port;
 	}
-	const auto file = change_log_file(profiles_file_.parent_path() / "history", server);
+	const auto file = change_log_file(app_.profiles_file().parent_path() / "history", server);
 	auto &log = histories_[file];
 	if (!log) {
 		log = std::make_shared<change_log>(file);
@@ -206,7 +205,7 @@ auto app::history_for(const connect_params &p) -> std::shared_ptr<change_log>
 			slint::invoke_from_event_loop([this, queued] {
 				queued->store(false);
 				if (const auto t = active()) {
-					push_history(*t);
+					push(*t);
 				}
 			});
 		});
@@ -214,20 +213,20 @@ auto app::history_for(const connect_params &p) -> std::shared_ptr<change_log>
 	return log;
 }
 
-void app::connect_history_callbacks()
+void history_page::connect_callbacks()
 {
 	const auto &h = ui_->global<ChangeHistory>();
-	h.on_opened(with_active([this](const auto &t) { push_history(*t); }));
+	h.on_opened(with_active([this](const auto &t) { push(*t); }));
 	h.on_filter_changed(with_active([this](const auto &t) {
 		t->changes.filter = to_string(ui_->global<ChangeHistory>().get_filter());
-		push_history(*t);
+		push(*t);
 	}));
 	h.on_select(with_active([this](const auto &t, const slint::SharedString &id) {
 		t->changes.selected = to_id(to_string(id));
-		push_history(*t);
+		push(*t);
 	}));
-	h.on_undo(with_active([this](const auto &t) { undo_change(t, false); }));
-	h.on_undo_last(with_active([this](const auto &t) { undo_change(t, true); }));
+	h.on_undo(with_active([this](const auto &t) { undo(t, false); }));
+	h.on_undo_last(with_active([this](const auto &t) { undo(t, true); }));
 	h.on_open_entry(with_active([this](const auto &t) {
 		const auto r = t->log ? t->log->find(t->changes.selected) : nullptr;
 		if (!r) {
@@ -236,7 +235,7 @@ void app::connect_history_callbacks()
 		const auto dn = r->kind == write_kind::rename ? r->new_dn : r->dn;
 		ui_->global<Browser>().set_view(0);
 		ui_->global<Browser>().invoke_view_changed();
-		go_to(t, t->log->current_dn(dn, r->id));
+		app_.go_to(t, t->log->current_dn(dn, r->id));
 	}));
 	h.on_clear(with_active([this](const auto &t) {
 		if (t->log) {
@@ -247,7 +246,7 @@ void app::connect_history_callbacks()
 	}));
 }
 
-void app::push_history(const tab &t)
+void history_page::push(const tab &t)
 {
 	constexpr int view_history = 6;
 	if (active().get() != &t || t.view != view_history || !t.log) {
@@ -291,7 +290,7 @@ void app::push_history(const tab &t)
 	h.set_failed(v.failed);
 }
 
-void app::undo_change(const std::shared_ptr<tab> &t, bool last)
+void history_page::undo(const std::shared_ptr<tab> &t, bool last)
 {
 	if (!t->log || t->changes.busy) {
 		return;
@@ -308,11 +307,11 @@ void app::undo_change(const std::shared_ptr<tab> &t, bool last)
 	if (ids.empty()) {
 		return;
 	}
-	leave_entry(t, [this, ids](const std::shared_ptr<tab> &t) {
+	app_.leave_entry(t, [this, ids](const std::shared_ptr<tab> &t) {
 		t->changes.busy = true;
 		t->changes.result.clear();
-		push_history(*t);
-		const auto stop = start_operation().first;
+		push(*t);
+		const auto stop = app_.start_operation().first;
 		run(
 		  t,
 		  [ids, stop](std::unique_ptr<session> &s) { return s->undo(ids, stop); },
@@ -321,7 +320,7 @@ void app::undo_change(const std::shared_ptr<tab> &t, bool last)
 			  v.busy = false;
 			  v.result = result_text(report);
 			  v.failed = !report.failures.empty();
-			  push_history(*t);
+			  push(*t);
 			  set_status(*t, v.result.substr(0, v.result.find('\n')), v.failed);
 			  // The entry shown, followed to where it is now.
 			  auto touched = report.touched;
@@ -337,7 +336,7 @@ void app::undo_change(const std::shared_ptr<tab> &t, bool last)
 					  select(t, parent_text(dn));
 				  }
 			  }
-			  refresh_after(t, touched);
+			  app_.refresh_after(t, touched);
 		  });
 	});
 }
