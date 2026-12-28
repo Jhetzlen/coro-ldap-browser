@@ -21,7 +21,7 @@ namespace {
 
 	constexpr std::uintmax_t max_photo_file = 16U << 20U;
 
-	// Where a photo goes for the entry being edited (an app::tab, private: deduced);
+	// Where a photo goes for the entry being edited (an tab, private: deduced);
 	// empty when it cannot take one.
 	template<class Tab> auto photo_target(const Tab &t) -> std::string
 	{

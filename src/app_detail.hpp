@@ -120,7 +120,7 @@ namespace browser {
 // requests multiplexed on the one connection), anything else alone, once
 // the jobs before it have ended (a write, then the read that shows it; a
 // connect or reconnect, which replaces `conn` under the others).
-struct app::backend
+struct backend
 {
 	using job = std::move_only_function<task<void>()>;
 	struct queued
@@ -214,7 +214,7 @@ struct live_view
 	std::shared_ptr<slint::VectorModel<LiveRow>> model = std::make_shared<slint::VectorModel<LiveRow>>();
 };
 
-struct app::tab
+struct tab
 {
 	std::string title{};
 	connect_params params{};
@@ -400,9 +400,12 @@ struct app::tab
 	recycle_view recycle{};
 };
 
-inline auto app::unsaved(const tab &t) -> bool { return t.editing && t.edit && !t.applying && t.edit->dirty(); }
+// Edits made and not applied (nor being applied).
+[[nodiscard]] inline auto unsaved(const tab &t) -> bool { return t.editing && t.edit && !t.applying && t.edit->dirty(); }
 
-inline auto app::results_page(const tab &t, bool next, std::vector<std::string> columns)
+// The work reading the search shown (tab::results) with `columns`: from the first page,
+// or (`next`) its next page.
+[[nodiscard]] inline auto results_page(const tab &t, bool next, std::vector<std::string> columns)
 {
 	return [r = t.results, next, stop = t.query_stop.get_token(), columns = std::move(columns)](
 			 std::unique_ptr<session> &s) {

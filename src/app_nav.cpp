@@ -100,7 +100,7 @@ auto app::bookmarks_of(tab &t) -> std::vector<std::string> &
 void app::save_bookmarks(tab &t)
 {
 	if (saved_profile(t) != nullptr) {
-		if (auto saved = save_profiles(profiles_file_, profiles_); !saved) {
+		if (auto saved = save_profiles(); !saved) {
 			set_status(t, std::format("The bookmarks were not saved: {}", saved.error()), true);
 		}
 	}

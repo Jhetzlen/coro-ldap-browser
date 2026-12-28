@@ -370,7 +370,7 @@ void app::save_table_settings(tab &t)
 	const auto before = p->search;
 	p->search.columns = t.table.columns;
 	p->search.table = t.table.table;
-	if (auto written = save_profiles(profiles_file_, profiles_); !written) {
+	if (auto written = save_profiles(); !written) {
 		p->search = before;
 		set_status(t, std::format("The columns were not saved: {}", written.error()), true);
 	}
@@ -513,7 +513,7 @@ void app::confirm_saved_search(const std::shared_ptr<tab> &t)
 	} else if (static_cast<std::size_t>(v.saved_editing) < searches.size()) {
 		searches[static_cast<std::size_t>(v.saved_editing)].name = name;
 	}
-	if (auto written = save_profiles(profiles_file_, profiles_); !written) {
+	if (auto written = save_profiles(); !written) {
 		p->search = before;
 		v.saved_error = written.error();
 		push_saved_searches(*t);
@@ -555,7 +555,7 @@ void app::delete_saved_search(const std::shared_ptr<tab> &t, int index)
 	const auto before = p->search;
 	const std::string name = p->search.searches[static_cast<std::size_t>(index)].name;
 	p->search.searches.erase(p->search.searches.begin() + index);
-	if (auto written = save_profiles(profiles_file_, profiles_); !written) {
+	if (auto written = save_profiles(); !written) {
 		p->search = before;
 		set_status(*t, std::format("The saved search was not deleted: {}", written.error()), true);
 		return;

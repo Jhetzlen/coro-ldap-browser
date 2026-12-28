@@ -19,6 +19,7 @@
 #include "worker.hpp"
 
 #include <cstddef>
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -39,6 +40,12 @@ struct job_options
 	bool read = false;
 	std::stop_token stop{};
 };
+
+// A connection's tab, and its session with the jobs on it (app_detail.hpp).
+struct tab;
+struct backend;
+
+class app_page;
 
 class app
 {
@@ -76,13 +83,8 @@ class app
 	// Called as the window closes, while it still has its size.
 	void on_closing(std::function<void()> f) { closing_ = std::move(f); }
 
-  private:
-	struct backend;
-	struct tab;
 
-	// Edits made and not applied (nor being applied).
-	[[nodiscard]] static auto unsaved(const tab &t) -> bool;
-
+	// ---- what the pages share
 	// How a tab's job runs (run()). A read runs alongside the other reads on
 	// the multiplexed connection; anything else (a write, a connect or
 	// reconnect, which replace the session) waits for the jobs before it to
@@ -103,6 +105,25 @@ class app
 	// and `when(tab)` holds, else nothing.
 	template<class F, class When = always> auto with_active(F f, When when = {});
 
+	// A new operation: its own stop source (the earlier one's left running) and serial.
+	auto start_operation() -> std::pair<std::stop_token, int>
+	{
+		operation_stop_ = std::stop_source();
+		return { operation_stop_.get_token(), ++operation_serial_ };
+	}
+	// The latest operation: an earlier one's done leaves the dialog alone.
+	[[nodiscard]] auto operation() const noexcept -> int { return operation_serial_; }
+	void stop_operation() { operation_stop_.request_stop(); }
+	[[nodiscard]] auto tabs() const noexcept -> const std::vector<std::shared_ptr<tab>> & { return tabs_; }
+	[[nodiscard]] auto active_index() const noexcept -> int { return active_; }
+	[[nodiscard]] auto profiles() noexcept -> std::vector<profile> & { return profiles_; }
+	[[nodiscard]] auto profiles_file() const noexcept -> const std::filesystem::path & { return profiles_file_; }
+	[[nodiscard]] auto save_profiles() const -> std::expected<void, std::string>
+	{
+		return browser::save_profiles(profiles_file_, profiles_);
+	}
+
+  private:
 	[[nodiscard]] auto active() const -> std::shared_ptr<tab>;
 	[[nodiscard]] auto shown(const tab &t) const -> bool;
 	void set_page(int page);
@@ -256,9 +277,6 @@ class app
 	// No results shown and the tree unfiltered. `failed`: a search or report
 	// that failed, still the one shown (searched, its report kept).
 	void clear_results(const std::shared_ptr<tab> &t, bool failed = false);
-	// The work reading the search shown (tab::results) with `columns`: from
-	// the first page, or (`next`) its next page.
-	[[nodiscard]] static auto results_page(const tab &t, bool next, std::vector<std::string> columns);
 	// Writes the results as the table shows them (columns, order); false when
 	// the Results tab is not a table.
 	[[nodiscard]] auto export_table(tab &t, const std::string &path, bool csv) -> bool;
@@ -500,12 +518,6 @@ class app
 	// it between requests; a write already sent is let finish.
 	std::stop_source operation_stop_{};// the latest operation's own; Cancel stops it alone
 	int operation_serial_ = 0;// the latest operation: an earlier one's done leaves the dialog alone
-	// A new operation: its own stop source (the earlier one's left running) and serial.
-	auto start_operation() -> std::pair<std::stop_token, int>
-	{
-		operation_stop_ = std::stop_source();
-		return { operation_stop_.get_token(), ++operation_serial_ };
-	}
 	// The restore dialog: the memberships to re-add, and whether each is chosen.
 	std::vector<std::pair<lost_membership, bool>> restore_groups_{};
 	// The membership dialog: what is added or removed, and the plan confirmed.

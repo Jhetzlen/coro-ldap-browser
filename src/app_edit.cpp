@@ -294,7 +294,7 @@ void app::connect_edit_callbacks()
 	}));
 	b.on_dialog_closed([this] { close_dialog(); });
 	b.on_cancel_operation([this] {
-		operation_stop_.request_stop();// the running operation's: the dialog can't be closed meanwhile
+		stop_operation();// the running operation's: the dialog can't be closed meanwhile
 		ui_->global<Browser>().set_dialog_stopping(true);
 	});
 	b.on_picker_filter_changed(with_active([this](const auto &t) {

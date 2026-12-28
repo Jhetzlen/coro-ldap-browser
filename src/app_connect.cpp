@@ -601,7 +601,7 @@ void app::delete_profile(int index)
 	const profile gone = profiles_[static_cast<std::size_t>(index)];
 	profiles_.erase(profiles_.begin() + index);
 	const auto &b = ui_->global<Browser>();
-	if (auto saved = save_profiles(profiles_file_, profiles_); !saved) {
+	if (auto saved = save_profiles(); !saved) {
 		b.set_form_message(slint::SharedString(saved.error()));
 	}
 	if (b.get_profile_index() == index) {
@@ -666,7 +666,7 @@ auto app::store_profile(const std::string &previous,
 	} else {
 		profiles_.push_back(std::move(saved));
 	}
-	if (auto written = save_profiles(profiles_file_, profiles_); !written) {
+	if (auto written = save_profiles(); !written) {
 		profiles_ = before;
 		return std::unexpected(written.error());
 	}
