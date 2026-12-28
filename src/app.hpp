@@ -2,7 +2,9 @@
 // own session, plus the connect form and saved profiles. Every tab's LDAP
 // calls are coroutines on the app's one I/O thread (runtime.hpp), the
 // secret-store calls on a worker thread of their own; their results come
-// back through slint::invoke_from_event_loop.
+// back through slint::invoke_from_event_loop. The app keeps the tabs, the
+// tree and the entry selected; each page, panel and dialog is a class of its
+// own (app_page.hpp).
 #pragma once
 
 #include "change_log.hpp"
@@ -46,25 +48,25 @@ struct tab;
 struct backend;
 
 class app_page;
+class account_panel;
+class bulk_editor;
+class compare_page;
 class connection_manager;
-class reconnector;
 class entry_editor;
-class navigation;
-class rights_panel;
-class photo_editor;
 class file_paths;
+class history_page;
 class ldif_dialogs;
-class tree_filtering;
+class live_page;
+class membership_editor;
+class navigation;
+class photo_editor;
+class reconnector;
+class recycle_page;
 class reports_page;
 class results_view;
+class rights_panel;
 class server_pages;
-class account_panel;
-class membership_editor;
-class bulk_editor;
-class live_page;
-class compare_page;
-class recycle_page;
-class history_page;
+class tree_filtering;
 
 class app
 {
@@ -96,8 +98,28 @@ class app
 	// Called as the window closes, while it still has its size.
 	void on_closing(std::function<void()> f) { closing_ = std::move(f); }
 
-	// ---- what the pages share
-	void add_tab(std::shared_ptr<tab> t) { tabs_.push_back(std::move(t)); }
+	// ---- the pages, panels and dialogs (app_page.hpp), each with its own state
+	[[nodiscard]] auto account() -> account_panel & { return *account_page_; }
+	[[nodiscard]] auto bulk() -> bulk_editor & { return *bulk_page_; }
+	[[nodiscard]] auto compare() -> compare_page & { return *compare_page_; }
+	[[nodiscard]] auto connections() -> connection_manager & { return *connections_page_; }
+	[[nodiscard]] auto editor() -> entry_editor & { return *editor_page_; }
+	[[nodiscard]] auto files() -> file_paths & { return *files_page_; }
+	[[nodiscard]] auto filtering() -> tree_filtering & { return *filtering_page_; }
+	[[nodiscard]] auto history() -> history_page & { return *history_page_; }
+	[[nodiscard]] auto ldif() -> ldif_dialogs & { return *ldif_page_; }
+	[[nodiscard]] auto live() -> live_page & { return *live_page_; }
+	[[nodiscard]] auto membership() -> membership_editor & { return *membership_page_; }
+	[[nodiscard]] auto nav() -> navigation & { return *nav_page_; }
+	[[nodiscard]] auto pages() -> server_pages & { return *pages_page_; }
+	[[nodiscard]] auto photo() -> photo_editor & { return *photo_page_; }
+	[[nodiscard]] auto reconnection() -> reconnector & { return *reconnection_page_; }
+	[[nodiscard]] auto recycle() -> recycle_page & { return *recycle_page_; }
+	[[nodiscard]] auto reports() -> reports_page & { return *reports_page_; }
+	[[nodiscard]] auto results() -> results_view & { return *results_page_; }
+	[[nodiscard]] auto rights() -> rights_panel & { return *rights_page_; }
+
+	// ---- what they share
 	// How a tab's job runs (run()). A read runs alongside the other reads on
 	// the multiplexed connection; anything else (a write, a connect or
 	// reconnect, which replace the session) waits for the jobs before it to
@@ -128,6 +150,7 @@ class app
 	[[nodiscard]] auto operation() const noexcept -> int { return operation_serial_; }
 	void stop_operation() { operation_stop_.request_stop(); }
 	[[nodiscard]] auto tabs() const noexcept -> const std::vector<std::shared_ptr<tab>> & { return tabs_; }
+	void add_tab(std::shared_ptr<tab> t) { tabs_.push_back(std::move(t)); }
 	[[nodiscard]] auto active_index() const noexcept -> int { return active_; }
 	[[nodiscard]] auto profiles() noexcept -> std::vector<profile> & { return profiles_; }
 	[[nodiscard]] auto profiles_file() const noexcept -> const std::filesystem::path & { return profiles_file_; }
@@ -143,10 +166,6 @@ class app
 	void push_groups(const tab &t);
 	void set_status(tab &t, std::string text, bool error = false, std::string details = {});
 	void select(const std::shared_ptr<tab> &t, const std::string &dn);
-	[[nodiscard]] auto history() -> history_page & { return *history_page_; }
-	[[nodiscard]] auto recycle() -> recycle_page & { return *recycle_page_; }
-	[[nodiscard]] auto compare() -> compare_page & { return *compare_page_; }
-	[[nodiscard]] auto live() -> live_page & { return *live_page_; }
 	void push_status(const tab &t);
 	void push_scope(const tab &t);
 	// The groups view of the selected entry, when shown and not loaded yet.
@@ -154,13 +173,6 @@ class app
 	void fail(tab &t, const ldap::error &e);
 	void push_results(tab &t, const std::vector<search_hit> &hits, bool append);
 	void continue_reveal(const std::shared_ptr<tab> &t);
-	[[nodiscard]] auto bulk() -> bulk_editor & { return *bulk_page_; }
-	[[nodiscard]] auto membership() -> membership_editor & { return *membership_page_; }
-	[[nodiscard]] auto account() -> account_panel & { return *account_page_; }
-	[[nodiscard]] auto pages() -> server_pages & { return *pages_page_; }
-	[[nodiscard]] auto results() -> results_view & { return *results_page_; }
-	[[nodiscard]] auto reports() -> reports_page & { return *reports_page_; }
-	[[nodiscard]] auto filtering() -> tree_filtering & { return *filtering_page_; }
 	void set_page(int page);
 	void show(tab &t);
 	void show_browse(tab &t);
@@ -173,24 +185,13 @@ class app
 	// filled in with the connection's settings (a saved one's, as when opened).
 	void close_tab(std::size_t index, bool to_form = false);
 	void retire(const std::shared_ptr<tab> &t);
-	[[nodiscard]] auto ldif() -> ldif_dialogs & { return *ldif_page_; }
-	[[nodiscard]] auto files() -> file_paths & { return *files_page_; }
-	[[nodiscard]] auto photo() -> photo_editor & { return *photo_page_; }
-	[[nodiscard]] auto rights() -> rights_panel & { return *rights_page_; }
-	[[nodiscard]] auto nav() -> navigation & { return *nav_page_; }
-	[[nodiscard]] auto editor() -> entry_editor & { return *editor_page_; }
-	[[nodiscard]] auto reconnection() -> reconnector & { return *reconnection_page_; }
-	[[nodiscard]] auto connections() -> connection_manager & { return *connections_page_; }
 
   private:
-
-
 	void load_more(const std::shared_ptr<tab> &t, const std::string &dn);
 	// A link followed: `dn` shown at once, then found in the tree and scrolled to.
 	void follow_link(const std::shared_ptr<tab> &t, const std::string &dn);
 	// The tree scrolled to `dn`'s row when it is listed and out of sight.
 	void scroll_tree_to(tab &t, const std::string &dn);
-
 	void tree_key(const std::shared_ptr<tab> &t, std::string_view key);
 	void close_tab_now(const std::shared_ptr<tab> &t);
 
@@ -208,6 +209,7 @@ class app
 	std::stop_source operation_stop_{};// the latest operation's own; Cancel stops it alone
 	int operation_serial_ = 0;// the latest operation: an earlier one's done leaves the dialog alone
 	std::function<void()> closing_{};
+	// Ended before what they use above.
 	std::unique_ptr<history_page> history_page_;
 	std::unique_ptr<recycle_page> recycle_page_;
 	std::unique_ptr<compare_page> compare_page_;
