@@ -1,3 +1,4 @@
+#include "entries.hpp"
 #include "ldif.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,20 +12,6 @@
 using namespace browser;
 
 namespace {
-
-auto entry(std::string dn, std::initializer_list<std::pair<const char *, std::vector<std::string>>> attributes)
-  -> ldap::entry
-{
-	ldap::entry e;
-	e.dn = dn;
-	for (const auto &[name, values] : attributes) {
-		auto &a = e.attributes.emplace_back(ldap::attribute_description::unchecked(name), std::initializer_list<std::string_view>{});
-		for (const auto &v : values) {
-			a.values.emplace_back(std::string_view(v));
-		}
-	}
-	return e;
-}
 
 auto binary_bytes() -> std::string
 {
@@ -93,7 +80,7 @@ TEST_CASE("long lines fold at 76 columns and unfold back")
 TEST_CASE("entries round-trip through LDIF with UTF-8 and binary values")
 {
 	const std::vector<ldap::entry> entries{
-		entry("cn=Jürgen Müller,ou=people,dc=example,dc=org",
+		make_entry("cn=Jürgen Müller,ou=people,dc=example,dc=org",
 		  {
 			{ "objectClass", { "top", "inetOrgPerson" } },
 			{ "cn", { "Jürgen Müller" } },
@@ -101,7 +88,7 @@ TEST_CASE("entries round-trip through LDIF with UTF-8 and binary values")
 			{ "description", { "日本語のテキスト", std::string(200, 'z'), " spaced " } },
 			{ "jpegPhoto", { binary_bytes() } },
 		  }),
-		entry("cn=Zoë\\, the second,ou=people,dc=example,dc=org",
+		make_entry("cn=Zoë\\, the second,ou=people,dc=example,dc=org",
 		  { { "objectClass", { "person" } }, { "cn", { "Zoë, the second" } }, { "sn", { "Zoë" } } }),
 	};
 	const auto text = to_ldif(std::span<const ldap::entry>(entries));
@@ -256,9 +243,9 @@ TEST_CASE("base64 decodes what base64 encodes")
 TEST_CASE("CSV: a dn column, then each attribute; quoting and several values")
 {
 	const std::vector<ldap::entry> entries{
-		entry("cn=Jürgen Müller,dc=example,dc=org",
+		make_entry("cn=Jürgen Müller,dc=example,dc=org",
 		  { { "cn", { "Jürgen Müller" } }, { "mail", { "a@example.org", "b@example.org" } } }),
-		entry("cn=Zoë\\, the second,dc=example,dc=org",
+		make_entry("cn=Zoë\\, the second,dc=example,dc=org",
 		  { { "cn", { "Zoë, the \"second\"" } }, { "audio", { std::string("\x00\x01", 2) } } }),
 	};
 	const auto csv = to_csv(std::span<const ldap::entry>(entries));
@@ -285,7 +272,7 @@ TEST_CASE("record labels and summaries")
 TEST_CASE("CSV cells a spreadsheet would run as formulas are defused")
 {
 	const auto cell = [](const char *value) {
-		const std::vector<ldap::entry> entries{ entry("cn=a", { { "x", { value } } }) };
+		const std::vector<ldap::entry> entries{ make_entry("cn=a", { { "x", { value } } }) };
 		const std::vector<std::string> columns{ "x" };
 		auto csv = to_csv(entries, columns);
 		csv = csv.substr(csv.rfind("cn=a,") + 5);

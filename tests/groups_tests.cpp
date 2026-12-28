@@ -1,11 +1,10 @@
-#include "blocking_session.hpp"
 #include "groups.hpp"
+#include "server_support.hpp"
 #include "session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
-#include <cstdlib>
 #include <map>
 #include <unordered_map>
 
@@ -53,12 +52,6 @@ auto parents(std::vector<std::string> dns) -> task<ldap::result<std::vector<std:
 		}
 	}
 	co_return out;
-}
-
-auto env(const char *name) -> std::string
-{
-	const char *v = std::getenv(name);// NOLINT(concurrency-mt-unsafe): read-only
-	return v != nullptr ? v : "";
 }
 
 auto find_row(const group_listing &l, std::string_view dn) -> const group_row *
@@ -132,11 +125,7 @@ TEST_CASE("DN keys ignore case beyond ASCII and AVA order")
 
 TEST_CASE("session resolves the fixture's nested groups")
 {
-	connect_params p{ .host = env("BROWSER_TEST_HOST"), .port = env("BROWSER_TEST_PORT") };
-	if (p.host.empty()) {
-		SKIP("BROWSER_TEST_HOST not set: run under tests/run_test_server.sh");
-	}
-	auto s = blocking_session::open(p);
+	auto s = blocking_session::open(server());
 	REQUIRE(s);
 	const std::string groups = "ou=groups,dc=example,dc=org";
 

@@ -4,12 +4,12 @@
 // BROWSER_TEST_AD_HOST is set; the same variables as dirsync_server_tests.cpp
 // (BROWSER_TEST_AD_PORT, _BASE, _ADMIN, _ADMIN_PASSWORD). Binds with NTLM as
 // the domain admin; writes in OU=sandbox-ad-features under the base.
-#include "blocking_session.hpp"
 #include "bulk_edit.hpp"
 #include "edit.hpp"
 #include "model.hpp"
 #include "photo.hpp"
 #include "recycle_bin.hpp"
+#include "server_support.hpp"
 #include "session.hpp"
 #include "token_groups.hpp"
 
@@ -17,7 +17,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <cstdlib>
 #include <format>
 #include <string>
 #include <vector>
@@ -26,50 +25,13 @@ using namespace browser;
 
 namespace {
 
-auto env(const char *name) -> std::string
+auto domain_admin() -> blocking_session
 {
-	const char *v = std::getenv(name);// NOLINT(concurrency-mt-unsafe): read-only
-	return v != nullptr ? v : "";
-}
+	auto s = blocking_session::open(ad_as("BROWSER_TEST_AD_ADMIN", "BROWSER_TEST_AD_ADMIN_PASSWORD"));
 
-auto ad_base() -> std::string
-{
-	if (env("BROWSER_TEST_AD_HOST").empty()) {
-		SKIP("BROWSER_TEST_AD_HOST not set: no Active Directory to test against");
-	}
-	return env("BROWSER_TEST_AD_BASE");
-}
-
-auto admin() -> blocking_session
-{
-	(void)ad_base();
-	auto s = blocking_session::open({
-	  .host = env("BROWSER_TEST_AD_HOST"),
-	  .port = env("BROWSER_TEST_AD_PORT"),
-	  .auth = auth_method::ntlm,
-	  .username = env("BROWSER_TEST_AD_ADMIN"),
-	  .password = env("BROWSER_TEST_AD_ADMIN_PASSWORD"),
-	});
 	REQUIRE(s);
 	REQUIRE(s->active_directory());
 	return std::move(*s);
-}
-
-void clean(blocking_session &s, const std::string &base)
-{
-	if (auto all = s.subtree(base)) {
-		(void)s.remove(*all);
-	}
-}
-
-// A fresh OU for one test, emptied first.
-auto sandbox(blocking_session &s, std::string_view name) -> std::string
-{
-	const auto dn = std::format("OU={},{}", name, ad_base());
-	clean(s, dn);
-	REQUIRE(s.add(dn,
-	  add_attributes(template_classes(entry_template::unit), { { .name = "ou", .values = { std::string(name) } } })));
-	return dn;
 }
 
 // An enabled account with no password (PASSWD_NOTREQD | NORMAL_ACCOUNT).
@@ -118,8 +80,8 @@ auto first_value(const ldap::entry &e, std::string_view name) -> std::string
 
 TEST_CASE("AD: Member of by tokenGroups lists nested security groups, direct distribution groups", "[ad-server]")
 {
-	auto s = admin();
-	const auto base = sandbox(s, "sandbox-ad-features-tg");
+	auto s = domain_admin();
+	const auto base = fresh_unit(s, "sandbox-ad-features-tg", ad_base());
 	const auto user = add_user(s, "tg-user", base);
 	const auto g1 = add_group(s, "tg-g1", base);
 	const auto g2 = add_group(s, "tg-g2", base);
@@ -156,13 +118,13 @@ TEST_CASE("AD: Member of by tokenGroups lists nested security groups, direct dis
 	auto in_outside = s.run([&](session &x) { return x.nested_member(user, outside); });
 	REQUIRE(in_outside);
 	CHECK_FALSE(*in_outside);
-	clean(s, base);
+	remove_tree(s, base);
 }
 
 TEST_CASE("AD: a user deleted elsewhere is listed and restored to its OU", "[ad-server]")
 {
-	auto s = admin();
-	const auto base = sandbox(s, "sandbox-ad-features-rb");
+	auto s = domain_admin();
+	const auto base = fresh_unit(s, "sandbox-ad-features-rb", ad_base());
 	const auto user = add_user(s, "rb-user", base);
 	REQUIRE(s.remove({ user }).deleted == 1);
 	REQUIRE_FALSE(s.read(user));
@@ -189,13 +151,13 @@ TEST_CASE("AD: a user deleted elsewhere is listed and restored to its OU", "[ad-
 	auto after = s.run([](session &x) { return x.deleted_objects(); });
 	REQUIRE(after);
 	CHECK(std::ranges::none_of(after->items, [&it](const deleted_object &o) { return o.dn == it->dn; }));
-	clean(s, base);
+	remove_tree(s, base);
 }
 
 TEST_CASE("AD: bulk disable of several accounts, outcomes in order", "[ad-server]")
 {
-	auto s = admin();
-	const auto base = sandbox(s, "sandbox-ad-features-bulk");
+	auto s = domain_admin();
+	const auto base = fresh_unit(s, "sandbox-ad-features-bulk", ad_base());
 	std::vector<std::string> dns;
 	std::vector<bulk_target> targets;
 	for (int i = 0; i < 5; ++i) {
@@ -223,7 +185,7 @@ TEST_CASE("AD: bulk disable of several accounts, outcomes in order", "[ad-server
 	auto again = s.run([&](session &x) { return x.bulk_state(request, dns); });
 	REQUIRE(again);
 	CHECK(plan_bulk(request, targets, *again).changes() == 0);
-	clean(s, base);
+	remove_tree(s, base);
 }
 
 TEST_CASE("AD: a photo is written to thumbnailPhoto and read back", "[ad-server]")
@@ -232,8 +194,8 @@ TEST_CASE("AD: a photo is written to thumbnailPhoto and read back", "[ad-server]
 	if (!encoder) {
 		SKIP("no JPEG encoder on this platform");
 	}
-	auto s = admin();
-	const auto base = sandbox(s, "sandbox-ad-features-photo");
+	auto s = domain_admin();
+	const auto base = fresh_unit(s, "sandbox-ad-features-photo", ad_base());
 	const auto user = add_user(s, "photo-user", base);
 	// A 300x200 gradient.
 	constexpr std::uint32_t w = 300;
@@ -268,13 +230,13 @@ TEST_CASE("AD: a photo is written to thumbnailPhoto and read back", "[ad-server]
 	auto gone = s.read(user);
 	REQUIRE(gone);
 	CHECK(photo_value(gone->user).empty());
-	clean(s, base);
+	remove_tree(s, base);
 }
 
 TEST_CASE("AD: a guarded change without the Assertion control is refused once the value changed", "[ad-server]")
 {
-	auto s = admin();
-	const auto base = sandbox(s, "sandbox-ad-features-guard");
+	auto s = domain_admin();
+	const auto base = fresh_unit(s, "sandbox-ad-features-guard", ad_base());
 	const auto user = add_user(s, "guard-user", base);
 	// Read as 544; a stale guard (512) is refused as a failed assertion, and nothing changes.
 	auto stale = s.modify(user,
@@ -292,5 +254,5 @@ TEST_CASE("AD: a guarded change without the Assertion control is refused once th
 	read = s.read(user);
 	REQUIRE(read);
 	CHECK(first_value(read->user, "userAccountControl") == "546");
-	clean(s, base);
+	remove_tree(s, base);
 }

@@ -2,6 +2,7 @@
 // dITContentRules) and what "Add attribute" offers from schema, classes and
 // rights.
 #include "edit.hpp"
+#include "entries.hpp"
 #include "rights.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -54,24 +55,9 @@ auto ad_schema(bool with_rules = true) -> std::shared_ptr<const directory_schema
 	  ad_attribute_types, ad_object_classes, with_rules ? ad_content_rules : std::vector<std::pmr::string>{}));
 }
 
-auto entry(std::string_view dn, std::initializer_list<std::pair<std::string_view, std::vector<std::string_view>>> attrs)
-  -> ldap::entry
-{
-	ldap::entry e;
-	e.dn = dn;
-	for (const auto &[name, values] : attrs) {
-		auto &a = e.attributes.emplace_back();
-		a.type = ldap::attribute_description::unchecked(name);
-		for (const auto v : values) {
-			a.values.emplace_back(v);
-		}
-	}
-	return e;
-}
-
 auto ad_user() -> ldap::entry
 {
-	return entry("CN=Jane Doe,OU=Staff,DC=corp,DC=example,DC=com",
+	return make_entry("CN=Jane Doe,OU=Staff,DC=corp,DC=example,DC=com",
 	  { { "objectClass", { "top", "person", "organizationalPerson", "user" } },
 		{ "cn", { "Jane Doe" } },
 		{ "sAMAccountName", { "jdoe" } },
@@ -123,7 +109,7 @@ TEST_CASE("Add attribute on Active Directory: schema, classes and rights", "[rig
 	CHECK(e.syntax_hint("pwdLastSet") == "Large integer");
 
 	// allowedAttributesEffective known: only the writable ones.
-	e.set_rights(std::make_shared<entry_rights>(ad_rights(entry("CN=Jane Doe,OU=Staff,DC=corp,DC=example,DC=com",
+	e.set_rights(std::make_shared<entry_rights>(ad_rights(make_entry("CN=Jane Doe,OU=Staff,DC=corp,DC=example,DC=com",
 	  { { "allowedAttributesEffective",
 		  { "displayName", "Mail", "telephoneNumber", "description", "homePostalAddress" } },
 		{ "allowedAttributes", { "cn", "mail" } } }))));
@@ -143,11 +129,11 @@ TEST_CASE("Add attribute on Active Directory: schema, classes and rights", "[rig
 
 TEST_CASE("Add attribute without a schema: allowedAttributes, else the writable ones", "[rights][edit]")
 {
-	const auto r = ad_rights(entry("CN=Jane Doe,OU=Staff,DC=corp",
+	const auto r = ad_rights(make_entry("CN=Jane Doe,OU=Staff,DC=corp",
 	  { { "allowedAttributesEffective", { "mail", "displayName", "sn", "info" } },
 		{ "allowedAttributes", { "cn", "sn", "mail", "company", "objectClass", "displayName" } } }));
 	CHECK(r.class_allowed_known);
-	const auto user = entry("CN=Jane Doe,OU=Staff,DC=corp", { { "objectClass", { "top", "user" } }, { "cn", { "Jane Doe" } } });
+	const auto user = make_entry("CN=Jane Doe,OU=Staff,DC=corp", { { "objectClass", { "top", "user" } }, { "cn", { "Jane Doe" } } });
 	entry_edit e(user, nullptr);
 	e.set_rights(std::make_shared<entry_rights>(r));
 	// info is writable but no class allows it; company is allowed but not writable.
@@ -162,7 +148,7 @@ TEST_CASE("Add attribute without a schema: allowedAttributes, else the writable 
 
 	// A schema that knows none of the classes: the same fallback, and adding works.
 	entry_edit unknown(
-	  entry("CN=Jane Doe,OU=Staff,DC=corp", { { "objectClass", { "msExotic" } }, { "cn", { "Jane Doe" } } }), ad_schema());
+	  make_entry("CN=Jane Doe,OU=Staff,DC=corp", { { "objectClass", { "msExotic" } }, { "cn", { "Jane Doe" } } }), ad_schema());
 	unknown.set_rights(std::make_shared<entry_rights>(r));
 	CHECK(unknown.addable() == std::vector<std::string>{ "displayName", "mail", "sn" });
 	CHECK(unknown.add_value("sn", "Doe").empty());
@@ -186,7 +172,7 @@ TEST_CASE("Add attribute with an Active Directory sized schema", "[rights][edit]
 	const std::vector<std::pmr::string> classes{ "( 2.5.6.0 NAME 'top' ABSTRACT MUST objectClass )",
 		std::pmr::string(std::format("( 1.2.3.5 NAME 'big' SUP top STRUCTURAL MAY ( {} ) )", may)) };
 	const auto s = std::make_shared<const directory_schema>(ldap::server_schema::parse(types, classes));
-	entry_edit e(entry("CN=x,DC=corp", { { "objectClass", { "top", "big" } }, { "attribute0000", { "a" } } }), s);
+	entry_edit e(make_entry("CN=x,DC=corp", { { "objectClass", { "top", "big" } }, { "attribute0000", { "a" } } }), s);
 	CHECK(e.addable().size() == count - 1);
 	entry_rights r;
 	r.source = rights_source::active_directory;

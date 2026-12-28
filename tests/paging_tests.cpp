@@ -1,11 +1,10 @@
 // Paging through the generated container of tests/run_test_server.sh
 // (BROWSER_TEST_LARGE entries under BROWSER_TEST_LARGE_DN); skipped without it.
-#include "blocking_session.hpp"
+#include "server_support.hpp"
 #include "session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <cstdlib>
 #include <format>
 #include <optional>
 #include <set>
@@ -14,12 +13,6 @@
 using namespace browser;
 
 namespace {
-
-auto env(const char *name) -> std::string
-{
-	const char *v = std::getenv(name);// NOLINT(concurrency-mt-unsafe): read-only
-	return v != nullptr ? v : "";
-}
 
 struct large_fixture
 {
@@ -32,18 +25,14 @@ struct large_fixture
 auto large(std::size_t page) -> large_fixture
 {
 	large_fixture f{
-		.params = { .host = env("BROWSER_TEST_HOST"), .port = env("BROWSER_TEST_PORT") },
+		.params = admin(),
 		.dn = env("BROWSER_TEST_LARGE_DN"),
 	};
 	const auto n = env("BROWSER_TEST_LARGE");
 	f.count = n.empty() ? 0 : std::stoul(n);
-	if (f.params.host.empty() || f.dn.empty() || f.count <= 2 * page) {
+	if (f.dn.empty() || f.count <= 2 * page) {
 		SKIP("no large container: run under tests/run_test_server.sh with BROWSER_TEST_LARGE > " << 2 * page);
 	}
-	f.params.auth = auth_method::simple;
-	f.params.bind_dn = env("BROWSER_TEST_BIND_DN");
-	f.params.password = env("BROWSER_TEST_PASSWORD");
-	f.params.allow_cleartext_passwords = true;
 	return f;
 }
 

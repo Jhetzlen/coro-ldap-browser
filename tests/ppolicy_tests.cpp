@@ -2,14 +2,14 @@
 // and, against the slapd of tests/run_test_server.sh (its ppolicy overlay),
 // that what the browser says is what the server does.
 #include "ad_account.hpp"
-#include "blocking_session.hpp"
+#include "entries.hpp"
 #include "ppolicy.hpp"
+#include "server_support.hpp"
 #include "session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
-#include <cstdlib>
 #include <string>
 #include <thread>
 #include <vector>
@@ -23,17 +23,9 @@ const chrono::sys_seconds now_s = chrono::sys_days(chrono::year(2026) / 11 / 24)
 const auto now = chrono::system_clock::time_point(now_s);
 const date_formatter paris("Europe/Paris", "fr_FR.UTF-8");
 
-auto entry(std::initializer_list<std::pair<std::string_view, std::vector<std::string>>> attributes) -> ldap::entry
+auto entry(entry_attributes attributes) -> ldap::entry
 {
-	ldap::entry e;
-	e.dn = "uid=jdoe,ou=people,dc=example,dc=org";
-	for (const auto &[name, values] : attributes) {
-		auto &a = e.attributes.emplace_back(ldap::attribute_description::unchecked(name), std::initializer_list<std::string_view>{});
-		for (const auto &v : values) {
-			a.values.emplace_back(v);
-		}
-	}
-	return e;
+	return make_entry("uid=jdoe,ou=people,dc=example,dc=org", attributes);
 }
 
 auto texts(const account_state &s) -> std::vector<std::string>
@@ -192,7 +184,7 @@ TEST_CASE("ppolicy: the changes, and refusals in words")
 
 TEST_CASE("AD LDS: one attribute per flag")
 {
-	const auto user = [](std::initializer_list<std::pair<std::string_view, std::vector<std::string>>> more) {
+	const auto user = [](entry_attributes more) {
 		auto e = entry(more);
 		e.attributes.emplace_back(
 		  ldap::attribute_description::unchecked("objectClass"), std::initializer_list<std::string_view>{ "top", "user" });
@@ -221,32 +213,9 @@ TEST_CASE("AD LDS: one attribute per flag")
 
 // ---- against slapd
 
-namespace {
-
-auto env(const char *name) -> std::string
-{
-	const char *v = std::getenv(name);// NOLINT(concurrency-mt-unsafe): read-only
-	return v != nullptr ? v : "";
-}
-
-auto login(std::string dn, std::string password) -> connect_params
-{
-	return { .host = env("BROWSER_TEST_HOST"),
-		.port = env("BROWSER_TEST_PORT"),
-		.auth = auth_method::simple,
-		.bind_dn = std::move(dn),
-		.password = std::move(password),
-		.allow_cleartext_passwords = true };
-}
-
-}// namespace
-
 TEST_CASE("ppolicy on slapd: the state said is what the server does")
 {
-	if (env("BROWSER_TEST_HOST").empty()) {
-		SKIP("BROWSER_TEST_HOST not set: run under tests/run_test_server.sh");
-	}
-	auto s = blocking_session::open(login(env("BROWSER_TEST_BIND_DN"), env("BROWSER_TEST_PASSWORD")));
+	auto s = blocking_session::open(admin());
 	REQUIRE(s);
 	if (s->run([](session &x) -> task<bool> { co_return x.accounts() == account_kind::ppolicy; }) == false) {
 		SKIP("this slapd has no ppolicy overlay");
@@ -256,11 +225,6 @@ TEST_CASE("ppolicy on slapd: the state said is what the server does")
 	const std::string policy = "cn=default," + base;
 	const std::string user = "uid=mallory," + base;
 	const std::string password = "correct horse";
-	const auto clean = [&] {
-		if (auto all = s->subtree(base)) {
-			(void)s->remove(*all);
-		}
-	};
 	const auto read = [&] {
 		auto r = s->run([&](session &x) { return x.read_account(user); });
 		REQUIRE(r);
@@ -276,13 +240,13 @@ TEST_CASE("ppolicy on slapd: the state said is what the server does")
 			FAIL(done.error().message());
 		}
 	};
-	const auto logs_in = [&](const std::string &with) { return blocking_session::open(login(user, with)).has_value(); };
+	const auto logs_in = [&](const std::string &with) { return blocking_session::open(as(user, with)).has_value(); };
 	const auto set_policy = [&](std::string_view attribute, std::string_view value) {
 		const auto done = s->modify(policy, { ldap::mod::replace(attribute, { value }) }, {});
 		REQUIRE(done);
 	};
 
-	clean();
+	remove_tree(*s, base);
 	REQUIRE(s->add(base, { { "objectClass", { "organizationalUnit" } }, { "ou", { "ppolicy" } } }));
 	REQUIRE(s->add(policy,
 	  { { "objectClass", { "device", "pwdPolicy" } },
@@ -369,7 +333,7 @@ TEST_CASE("ppolicy on slapd: the state said is what the server does")
 	REQUIRE(s->modify(user, { ldap::mod::replace("pwdPolicySubentry", { std::string_view(own) }) }, {}));
 	CHECK(state_now().never_expires);
 	CHECK(logs_in(password));
-	clean();
+	remove_tree(*s, base);
 }
 
 TEST_CASE("an account naming a policy that cannot be read is told apart from a server without one")

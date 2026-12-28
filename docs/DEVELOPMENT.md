@@ -194,7 +194,7 @@ the real keyring.
   `ui/widgets.slint`: buttons, fields, segmented control, avatar, banner...
 - `ui/icons/` (Lucide, ISC) and `ui/fonts/` (Inter and JetBrains Mono, SIL OFL 1.1),
   each with its licence file
-- `tests/`: Catch2 tests, and `run_test_server.sh` for a throwaway slapd; `fake_ranged_ad.py`, a fake Active Directory with a group of 3200 members for `ranged_server_tests.cpp` (`python tests/fake_ranged_ad.py 3899`, then `BROWSER_TEST_RANGED_HOST=127.0.0.1 BROWSER_TEST_RANGED_PORT=3899 browser_tests "[ranged-server]"`)
+- `tests/`: Catch2 tests (`server_support.hpp` and `entries.hpp`: what they share), and `run_test_server.sh` for a throwaway slapd; `fake_ranged_ad.py`, a fake Active Directory with a group of 3200 members for `ranged_server_tests.cpp` (`python tests/fake_ranged_ad.py 3899`, then `BROWSER_TEST_RANGED_HOST=127.0.0.1 BROWSER_TEST_RANGED_PORT=3899 browser_tests "[ranged-server]"`)
 
 The Slint event loop owns the main thread. Every LDAP call of every tab is a
 coroutine on coro-ldap's async client, all on one io_context run by one I/O

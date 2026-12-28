@@ -1,8 +1,8 @@
 // Against the slapd of tests/run_test_server.sh; skipped without it.
-#include "blocking_session.hpp"
 #include "dump.hpp"
-#include "session.hpp"
 #include "runtime.hpp"
+#include "server_support.hpp"
+#include "session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -18,7 +18,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdlib>
 #include <future>
 #include <sstream>
 #include <string>
@@ -27,37 +26,11 @@ using namespace browser;
 
 namespace {
 
-auto env(const char *name) -> std::string
-{
-	const char *v = std::getenv(name);// NOLINT(concurrency-mt-unsafe): read-only
-	return v != nullptr ? v : "";
-}
-
-// Anonymous on plain ldap://.
-auto server() -> connect_params
-{
-	connect_params p{ .host = env("BROWSER_TEST_HOST"), .port = env("BROWSER_TEST_PORT") };
-	if (p.host.empty()) {
-		SKIP("BROWSER_TEST_HOST not set: run under tests/run_test_server.sh");
-	}
-	return p;
-}
-
 // Entries in the generated BROWSER_TEST_LARGE_DN container, 0 without it.
 auto large_count() -> std::size_t
 {
 	const auto n = env("BROWSER_TEST_LARGE");
 	return n.empty() ? 0 : static_cast<std::size_t>(std::stoul(n));
-}
-
-auto admin() -> connect_params
-{
-	auto p = server();
-	p.auth = auth_method::simple;
-	p.bind_dn = env("BROWSER_TEST_BIND_DN");
-	p.password = env("BROWSER_TEST_PASSWORD");
-	p.allow_cleartext_passwords = true;
-	return p;
 }
 
 auto tls(transport t) -> connect_params
