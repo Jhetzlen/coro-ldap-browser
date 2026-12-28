@@ -626,6 +626,98 @@ namespace {
 			steps.emplace_back([browser] { browser().invoke_open_dialog("delete", ""); });
 			steps.emplace_back([browser] { browser().set_delete_confirmed_subtree(true); });
 		}
+		if (o.scene == "schema" || o.scene == "server" || o.scene == "deleted") {
+			// The page; "schema": filtered by --search, its first item open.
+			steps.emplace_back([&a, browser, &o] {
+				browser().set_view(o.scene == "schema" ? 1 : o.scene == "server" ? 2 : 5);
+				browser().invoke_view_changed();
+				if (o.scene == "deleted") {
+					a.window()->global<RecycleBin>().invoke_opened();
+				}
+			});
+			if (o.scene == "schema") {
+				steps.emplace_back([browser, &o] {
+					browser().set_schema_filter(slint::SharedString(o.search));
+					browser().invoke_schema_filter_changed();
+					browser().invoke_schema_open(0, slint::SharedString(o.search));
+				});
+			}
+		}
+		if (o.scene == "export" || o.scene == "import" || o.scene == "import-done") {
+			// --select's subtree to the LDIF file --search, or that file's preview; "-done": then imported.
+			steps.emplace_back([browser, &o] {
+				browser().invoke_open_dialog(o.scene == "export" ? "export" : "import", "");
+				if (o.scene == "export") {
+					browser().set_export_scope(1);
+					browser().set_export_path(slint::SharedString(o.search));
+					browser().invoke_run_export();
+				} else {
+					browser().set_import_path(slint::SharedString(o.search));
+					browser().invoke_import_path_changed();
+					browser().invoke_import_read();
+				}
+			});
+			if (o.scene == "import-done") {
+				steps.emplace_back([browser] { browser().invoke_import_run(false); });
+			}
+		}
+		if (o.scene == "live" || o.scene == "live-deleted") {
+			// The feed started, --select edited then --search deleted: the timeline, or the deleted entry.
+			steps.emplace_back([browser] {
+				browser().set_left_tab(2);
+				browser().invoke_live_start();
+			});
+			steps.emplace_back([] { scene_sleep(std::chrono::seconds(2)); });
+			steps.emplace_back([browser] { browser().invoke_edit_toggled(); });
+			steps.emplace_back([browser] {
+				browser().invoke_value_edited("title", 0, "Lead Directory Engineer");
+				browser().invoke_apply();
+			});
+			steps.emplace_back([browser, &o] { browser().invoke_open_dialog("delete", slint::SharedString(o.search)); });
+			steps.emplace_back([browser] {
+				browser().set_delete_confirmed_subtree(true);
+				browser().invoke_delete_entry();
+			});
+			steps.emplace_back([] { scene_sleep(std::chrono::seconds(2)); });
+			steps.emplace_back([browser, &o] {
+				const auto rows = browser().get_live_events();
+				std::cerr << "live rows: " << rows->row_count() << '\n';
+				if (o.scene == "live-deleted" && rows->row_count() > 0) {
+					browser().invoke_live_open(rows->row_data(0)->serial);
+				}
+			});
+		}
+		if (o.scene == "bulk-review" || o.scene == "bulk-done") {
+			// The results of a search for --search all given one description; "-done": then sent.
+			const auto bulk = [&a]() -> const BulkEdit & { return a.window()->global<BulkEdit>(); };
+			steps.emplace_back([&a, &o] {
+				a.set_search_text(o.search);
+				a.search();
+			});
+			steps.emplace_back([bulk] { bulk().invoke_opened(); });
+			steps.emplace_back([bulk] {
+				bulk().set_op(0);
+				bulk().set_attribute("description");
+				bulk().set_value("Moved to the Lyon office");
+				bulk().invoke_review();
+			});
+			if (o.scene == "bulk-done") {
+				steps.emplace_back([bulk] { bulk().invoke_apply(); });
+			}
+		}
+		if (o.scene == "photo" || o.scene == "rename" || o.scene == "move" || o.scene == "password") {
+			// --select's dialog; "photo": with the file --search used.
+			steps.emplace_back([browser, &o] {
+				if (o.scene == "photo") {
+					browser().invoke_edit_toggled();
+					browser().invoke_photo_pick();
+					browser().set_file_path(slint::SharedString(o.search));
+					browser().invoke_photo_chosen();
+				} else {
+					browser().invoke_open_dialog(slint::SharedString(o.scene), "");
+				}
+			});
+		}
 		const bool add_to_group = o.scene == "add-to-group" || o.scene == "add-to-group-done";
 		if (add_to_group || o.scene == "remove-member" || o.scene == "remove-member-done") {
 			// --select in edit mode, its Members / Member of view; add-to-group: the
