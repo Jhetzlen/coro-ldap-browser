@@ -432,7 +432,8 @@ struct session::undo_step
 	// Without its password when the server refuses the hash.
 	[[nodiscard]] auto create_again(const std::string &dn, const std::vector<edit_attribute> &attributes)
 	  -> task<ldap::result<void>>;
-	[[nodiscard]] auto rejoin_groups() -> task<void>;
+	// Only the entries in `present` (by dn_key(), as deleted); a note for each other one.
+	[[nodiscard]] auto rejoin_groups(const std::unordered_set<std::string> &present) -> task<void>;
 };
 
 auto session::undo_step::undo_modify() -> task<outcome>
@@ -524,19 +525,23 @@ auto session::undo_step::undo_remove() -> task<outcome>
 	// Parents first, the reverse of the delete.
 	std::string failed;
 	std::size_t failures = 0;
+	std::unordered_set<std::string> present;
 	for (auto it = r.entries.rbegin(); it != r.entries.rend(); ++it) {
 		const auto dn = current(it->dn);
 		const auto done = co_await create_again(dn, it->attributes);
 		if (done) {
 			report.touched.push_back(dn);
-		} else if (done.error().code != ldap::errc::entry_already_exists) {
+		}
+		if (done || done.error().code == ldap::errc::entry_already_exists) {
+			present.insert(dn_key(it->dn));
+		} else {
 			++failures;
 			if (failed.empty()) {
 				failed = std::format("{} was not created again: {}", rdn_label(dn), why(done.error()));
 			}
 		}
 	}
-	co_await rejoin_groups();
+	co_await rejoin_groups(present);
 	if (failures > 0) {
 		co_return std::unexpected(failures == 1 ? failed : std::format("{} (and {} more)", failed, failures - 1));
 	}
@@ -561,10 +566,15 @@ auto session::undo_step::create_again(const std::string &dn, const std::vector<e
 	co_return done;
 }
 
-auto session::undo_step::rejoin_groups() -> task<void>
+auto session::undo_step::rejoin_groups(const std::unordered_set<std::string> &present) -> task<void>
 {
 	for (const auto &m : r.memberships) {
 		const auto group = current(m.group);
+		if (!present.contains(dn_key(m.value))) {
+			report.notes.push_back(std::format(
+			  "{} was not added back to {}: the entry was not created again", rdn_label(m.value), rdn_label(group)));
+			continue;
+		}
 		std::vector<ldap::modify_change> change{ ldap::mod::add(
 		  m.attribute, std::vector<std::string>{ current(m.value) }) };
 		auto done = co_await s.modify(group, std::move(change), std::nullopt);

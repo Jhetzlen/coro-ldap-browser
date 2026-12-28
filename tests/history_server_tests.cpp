@@ -132,6 +132,57 @@ TEST_CASE("undo a delete: the subtree, its password and its groups come back")
 	CHECK_FALSE(blocking_session::open(as(dn, "secret-bob")));
 }
 
+TEST_CASE("undo a delete: only entries that exist again rejoin their groups")
+{
+	auto s = blocking_session::open(admin());
+	REQUIRE(s);
+	sandbox box(*s, "history-rejoin");
+	const auto keeper = box.person("Keeper");
+	const auto unit = child_dn("ou", "team", box.dn());
+	const auto unit_attributes =
+	  add_attributes(template_classes(entry_template::unit), { { .name = "ou", .values = { "team" } } });
+	REQUIRE(s->add(unit, unit_attributes));
+	const auto ann = box.person("Ann");
+	const auto bob = add_person(*s, "Bob", unit);
+	const auto group = child_dn("cn", "staff", box.dn());
+	REQUIRE(s->add(group,
+	  { { .name = "objectClass", .values = { "groupOfNames" } },
+		{ .name = "cn", .values = { "staff" } },
+		{ .name = "member", .values = { keeper, ann, bob } } }));
+
+	auto log = std::make_shared<change_log>(std::filesystem::path());
+	s->record_in(log);
+	REQUIRE(s->remove({ ann, bob }).deleted == 2);
+	const auto id = newest(*log).at(0);
+	REQUIRE(log->find(id)->memberships.size() == 2);
+
+	// Ann is created again by someone else, Bob's parent is gone.
+	auto other = blocking_session::open(admin());
+	REQUIRE(other);
+	REQUIRE(other->modify(group, { ldap::mod::remove("member", strings{ ann, bob }) }, std::nullopt));
+	REQUIRE(other->remove({ unit }).deleted == 1);
+	(void)add_person(*other, "Ann", box.dn());
+
+	auto r = s->undo({ id });
+	CHECK(r.undone == 0);
+	CHECK(r.failures.size() == 1);
+	REQUIRE(r.notes.size() == 1);
+	CHECK(r.notes[0].find("Bob was not added back to") != std::string::npos);
+	auto members = values(*s, group, "member");
+	CHECK(members.size() == 2);
+	CHECK(std::ranges::any_of(members, [&ann](const auto &m) { return same_dn(m, ann); }));
+	CHECK(std::ranges::none_of(members, [&bob](const auto &m) { return same_dn(m, bob); }));
+
+	REQUIRE(other->add(unit, unit_attributes));
+	r = s->undo({ id });
+	CHECK(r.undone == 1);
+	CHECK(r.notes.empty());
+	CHECK(s->read(bob));
+	members = values(*s, group, "member");
+	CHECK(members.size() == 3);
+	CHECK(std::ranges::any_of(members, [&bob](const auto &m) { return same_dn(m, bob); }));
+}
+
 TEST_CASE("undo renames, moves and creations")
 {
 	auto s = blocking_session::open(admin());
