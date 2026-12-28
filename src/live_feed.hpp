@@ -7,6 +7,9 @@
 #include "connect_params.hpp"
 #include "live.hpp"
 
+#include "jhetz/ldap/error.hpp"
+#include "jhetz/ldap/operations.hpp"
+
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -49,6 +52,27 @@ struct feed_resume
 	sync_tracker sync{};
 	dirsync_tracker dirsync{};
 };
+
+// With object security, DirSync does not return deleted objects: the base is
+// listed to find them, up to this many tracked objects.
+inline constexpr std::size_t max_listed = 1000;
+
+enum class deletion_check : std::uint8_t {
+	done,
+	too_many,// more than max_listed objects tracked: not listed
+	failed,// the listing failed or is incomplete
+};
+
+// Takes what is missing from `listed` out of `t`, as deleted events; only a
+// complete listing shows what is missing.
+[[nodiscard]] auto take_deletions(dirsync_tracker &t,
+  const ldap::result<ldap::search_result> &listed,
+  std::vector<live_event> &events) -> deletion_check;
+
+// The live status of a DirSync feed: what it watches, what it cannot see and,
+// when `polled`, that it only polls on the timer.
+[[nodiscard]] auto dirsync_message(std::size_t objects, bool object_security, deletion_check deletions, bool polled)
+  -> std::string;
 
 // The feed's connect timeout, so that stopping never waits long.
 inline constexpr std::chrono::seconds feed_connect_timeout{ 10 };

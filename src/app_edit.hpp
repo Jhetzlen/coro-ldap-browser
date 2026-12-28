@@ -51,7 +51,7 @@ class entry_editor : public app_page
 	void build_new_entry(const tab &t, bool reset);
 	void create_entry(const std::shared_ptr<tab> &t);
 	void rename_entry(const std::shared_ptr<tab> &t, bool move);
-	void delete_entry(const std::shared_ptr<tab> &t);
+	void delete_entry();
 	void set_password(const std::shared_ptr<tab> &t);
 	void preview_file();
 	void use_file(const std::shared_ptr<tab> &t);
@@ -69,7 +69,10 @@ class entry_editor : public app_page
 	std::vector<std::string> new_rdn_choices_{};
 	std::string file_attribute_{};
 	int file_index_ = -1;
+	// The "delete" dialog: the entries counted, and the tab they are on.
 	std::vector<std::string> delete_list_{};
+	std::weak_ptr<tab> delete_tab_{};
+	int delete_generation_ = 0;// one per dialog opened: older answers are dropped
 	// The "unsaved" dialog: whose edits, and what to do once they are settled.
 	std::weak_ptr<tab> guarded_{};
 	std::function<void(const std::shared_ptr<tab> &)> after_guard_{};

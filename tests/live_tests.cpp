@@ -1,6 +1,7 @@
 // The live feed's pure logic: diffs, the syncrepl and DirSync trackers, the
 // timeline filter and the JSON export.
 #include "live.hpp"
+#include "live_feed.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -247,6 +248,50 @@ TEST_CASE("dirsync_tracker: a watched base under the naming context, and deletio
 	REQUIRE(gone.size() == 2);
 	CHECK(std::ranges::all_of(gone, [](const live_event &e) { return e.kind == change_kind::deleted && e.snapshot; }));
 	CHECK(t.size() == 0);
+}
+
+TEST_CASE("DirSync deletions: only a complete listing reports them")
+{
+	dirsync_tracker t;
+	const auto ana = ad_object("CN=Ana,DC=ad,DC=example", 'a', { { "cn", { "Ana" } } });
+	CHECK_FALSE(t.apply(ana));
+	CHECK_FALSE(t.apply(ad_object("CN=Bo,DC=ad,DC=example", 'b', { { "cn", { "Bo" } } })));
+	t.finish_poll("cookie-1", false);
+
+	std::vector<live_event> events;
+	ldap::search_result listed;
+	listed.entries.push_back(ana);
+	for (const auto limit :
+	  { ldap::errc::size_limit_exceeded, ldap::errc::time_limit_exceeded, ldap::errc::admin_limit_exceeded }) {
+		listed.result_code = static_cast<std::int32_t>(limit);
+		CHECK(take_deletions(t, listed, events) == deletion_check::failed);
+	}
+	listed.result_code = 0;
+	listed.references.emplace_back("ldap://other.example/DC=other,DC=example");
+	CHECK(take_deletions(t, listed, events) == deletion_check::failed);
+	CHECK(take_deletions(t, ldap::fail(ldap::errc::busy, "search"), events) == deletion_check::failed);
+	CHECK(events.empty());
+	CHECK(t.size() == 2);
+
+	listed.references.clear();
+	CHECK(take_deletions(t, listed, events) == deletion_check::done);
+	REQUIRE(events.size() == 1);
+	CHECK(events.front().kind == change_kind::deleted);
+	CHECK(events.front().dn == "CN=Bo,DC=ad,DC=example");
+	CHECK(t.size() == 1);
+}
+
+TEST_CASE("DirSync's live status says what the feed cannot see")
+{
+	CHECK(dirsync_message(3, false, deletion_check::done, false) == "Watching 3 objects");
+	CHECK(dirsync_message(3, false, deletion_check::done, true) == "Watching 3 objects, polled every 30 s");
+	CHECK(dirsync_message(3, true, deletion_check::done, true)
+		  == "Watching 3 objects, only what this account may read, polled every 30 s");
+	CHECK(dirsync_message(1001, true, deletion_check::too_many, true)
+		  == "Watching 1001 objects, only what this account may read; deletions are not reported above 1000 objects, "
+			 "polled every 30 s");
+	CHECK(dirsync_message(3, true, deletion_check::failed, true)
+		  == "Watching 3 objects, only what this account may read; deletions could not be checked, polled every 30 s");
 }
 
 TEST_CASE("DirSync's missing right, retries and backoff")

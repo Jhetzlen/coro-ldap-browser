@@ -315,7 +315,7 @@ void entry_editor::connect_dialogs()
 	});
 	b.on_rename_entry(with_active([this](const auto &t) { rename_entry(t, false); }));
 	b.on_move_entry(with_active([this](const auto &t) { rename_entry(t, true); }));
-	b.on_delete_entry(with_active([this](const auto &t) { delete_entry(t); }));
+	b.on_delete_entry([this] { delete_entry(); });
 	b.on_set_password(with_active([this](const auto &t) { set_password(t); }));
 }
 
@@ -722,10 +722,15 @@ void entry_editor::open_delete(const std::shared_ptr<tab> &t, const std::string 
 	b.set_delete_confirmed_subtree(false);
 	b.set_delete_result("");
 	delete_list_.clear();
+	delete_tab_ = t;
 	run(
 	  t,
 	  [dn](std::unique_ptr<session> &s) { return s->subtree(dn); },
-	  [this](const std::shared_ptr<tab> &, ldap::result<std::vector<std::string>> all) {
+	  [this, generation = ++delete_generation_](
+		const std::shared_ptr<tab> &, ldap::result<std::vector<std::string>> all) {
+		  if (generation != delete_generation_ || ui_->global<Browser>().get_dialog() != "delete") {
+			  return;
+		  }
 		  if (!all) {
 			  dialog_failed(all.error());
 			  return;
@@ -1024,9 +1029,14 @@ void entry_editor::rename_entry(const std::shared_ptr<tab> &t, bool move)
 	  });
 }
 
-void entry_editor::delete_entry(const std::shared_ptr<tab> &t)
+void entry_editor::delete_entry()
 {
 	const auto &b = ui_->global<Browser>();
+	const auto t = delete_tab_.lock();
+	if (!t) {
+		close_dialog();
+		return;
+	}
 	if (delete_list_.empty()) {
 		return;
 	}
