@@ -199,7 +199,7 @@ void recycle_page::push_restore(const tab &t)
 void recycle_page::restore(const std::shared_ptr<tab> &t)
 {
 	auto &v = t->recycle;
-	if (!v.restoring) {
+	if (!v.restoring || ui_->global<Browser>().get_dialog_busy()) {
 		return;
 	}
 	const deleted_object o = *v.restoring;
@@ -240,31 +240,41 @@ void recycle_page::restore(const std::shared_ptr<tab> &t)
 		  }
 		  co_return out;
 	  },
-	  [this, deleted = o.dn, name = o.name, dn = *target, parent](const std::shared_ptr<tab> &t, restored r) {
+	  [this, deleted = o.dn, name = o.name, dn = *target, parent, ticket = app_.editor().dialog_ticket()](
+		const std::shared_ptr<tab> &t, restored r) {
 		  if (!r.undeleted) {
-			  app_.editor().dialog_failed(r.undeleted.error());
+			  app_.editor().operation_failed(ticket, *t, std::format("{} was not restored", name), r.undeleted.error());
 			  return;
 		  }
+		  const bool open = app_.editor().still_open(ticket);
 		  auto &v = t->recycle;
 		  std::erase_if(v.items, [&deleted](const deleted_object &x) { return x.dn == deleted; });
-		  v.selected.clear();
-		  v.restoring.reset();
+		  if (v.selected == deleted) {
+			  v.selected.clear();
+		  }
+		  if (v.restoring && v.restoring->dn == deleted) {
+			  v.restoring.reset();
+		  }
 		  push(*t);
 		  const auto &b = ui_->global<Browser>();
-		  if (!r.regroup.failures.empty()) {
-			  b.set_dialog_busy(false);
-			  std::string text = std::format("Restored, but not re-added to {} group(s):", r.regroup.failures.size());
-			  for (const auto &f : r.regroup.failures) {
-				  text += "\n" + f;
-			  }
-			  b.set_dialog_error(slint::SharedString(text));
-		  } else {
-			  app_.editor().close_dialog();
-		  }
 		  const std::string done =
 			r.regroup.added > 0
 			  ? std::format("Restored {} to {} and re-added it to {} groups", name, parent, r.regroup.added)
 			  : std::format("Restored {} to {}", name, parent);
+		  if (!r.regroup.failures.empty()) {
+			  std::string text = std::format("Restored, but not re-added to {} group(s):", r.regroup.failures.size());
+			  for (const auto &f : r.regroup.failures) {
+				  text += "\n" + f;
+			  }
+			  if (open) {
+				  b.set_dialog_busy(false);
+				  b.set_dialog_error(slint::SharedString(text));
+			  } else {
+				  set_status(*t, std::format("{}: {}", name, text), true);
+			  }
+		  } else if (open) {
+			  app_.editor().close_dialog();
+		  }
 		  b.set_toast(slint::SharedString(std::format("Restored {}", name)));
 		  set_status(*t, done);
 		  if (unsaved(*t)) {

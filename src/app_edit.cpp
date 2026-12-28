@@ -275,9 +275,6 @@ void entry_editor::connect_guard()
 		ui_->global<Browser>().set_dialog_busy(true);
 		ui_->global<Browser>().set_dialog_error("");
 		apply(t, [this, weak = guarded_, then = after_guard_] {
-			if (ui_->global<Browser>().get_dialog() != "unsaved") {
-				return;
-			}
 			close_dialog();
 			if (const auto t = weak.lock()) {
 				then(t);
@@ -457,10 +454,12 @@ void entry_editor::leave_entry(const std::shared_ptr<tab> &t, std::function<void
 		return;
 	}
 	const auto &b = ui_->global<Browser>();
+	++dialog_ticket_;
 	guarded_ = t;
 	after_guard_ = std::move(proceed);
 	b.set_dialog_error("");
 	b.set_dialog_busy(false);
+	b.set_dialog_stopping(false);
 	b.set_target_dn(slint::SharedString(t->edit->dn()));
 	b.set_target_label(slint::SharedString(rdn_label(t->edit->dn())));
 	b.set_dialog("unsaved");
@@ -512,13 +511,24 @@ void entry_editor::apply(const std::shared_ptr<tab> &t, std::function<void()> th
 	  t,
 	  [dn = t->edit->dn(), changes = std::move(changes), guard = change_guard(t->current)](
 		std::unique_ptr<session> &s) { return s->modify(dn, changes, guard); },
-	  [this, dn = t->edit->dn(), then = std::move(then)](const std::shared_ptr<tab> &t, ldap::result<void> done) {
+	  [this, dn = t->edit->dn(), then = std::move(then), ticket = dialog_ticket_](
+		const std::shared_ptr<tab> &t, ldap::result<void> done) {
+		  const bool asked = then && still_open(ticket);
 		  t->applying = false;
+		  if (!done && !(t->edit && same_dn(t->edit->dn(), dn))) {
+			  auto why = explain(done.error(), ad_family(t->server_type));
+			  if (asked) {
+				  dialog_failed(done.error());
+			  }
+			  set_status(*t, std::format("{} was not saved: {}", rdn_label(dn), why.summary), true, std::move(why.details));
+			  push(*t);
+			  return;
+		  }
 		  if (!done) {
 			  t->conflict = done.error().code == ldap::errc::assertion_failed;
 			  t->edit_error = t->conflict ? std::string() : explain(done.error(), ad_family(t->server_type)).summary;
 			  push(*t);
-			  if (then) {
+			  if (asked) {
 				  const auto &b = ui_->global<Browser>();
 				  b.set_dialog_busy(false);
 				  b.set_dialog_error(slint::SharedString(
@@ -534,7 +544,7 @@ void entry_editor::apply(const std::shared_ptr<tab> &t, std::function<void()> th
 		  if (same_dn(t->selected, dn)) {
 			  t->editing = false;// saved: back to reading
 			  t->edit.reset();
-		  } else if (t->edit) {
+		  } else if (t->edit && same_dn(t->edit->dn(), dn)) {
 			  t->edit->committed();
 		  }
 		  set_status(*t, "Changes saved");
@@ -545,7 +555,7 @@ void entry_editor::apply(const std::shared_ptr<tab> &t, std::function<void()> th
 		  if (same_dn(t->selected, dn)) {
 			  select(t, t->selected);
 		  }
-		  if (then) {
+		  if (asked) {
 			  then();
 		  }
 	  });
@@ -726,9 +736,8 @@ void entry_editor::open_delete(const std::shared_ptr<tab> &t, const std::string 
 	run(
 	  t,
 	  [dn](std::unique_ptr<session> &s) { return s->subtree(dn); },
-	  [this, generation = ++delete_generation_](
-		const std::shared_ptr<tab> &, ldap::result<std::vector<std::string>> all) {
-		  if (generation != delete_generation_ || ui_->global<Browser>().get_dialog() != "delete") {
+	  [this, ticket = dialog_ticket_](const std::shared_ptr<tab> &, ldap::result<std::vector<std::string>> all) {
+		  if (!still_open(ticket)) {
 			  return;
 		  }
 		  if (!all) {
@@ -789,12 +798,14 @@ void entry_editor::open_import()
 void entry_editor::close_dialog()
 {
 	const auto &b = ui_->global<Browser>();
+	++dialog_ticket_;
 	guarded_.reset();
 	after_guard_ = {};
 	app_.files().forget_replace();
 	b.set_dialog("");
 	b.set_new_password("");
 	b.set_confirm_password("");
+	b.set_generated_password("");
 	b.set_dialog_busy(false);
 	b.set_dialog_stopping(false);
 	app_.account().clear_dialog();
@@ -807,6 +818,16 @@ void entry_editor::dialog_failed(const ldap::error &e)
 	const auto t = active();
 	const auto why = explain(e, t && ad_family(t->server_type));
 	b.set_dialog_error(slint::SharedString(why.summary));
+}
+
+void entry_editor::operation_failed(int ticket, tab &t, std::string_view what, const ldap::error &e)
+{
+	if (still_open(ticket) && !std::string_view(ui_->global<Browser>().get_dialog()).empty()) {
+		dialog_failed(e);
+		return;
+	}
+	auto why = explain(e, ad_family(t.server_type));
+	set_status(t, std::format("{}: {}", what, why.summary), true, std::move(why.details));
 }
 
 void entry_editor::push_classes(const tab &t)
@@ -957,6 +978,9 @@ void entry_editor::build_new_entry(const tab &t, bool reset)
 void entry_editor::create_entry(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
+	if (b.get_dialog_busy()) {
+		return;
+	}
 	const std::string dn = to_string(b.get_new_dn());
 	std::string missing;
 	for (const auto &f : new_fields_) {
@@ -986,12 +1010,14 @@ void entry_editor::create_entry(const std::shared_ptr<tab> &t)
 	  t,
 	  [dn, attributes = add_attributes(classes, fields)](
 		std::unique_ptr<session> &s) { return s->add(dn, attributes); },
-	  [this, dn, parent = dialog_dn_](const std::shared_ptr<tab> &t, ldap::result<void> done) {
+	  [this, dn, parent = dialog_dn_, ticket = dialog_ticket_](const std::shared_ptr<tab> &t, ldap::result<void> done) {
 		  if (!done) {
-			  dialog_failed(done.error());
+			  operation_failed(ticket, *t, std::format("{} was not created", rdn_label(dn)), done.error());
 			  return;
 		  }
-		  close_dialog();
+		  if (still_open(ticket)) {
+			  close_dialog();
+		  }
 		  set_status(*t, std::format("Created {}", rdn_label(dn)));
 		  refresh_and_reveal(t, parent, dn);
 	  });
@@ -1000,6 +1026,9 @@ void entry_editor::create_entry(const std::shared_ptr<tab> &t)
 void entry_editor::rename_entry(const std::shared_ptr<tab> &t, bool move)
 {
 	const auto &b = ui_->global<Browser>();
+	if (b.get_dialog_busy()) {
+		return;
+	}
 	const std::string dn = dialog_dn_;
 	auto parsed = ldap::dn::parse(dn);
 	if (!parsed || parsed->empty()) {
@@ -1014,12 +1043,16 @@ void entry_editor::rename_entry(const std::shared_ptr<tab> &t, bool move)
 	run(
 	  t,
 	  [dn, rdn, superior, delete_old](std::unique_ptr<session> &s) { return s->rename(dn, rdn, delete_old, superior); },
-	  [this, dn, superior](const std::shared_ptr<tab> &t, ldap::result<std::string> moved) {
+	  [this, dn, superior, move, ticket = dialog_ticket_](
+		const std::shared_ptr<tab> &t, ldap::result<std::string> moved) {
 		  if (!moved) {
-			  dialog_failed(moved.error());
+			  operation_failed(
+				ticket, *t, std::format("{} was not {}", rdn_label(dn), move ? "moved" : "renamed"), moved.error());
 			  return;
 		  }
-		  close_dialog();
+		  if (still_open(ticket)) {
+			  close_dialog();
+		  }
 		  set_status(*t, std::format("Now {}", *moved));
 		  const std::string old_parent = parent_text(dn);
 		  if (!superior.empty() && t->tree.reload(old_parent)) {
@@ -1054,7 +1087,7 @@ void entry_editor::delete_entry()
 		  };
 		  co_return co_await s->remove(list, progress, stop);
 	  },
-	  [this, dn = dialog_dn_, op](const std::shared_ptr<tab> &t, delete_report report) {
+	  [this, dn = dialog_dn_, op, ticket = dialog_ticket_](const std::shared_ptr<tab> &t, delete_report report) {
 		  const auto &b = ui_->global<Browser>();
 		  const std::string parent = parent_text(dn);
 		  if (report.deleted > 0 && t->tree.reload(parent)) {
@@ -1070,7 +1103,7 @@ void entry_editor::delete_entry()
 				explain(*report.failure).summary,
 				report.failed_dn);
 		  }
-		  if (op != app_.operation()) {
+		  if (op != app_.operation() || !still_open(ticket)) {
 			  // Another dialog's operation since: the status line alone.
 			  set_status(*t,
 				stopped.empty() ? std::format("Deleted {} entries", report.deleted) : stopped,
@@ -1099,6 +1132,9 @@ void entry_editor::delete_entry()
 void entry_editor::set_password(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
+	if (b.get_dialog_busy()) {
+		return;
+	}
 	const bool generate = b.get_generate_password();
 	std::string password = generate ? std::string() : to_string(b.get_new_password());
 	if (!generate && (password.empty() || password != to_string(b.get_confirm_password()))) {
@@ -1113,9 +1149,21 @@ void entry_editor::set_password(const std::shared_ptr<tab> &t)
 	  t,
 	  [dn = dialog_dn_, password = std::move(password)](
 		std::unique_ptr<session> &s) mutable { return s->set_password(dn, std::move(password)); },
-	  [this](const std::shared_ptr<tab> &t, ldap::result<std::optional<std::string>> done) {
+	  [this, dn = dialog_dn_, ticket = dialog_ticket_](
+		const std::shared_ptr<tab> &t, ldap::result<std::optional<std::string>> done) {
 		  if (!done) {
-			  dialog_failed(done.error());
+			  operation_failed(
+				ticket, *t, std::format("The password of {} was not changed", rdn_label(dn)), done.error());
+			  return;
+		  }
+		  if (!still_open(ticket)) {
+			  if (*done) {
+				  set_status(*t,
+					std::format("{} has a new generated password, which was not shown: set it again", rdn_label(dn)),
+					true);
+			  } else {
+				  set_status(*t, std::format("Password of {} changed", rdn_label(dn)));
+			  }
 			  return;
 		  }
 		  ui_->global<Browser>().set_dialog_busy(false);
@@ -1172,6 +1220,12 @@ void entry_editor::use_file(const std::shared_ptr<tab> &t)
 	close_dialog();
 	push_attributes(*t);
 	push(*t);
+}
+
+auto entry_editor::holds_entry(const tab &t) const -> bool
+{
+	return unsaved(t)
+		   || (active().get() == &t && !std::string_view(ui_->global<Browser>().get_dialog()).empty());
 }
 
 void entry_editor::refresh_and_reveal(const std::shared_ptr<tab> &t, const std::string &parent, const std::string &dn)

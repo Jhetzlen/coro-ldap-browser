@@ -483,26 +483,34 @@ void live_page::restore_entry(const std::shared_ptr<tab> &t)
 		  out.failures = std::move(regroup.failures);
 		  co_return out;
 	  },
-	  [this, dn](const std::shared_ptr<tab> &t, restored r) {
+	  [this, dn, ticket = app_.editor().dialog_ticket()](const std::shared_ptr<tab> &t, restored r) {
 		  if (!r.added) {
-			  app_.editor().dialog_failed(r.added.error());
+			  app_.editor().operation_failed(
+				ticket, *t, std::format("{} was not restored", rdn_label(dn)), r.added.error());
 			  return;
 		  }
+		  const bool open = app_.editor().still_open(ticket);
+		  if (t->deleted && same_dn(t->deleted->dn, dn)) {
+			  t->deleted.reset();
+			  push_deleted(*t);
+		  }
 		  if (!r.failures.empty()) {
-			  const auto &b = ui_->global<Browser>();
-			  b.set_dialog_busy(false);
 			  std::string text = std::format("Restored, but not re-added to {} group(s):", r.failures.size());
 			  for (const auto &f : r.failures) {
 				  text += "\n" + f;
 			  }
+			  if (!open) {
+				  set_status(*t, std::format("{}: {}", rdn_label(dn), text), true);
+				  return;
+			  }
+			  const auto &b = ui_->global<Browser>();
+			  b.set_dialog_busy(false);
 			  b.set_dialog_error(slint::SharedString(text));
-			  t->deleted.reset();
-			  push_deleted(*t);
 			  return;
 		  }
-		  app_.editor().close_dialog();
-		  t->deleted.reset();
-		  push_deleted(*t);
+		  if (open) {
+			  app_.editor().close_dialog();
+		  }
 		  set_status(*t,
 			r.regrouped > 0 ? std::format("Restored {} and re-added it to {} groups", rdn_label(dn), r.regrouped)
 							: std::format("Restored {}", rdn_label(dn)));
