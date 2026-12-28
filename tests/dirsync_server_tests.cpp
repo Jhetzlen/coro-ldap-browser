@@ -127,6 +127,22 @@ TEST_CASE("DirSync: an ordinary user falls back to object security and still see
 	remove_tree(*writer, base);
 }
 
+// The domain's root is where a server refers to its other naming contexts.
+TEST_CASE("DirSync: an ordinary user's feed can check deletions on the whole domain")
+{
+	const auto user = ad_as("BROWSER_TEST_AD_USER", "BROWSER_TEST_AD_USER_PASSWORD");
+	if (user.username.empty()) {
+		SKIP("BROWSER_TEST_AD_USER not set");
+	}
+	collector seen(patience);
+	live_feed feed(user, std::make_shared<feed_resume>(feed_resume{ .query = { .base = ad_base() } }), seen.sink());
+	const bool seen_live = seen.wait_live();
+	INFO("feed: " << seen.last().message << " | " << seen.last().details);
+	REQUIRE(seen_live);
+	CHECK(seen.last().message.find("only what this account may read") != std::string::npos);
+	CHECK(seen.last().message.find("could not be checked") == std::string::npos);
+}
+
 TEST_CASE("DirSync: a restarted feed resumes from its cookie with what changed meanwhile")
 {
 	const auto admin = ad_as("BROWSER_TEST_AD_ADMIN", "BROWSER_TEST_AD_ADMIN_PASSWORD");

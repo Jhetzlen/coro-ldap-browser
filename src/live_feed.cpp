@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <utility>
 #include <variant>
 
@@ -19,8 +20,9 @@ namespace browser {
 namespace {
 
 	constexpr std::chrono::seconds poll_interval{ 30 };
-	// DirSync with object security: the most objects listed to find deletions.
-	constexpr std::size_t max_listed = 1000;
+	// LDAP_SERVER_DOMAIN_SCOPE_OID (MS-ADTS): no references to the other
+	// naming contexts, which DirSync does not read either.
+	constexpr std::string_view domain_scope_oid = "1.2.840.113556.1.4.1339";
 	constexpr std::size_t progress_every = 500;
 
 	auto has_value(const ldap::entry &e, std::string_view type, std::string_view value) -> bool
@@ -76,7 +78,7 @@ namespace {
 		query_target target{};
 		ldap::dn root{};// of the naming context
 		ldap::ad::dirsync_flags flags = ldap::ad::dirsync_flags::none;
-		bool deletions_checked = true;
+		deletion_check deletions = deletion_check::done;
 
 		[[nodiscard]] auto object_security() const noexcept -> bool
 		{
@@ -84,19 +86,36 @@ namespace {
 		}
 	};
 
-	// What the feed's status says it cannot see.
-	auto limits_note(const dirsync_search &s) -> std::string
-	{
-		if (!s.object_security()) {
-			return {};
-		}
-		return s.deletions_checked
-				 ? std::string(", only what this account may read")
-				 : std::format(
-					 ", only what this account may read; deletions are not reported above {} objects", max_listed);
-	}
-
 }// namespace
+
+auto take_deletions(dirsync_tracker &t,
+  const ldap::result<ldap::search_result> &listed,
+  std::vector<live_event> &events) -> deletion_check
+{
+	if (!listed || !listed->is_complete()) {
+		return deletion_check::failed;
+	}
+	auto gone = t.vanished(listed->entries);
+	events.insert(events.end(), std::make_move_iterator(gone.begin()), std::make_move_iterator(gone.end()));
+	return deletion_check::done;
+}
+
+auto dirsync_message(std::size_t objects, bool object_security, deletion_check deletions, bool polled) -> std::string
+{
+	auto out = std::format("Watching {} objects", objects);
+	if (object_security) {
+		out += ", only what this account may read";
+		if (deletions == deletion_check::too_many) {
+			out += std::format("; deletions are not reported above {} objects", max_listed);
+		} else if (deletions == deletion_check::failed) {
+			out += "; deletions could not be checked";
+		}
+	}
+	if (polled) {
+		out += std::format(", polled every {} s", poll_interval.count());
+	}
+	return out;
+}
 
 // The feed's state, shared by the live_feed and its coroutine, which may
 // outlive it (detached). Everything but `finished` is used on the I/O thread.
@@ -400,6 +419,9 @@ auto live_feed::core::dirsync_poll(ldap::connection &c, dirsync_search &s) -> ta
 			events.insert(events.end(), std::make_move_iterator(gone.begin()), std::make_move_iterator(gone.end()));
 		}
 		emit(std::move(events));
+		if (stopped()) {
+			co_return outcome::stopped;
+		}
 		if (!r->more_results) {
 			co_return std::nullopt;
 		}
@@ -433,25 +455,24 @@ auto live_feed::core::dirsync_refused(const ldap::error &e, dirsync_search &s) -
 auto live_feed::core::dirsync_deletions(ldap::connection &c, dirsync_search &s) -> task<std::vector<live_event>>
 {
 	auto &t = resume->dirsync;
-	s.deletions_checked = t.size() <= max_listed;
-	if (!s.deletions_checked) {
-		co_return std::vector<live_event>{};
+	std::vector<live_event> gone;
+	if (t.size() > max_listed) {
+		s.deletions = deletion_check::too_many;
+		co_return gone;
 	}
 	auto listed = co_await c.search(ldap::search_params{ .base = s.target.base,
 	  .scope = ldap::search_scope::whole_subtree,
 	  .filter = s.target.filter,
-	  .attributes = { "objectGUID" } });
-	if (!listed) {
-		co_return std::vector<live_event>{};
-	}
-	co_return t.vanished(listed->entries);
+	  .attributes = { "objectGUID" },
+	  .controls = { ldap::control{ domain_scope_oid, false } } });
+	s.deletions = take_deletions(t, listed, gone);
+	co_return gone;
 }
 
 // Polls at each change notification, or every poll_interval without them.
 auto live_feed::core::dirsync_follow(ldap::connection &c, dirsync_search &s) -> task<outcome>
 {
 	const auto &t = resume->dirsync;
-	const std::string limited = limits_note(s);
 	// With object security, deletions may not notify this account: polled.
 	std::optional<ldap::result<ldap::search_stream>> notes;
 	if (!s.object_security()) {
@@ -462,13 +483,14 @@ auto live_feed::core::dirsync_follow(ldap::connection &c, dirsync_search &s) -> 
 		notes.emplace(co_await c.search_stream(std::move(note_search)));
 	}
 	bool notified = notes && notes->has_value();
+	std::string shown;
 	const auto watching = [&] {
-		report({ .state = feed_state::live,
-		  .message = std::format("Watching {} objects{}{}",
-			t.size(),
-			limited,
-			notified ? std::string() : std::format(", polled every {} s", poll_interval.count())),
-		  .entries = t.size() });
+		auto message = dirsync_message(t.size(), s.object_security(), s.deletions, !notified);
+		if (message == shown) {
+			return;
+		}
+		shown = message;
+		report({ .state = feed_state::live, .message = std::move(message), .entries = t.size() });
 	};
 	watching();
 	for (;;) {
@@ -496,6 +518,11 @@ auto live_feed::core::dirsync_follow(ldap::connection &c, dirsync_search &s) -> 
 		if (auto o = co_await dirsync_poll(c, s)) {
 			co_return *o;
 		}
+		if (s.object_security()) {
+			notified = false;
+			notes.reset();
+		}
+		watching();
 	}
 }
 
