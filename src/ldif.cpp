@@ -118,134 +118,206 @@ namespace {
 		attributes.push_back({ .name = std::move(name), .values = { std::move(value) } });
 	}
 
-	auto parse_record(const std::vector<logical_line> &lines, const ldif_url_loader &load)
-	  -> std::expected<ldif_record, bad_record>
+	// The lines of one record, taken in order.
+	struct record_reader
 	{
+		const std::vector<logical_line> &lines;
+		const ldif_url_loader &load;
 		std::size_t i = 0;
-		const auto next = [&]() -> std::expected<attr_value, bad_record> { return split(lines[i++], load); };
-		auto dn = next();
+
+		[[nodiscard]] auto done() const -> bool { return i >= lines.size(); }
+		[[nodiscard]] auto line() const -> const logical_line & { return lines[i]; }
+		auto next() -> std::expected<attr_value, bad_record> { return split(lines[i++], load); }
+	};
+
+	auto read_dn(record_reader &in) -> std::expected<std::string, bad_record>
+	{
+		const std::size_t at = in.line().number;
+		auto dn = in.next();
 		if (!dn) {
 			return std::unexpected(dn.error());
 		}
 		if (!text::iequals(dn->name, "dn")) {
-			return std::unexpected(
-			  bad_record{ lines[0].number, std::format("expected \"dn:\", found \"{}\"", dn->name) });
+			return std::unexpected(bad_record{ at, std::format("expected \"dn:\", found \"{}\"", dn->name) });
 		}
 		if (!is_text(dn->value)) {
-			return std::unexpected(bad_record{ lines[0].number, "the DN is not UTF-8 text" });
+			return std::unexpected(bad_record{ at, "the DN is not UTF-8 text" });
 		}
-		ldif_record r{ .dn = std::move(dn->value), .content = true, .line = lines[0].number };
-		while (i < lines.size() && lines[i].text.starts_with("control:")) {
-			++i;
+		return std::move(dn->value);
+	}
+
+	auto read_changetype(record_reader &in) -> std::expected<ldif_change, bad_record>
+	{
+		const std::size_t at = in.line().number;
+		const auto type = in.next();
+		if (!type) {
+			return std::unexpected(type.error());
 		}
-		if (i < lines.size() && lines[i].text.starts_with("changetype:")) {
-			const std::size_t at = lines[i].number;
-			auto type = next();
-			if (!type) {
-				return std::unexpected(type.error());
+		if (type->value == "add") {
+			return ldif_change::add;
+		}
+		if (type->value == "delete") {
+			return ldif_change::remove;
+		}
+		if (type->value == "modify") {
+			return ldif_change::modify;
+		}
+		if (type->value == "modrdn" || type->value == "moddn") {
+			return ldif_change::modrdn;
+		}
+		return std::unexpected(bad_record{ at, std::format("unknown changetype \"{}\"", type->value) });
+	}
+
+	auto read_attributes(record_reader &in, ldif_record &r) -> std::expected<void, bad_record>
+	{
+		while (!in.done()) {
+			auto v = in.next();
+			if (!v) {
+				return std::unexpected(v.error());
 			}
-			r.content = false;
-			if (type->value == "add") {
-				r.change = ldif_change::add;
-			} else if (type->value == "delete") {
-				r.change = ldif_change::remove;
-			} else if (type->value == "modify") {
-				r.change = ldif_change::modify;
-			} else if (type->value == "modrdn" || type->value == "moddn") {
-				r.change = ldif_change::modrdn;
+			add_value(r.attributes, std::move(v->name), std::move(v->value));
+		}
+		if (r.attributes.empty()) {
+			return std::unexpected(bad_record{ r.line, "an entry to add needs attributes" });
+		}
+		return {};
+	}
+
+	auto read_modrdn(record_reader &in, ldif_record &r) -> std::expected<void, bad_record>
+	{
+		while (!in.done()) {
+			const std::size_t at = in.line().number;
+			auto v = in.next();
+			if (!v) {
+				return std::unexpected(v.error());
+			}
+			if (text::iequals(v->name, "newrdn")) {
+				r.new_rdn = std::move(v->value);
+			} else if (text::iequals(v->name, "deleteoldrdn")) {
+				if (v->value != "0" && v->value != "1") {
+					return std::unexpected(bad_record{ at, "deleteoldrdn is 0 or 1" });
+				}
+				r.delete_old_rdn = v->value == "1";
+			} else if (text::iequals(v->name, "newsuperior")) {
+				r.new_superior = std::move(v->value);
 			} else {
-				return std::unexpected(bad_record{ at, std::format("unknown changetype \"{}\"", type->value) });
+				return std::unexpected(bad_record{ at, std::format("unexpected \"{}\" in a modrdn", v->name) });
 			}
 		}
+		if (r.new_rdn.empty()) {
+			return std::unexpected(bad_record{ r.line, "a modrdn needs newrdn" });
+		}
+		return {};
+	}
+
+	auto operation_named(std::string_view name) -> std::optional<ldif_operation>
+	{
+		if (text::iequals(name, "add")) {
+			return ldif_operation::add;
+		}
+		if (text::iequals(name, "delete")) {
+			return ldif_operation::remove;
+		}
+		if (text::iequals(name, "replace")) {
+			return ldif_operation::replace;
+		}
+		if (text::iequals(name, "increment")) {
+			return ldif_operation::increment;
+		}
+		return std::nullopt;
+	}
+
+	// One operation of a modify, its "-" included.
+	auto read_modification(record_reader &in) -> std::expected<ldif_modification, bad_record>
+	{
+		const std::size_t at = in.line().number;
+		const auto op = in.next();
+		if (!op) {
+			return std::unexpected(op.error());
+		}
+		const auto operation = operation_named(op->name);
+		if (!operation) {
+			return std::unexpected(
+			  bad_record{ at, std::format("expected add, delete, replace or increment, found \"{}\"", op->name) });
+		}
+		ldif_modification m{ .operation = *operation, .attribute = op->value };
+		while (!in.done() && in.line().text != "-") {
+			const std::size_t value_at = in.line().number;
+			auto v = in.next();
+			if (!v) {
+				return std::unexpected(v.error());
+			}
+			if (!text::iequals(v->name, m.attribute)) {
+				return std::unexpected(bad_record{
+				  value_at, std::format("\"{}\" in the {} of {}: end it with \"-\"", v->name, op->name, m.attribute) });
+			}
+			m.values.push_back(std::move(v->value));
+		}
+		if (!in.done()) {
+			++in.i;// "-"
+		}
+		if (m.operation == ldif_operation::add && m.values.empty()) {
+			return std::unexpected(bad_record{ at, std::format("add: {} needs a value", m.attribute) });
+		}
+		return m;
+	}
+
+	auto read_modifications(record_reader &in, ldif_record &r) -> std::expected<void, bad_record>
+	{
+		while (!in.done()) {
+			auto m = read_modification(in);
+			if (!m) {
+				return std::unexpected(m.error());
+			}
+			r.modifications.push_back(std::move(*m));
+		}
+		if (r.modifications.empty()) {
+			return std::unexpected(bad_record{ r.line, "a modify needs changes" });
+		}
+		return {};
+	}
+
+	// What follows the DN and the changetype, as `r.change` has it.
+	auto read_body(record_reader &in, ldif_record &r) -> std::expected<void, bad_record>
+	{
 		switch (r.change) {
 		case ldif_change::add:
-			while (i < lines.size()) {
-				auto v = next();
-				if (!v) {
-					return std::unexpected(v.error());
-				}
-				add_value(r.attributes, std::move(v->name), std::move(v->value));
-			}
-			if (r.attributes.empty()) {
-				return std::unexpected(bad_record{ r.line, "an entry to add needs attributes" });
-			}
-			break;
+			return read_attributes(in, r);
 		case ldif_change::remove:
-			if (i < lines.size()) {
-				return std::unexpected(bad_record{ lines[i].number, "nothing may follow \"changetype: delete\"" });
+			if (!in.done()) {
+				return std::unexpected(bad_record{ in.line().number, "nothing may follow \"changetype: delete\"" });
 			}
 			break;
-		case ldif_change::modrdn: {
-			bool has_rdn = false;
-			while (i < lines.size()) {
-				const std::size_t at = lines[i].number;
-				auto v = next();
-				if (!v) {
-					return std::unexpected(v.error());
-				}
-				if (text::iequals(v->name, "newrdn")) {
-					r.new_rdn = std::move(v->value);
-					has_rdn = true;
-				} else if (text::iequals(v->name, "deleteoldrdn")) {
-					if (v->value != "0" && v->value != "1") {
-						return std::unexpected(bad_record{ at, "deleteoldrdn is 0 or 1" });
-					}
-					r.delete_old_rdn = v->value == "1";
-				} else if (text::iequals(v->name, "newsuperior")) {
-					r.new_superior = std::move(v->value);
-				} else {
-					return std::unexpected(bad_record{ at, std::format("unexpected \"{}\" in a modrdn", v->name) });
-				}
-			}
-			if (!has_rdn || r.new_rdn.empty()) {
-				return std::unexpected(bad_record{ r.line, "a modrdn needs newrdn" });
-			}
-			break;
-		}
+		case ldif_change::modrdn:
+			return read_modrdn(in, r);
 		case ldif_change::modify:
-			while (i < lines.size()) {
-				const std::size_t at = lines[i].number;
-				auto op = next();
-				if (!op) {
-					return std::unexpected(op.error());
-				}
-				ldif_modification m{ .attribute = op->value };
-				if (text::iequals(op->name, "add")) {
-					m.operation = ldif_operation::add;
-				} else if (text::iequals(op->name, "delete")) {
-					m.operation = ldif_operation::remove;
-				} else if (text::iequals(op->name, "replace")) {
-					m.operation = ldif_operation::replace;
-				} else if (text::iequals(op->name, "increment")) {
-					m.operation = ldif_operation::increment;
-				} else {
-					return std::unexpected(bad_record{
-					  at, std::format("expected add, delete, replace or increment, found \"{}\"", op->name) });
-				}
-				while (i < lines.size() && lines[i].text != "-") {
-					const std::size_t value_at = lines[i].number;
-					auto v = next();
-					if (!v) {
-						return std::unexpected(v.error());
-					}
-					if (!text::iequals(v->name, m.attribute)) {
-						return std::unexpected(bad_record{ value_at,
-						  std::format("\"{}\" in the {} of {}: end it with \"-\"", v->name, op->name, m.attribute) });
-					}
-					m.values.push_back(std::move(v->value));
-				}
-				if (i < lines.size()) {
-					++i;// "-"
-				}
-				if (m.operation == ldif_operation::add && m.values.empty()) {
-					return std::unexpected(bad_record{ at, std::format("add: {} needs a value", m.attribute) });
-				}
-				r.modifications.push_back(std::move(m));
+			return read_modifications(in, r);
+		}
+		return {};
+	}
+
+	auto parse_record(const std::vector<logical_line> &lines, const ldif_url_loader &load)
+	  -> std::expected<ldif_record, bad_record>
+	{
+		record_reader in{ .lines = lines, .load = load };
+		auto dn = read_dn(in);
+		if (!dn) {
+			return std::unexpected(dn.error());
+		}
+		ldif_record r{ .dn = std::move(*dn), .content = true, .line = lines[0].number };
+		while (!in.done() && in.line().text.starts_with("control:")) {
+			++in.i;
+		}
+		if (!in.done() && in.line().text.starts_with("changetype:")) {
+			const auto change = read_changetype(in);
+			if (!change) {
+				return std::unexpected(change.error());
 			}
-			if (r.modifications.empty()) {
-				return std::unexpected(bad_record{ r.line, "a modify needs changes" });
-			}
-			break;
+			r.content = false;
+			r.change = *change;
+		}
+		if (auto body = read_body(in, r); !body) {
+			return std::unexpected(body.error());
 		}
 		return r;
 	}

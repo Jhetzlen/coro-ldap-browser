@@ -1,5 +1,5 @@
 // What the search of a report shown in the Results table asks for
-// (src/app_table.hpp); apart from the app's Slint types, for the tests.
+// (src/table_view.hpp); apart from the app's Slint types, for the tests.
 #pragma once
 
 #include "reports.hpp"

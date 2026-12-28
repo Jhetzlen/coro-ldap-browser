@@ -1,5 +1,24 @@
 #include "app.hpp"
+#include "app_account.hpp"
+#include "app_bulk.hpp"
+#include "app_compare.hpp"
+#include "app_connect.hpp"
 #include "app_detail.hpp"
+#include "app_edit.hpp"
+#include "app_files.hpp"
+#include "app_filter.hpp"
+#include "app_history.hpp"
+#include "app_info.hpp"
+#include "app_io.hpp"
+#include "app_live.hpp"
+#include "app_membership.hpp"
+#include "app_nav.hpp"
+#include "app_photo.hpp"
+#include "app_reconnect.hpp"
+#include "app_recycle.hpp"
+#include "app_reports.hpp"
+#include "app_rights.hpp"
+#include "app_table.hpp"
 #include "fan_out.hpp"
 #include "photo.hpp"
 #include "text.hpp"
@@ -104,13 +123,32 @@ app::app(slint::ComponentHandle<AppWindow> ui,
   std::unique_ptr<secret_store> secrets)
   : ui_(std::move(ui)), profiles_file_(std::move(profiles_file)), profiles_(load_profiles(profiles_file_)),
 	tab_model_(std::make_shared<slint::VectorModel<ConnectionInfo>>()),
-	profile_model_(std::make_shared<slint::VectorModel<ProfileCard>>()), secrets_(std::move(secrets))
+
+	history_page_(std::make_unique<history_page>(*this)),
+	recycle_page_(std::make_unique<recycle_page>(*this)),
+	compare_page_(std::make_unique<compare_page>(*this)),
+	live_page_(std::make_unique<live_page>(*this)),
+	bulk_page_(std::make_unique<bulk_editor>(*this)),
+	membership_page_(std::make_unique<membership_editor>(*this)),
+	account_page_(std::make_unique<account_panel>(*this)),
+	pages_page_(std::make_unique<server_pages>(*this)),
+	results_page_(std::make_unique<results_view>(*this)),
+	reports_page_(std::make_unique<reports_page>(*this)),
+	filtering_page_(std::make_unique<tree_filtering>(*this)),
+	ldif_page_(std::make_unique<ldif_dialogs>(*this)),
+	files_page_(std::make_unique<file_paths>(*this)),
+	photo_page_(std::make_unique<photo_editor>(*this)),
+	rights_page_(std::make_unique<rights_panel>(*this)),
+	nav_page_(std::make_unique<navigation>(*this)),
+	editor_page_(std::make_unique<entry_editor>(*this)),
+	reconnection_page_(std::make_unique<reconnector>(*this)),
+	connections_page_(std::make_unique<connection_manager>(*this)), secrets_(std::move(secrets))
 {
 	const auto &b = ui_->global<Browser>();
 	b.set_connections(tab_model_);
-	b.set_sidebar(sidebar_model_);
-	b.set_profiles(profile_model_);
-	connect_form_callbacks();
+	b.set_sidebar(connections().sidebar_model());
+	b.set_profiles(connections().profile_model());
+	connections().connect_callbacks();
 
 	b.on_toggle_node(with_active([this](const auto &t, const slint::SharedString &dn) { toggle(t, to_string(dn)); }));
 	b.on_load_more(with_active([this](const auto &t, const slint::SharedString &dn) { load_more(t, to_string(dn)); }));
@@ -121,7 +159,7 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		if (same_dn(dn, t->selected) && unsaved(*t)) {
 			return;
 		}
-		leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) { select(t, dn); });
+		editor().leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) { select(t, dn); });
 	}));
 	b.on_search_in(with_active([this](const auto &t, const slint::SharedString &dn) {
 		t->scope_dn = to_string(dn);
@@ -134,26 +172,26 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		}
 	}));
 	b.on_select_result(
-	  with_active([this](const auto &t, const slint::SharedString &dn) { open_entry(t, to_string(dn)); }));
+	  with_active([this](const auto &t, const slint::SharedString &dn) { editor().open_entry(t, to_string(dn)); }));
 	b.on_scope_cleared(with_active([this](const auto &t) {
 		t->scope_dn.clear();
 		push_scope(*t);
 		search(true);
 	}));
 	b.on_tree_key(with_active([this](const auto &t, const slint::SharedString &key) { tree_key(t, to_string(key)); }));
-	b.on_filter_tree_toggled(with_active([this](const auto &t) { filter_toggled(t); }));
+	b.on_filter_tree_toggled(with_active([this](const auto &t) { filtering().toggled(t); }));
 	b.on_refresh(with_active([this](const auto &t) { refresh(t); }));
-	b.on_upgrade_tls(with_active([this](const auto &t) { upgrade_tls(t); }));
+	b.on_upgrade_tls(with_active([this](const auto &t) { reconnection().upgrade_tls(t); }));
 	b.on_reveal([this](const slint::SharedString &dn) { reveal(to_string(dn)); });
 	b.on_run_search([this](bool typed) { search(typed); });
 	b.on_attribute_filter_changed(with_active([this](const auto &t) {
 		stash(*t);
-		push_attributes(*t);
+		editor().push_attributes(*t);
 	}));
 	b.on_section_toggled(with_active([this](const auto &t, const slint::SharedString &name) {
 		if (std::string_view(name) == section_title(section::operational)) {
 			t->operational_open = !t->operational_open;
-			push_attributes(*t);
+			editor().push_attributes(*t);
 		}
 	}));
 	b.on_error_dismissed(with_active([this](const auto &t) {
@@ -180,23 +218,23 @@ app::app(slint::ComponentHandle<AppWindow> ui,
 		t->groups_for.clear();
 		load_groups(t);
 	}));
-	connect_edit_callbacks();
-	connect_photo_callbacks();
-	connect_account_callbacks();
-	connect_live_callbacks();
-	connect_io_callbacks();
-	connect_file_callbacks();
-	connect_info_callbacks();
-	connect_compare_callbacks();
-	connect_membership_callbacks();
-	connect_bulk_callbacks();
-	connect_nav_callbacks();
-	connect_table_callbacks();
-	connect_report_callbacks();
-	connect_recycle_callbacks();
-	connect_history_callbacks();
+	editor().connect_callbacks();
+	photo().connect_callbacks();
+	account().connect_callbacks();
+	live().connect_callbacks();
+	ldif().connect_callbacks();
+	files().connect_callbacks();
+	pages().connect_callbacks();
+	compare().connect_callbacks();
+	membership().connect_callbacks();
+	bulk().connect_callbacks();
+	nav().connect_callbacks();
+	results().connect_callbacks();
+	reports().connect_callbacks();
+	recycle().connect_callbacks();
+	history().connect_callbacks();
 	ui_->window().on_close_requested([this] { return close_requested(); });
-	reset_form();
+	connections().reset_form();
 	set_page(profiles_.empty() ? page_form : page_welcome);
 }
 
@@ -205,14 +243,14 @@ app::~app()
 	for (const auto &t : tabs_) {
 		retire(t);
 	}
-	if (connecting_) {
-		retire(connecting_);
+	if (connections().connecting()) {
+		retire(connections().connecting());
 	}
 }
 
 auto app::idle() const -> bool
 {
-	return connecting_ == nullptr && secret_jobs_ == 0
+	return connections_page_->connecting() == nullptr && secret_jobs_ == 0
 		   && std::ranges::all_of(tabs_, [](const auto &t) { return t->pending == 0; });
 }
 
@@ -235,7 +273,7 @@ void app::set_page(int page)
 {
 	ui_->global<Browser>().set_page(page);
 	if (page == page_form) {
-		load_certificates();
+		connections().load_certificates();
 	}
 }
 
@@ -255,20 +293,20 @@ void app::show(tab &t)
 	b.set_attribute_filter(slint::SharedString(t.attribute_filter));
 	b.set_entry_view(t.entry_view);
 	b.set_group_rows(t.group_model);
-	push_filter(t);
+	filtering().push(t);
 	set_page(page_browse);
 	push_scope(t);
 	push_entry(t);
-	push_edit(t);
+	editor().push(t);
 	push_groups(t);
-	push_deleted(t);
-	push_account(t);
-	push_rights(t);
-	push_view(t);
-	push_live(t, true);
-		push_table(t);// its settings, read once
+	live().push_deleted(t);
+	account().push(t);
+	rights().push(t);
+	pages().push(t);
+	live().push(t, true);
+		results().push(t);// its settings, read once
 	push_status(t);
-	push_nav(t);
+	nav().push(t);
 }
 
 void app::stash(tab &t)
@@ -285,8 +323,8 @@ void app::stash(tab &t)
 	t.attribute_filter = to_string(b.get_attribute_filter());
 	t.entry_view = std::clamp(b.get_entry_view(), 0, 1);
 	t.filter_on = b.get_filter_tree();
-	stash_live(t);
-	stash_compare(t);
+	live().stash(t);
+	compare().stash(t);
 }
 
 void app::push_status(const tab &t)
@@ -326,7 +364,7 @@ void app::push_entry(const tab &t)
 void app::push_tree(tab &t)
 {
 	std::vector<TreeRow> rows;
-	for (auto &r : tree_rows(t)) {
+	for (auto &r : filtering().tree_rows(t)) {
 		rows.push_back({
 		  .depth = r.depth,
 		  .dn = slint::SharedString(r.dn),
@@ -397,7 +435,7 @@ void app::refresh_tabs()
 		if (!open) {
 			auto row = info_for(saved.params, saved.name);
 			row.offline = true;
-			row.busy = connecting_ && reconnecting_ && connecting_->title == saved.name;
+			row.busy = connections().connecting() && connections().reconnecting() && connections().connecting()->title == saved.name;
 			row.profile = static_cast<int>(p);
 			rows.push_back(std::move(row));
 		}
@@ -409,7 +447,7 @@ void app::refresh_tabs()
 			rows.push_back(std::move(row));
 		}
 	}
-	assign(*sidebar_model_, std::move(rows));
+	assign(*connections().sidebar_model(), std::move(rows));
 	assign(*tab_model_, std::move(infos));
 	detail::patch(*tab_titles_, std::move(titles));
 	ui_->global<Browser>().set_compare_connections(tab_titles_);
@@ -438,7 +476,7 @@ void app::fail(tab &t, const ldap::error &e)
 		const auto it = std::ranges::find_if(tabs_, [&t](const auto &p) { return p.get() == &t; });
 		if (it != tabs_.end()) {
 			if (!t.reconnecting) {
-				schedule_reconnect(*it, std::string(e.message()));
+				reconnection().schedule_reconnect(*it, std::string(e.message()));
 			}
 			return;
 		}
@@ -543,15 +581,15 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		t->edit.reset();
 		t->edit_error.clear();
 		t->conflict = false;
-		push_attributes(*t);
-		push_edit(*t);
+		editor().push_attributes(*t);
+		editor().push(*t);
 	}
 	t->selected = dn;
-	visited(*t, dn);
+	nav().visited(*t, dn);
 	scroll_tree_to(*t, dn);
 	t->entry_loading = true;
 	t->deleted.reset();
-	push_deleted(*t);
+	live().push_deleted(*t);
 	t->groups_for.clear();
 	t->groups_loading = false;
 	t->groups_summary.clear();
@@ -570,16 +608,16 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  if (!e) {
 			  t->has_current = false;
 			  t->edit.reset();
-			  push_edit(*t);
+			  editor().push(*t);
 			  t->rows.clear();
 			  t->entry_title = rdn_label(dn);
 			  t->entry_initials = "?";
 			  t->entry_has_photo = false;
 			  assign(*t->class_model, {});
-			  push_attributes(*t);
+			  editor().push_attributes(*t);
 			  push_entry(*t);
-			  load_account(t);
-			  load_rights(t);
+			  account().load(t);
+			  rights().load(t);
 			  fail(*t, e.error());
 			  return;
 		  }
@@ -590,7 +628,7 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 		  }
 		  if (t->editing) {
 			  t->edit.emplace(e->user, t->schema);
-			  attach_rights(*t);
+			  rights().attach(*t);
 			  t->edit_error.clear();
 			  t->conflict = false;
 		  }
@@ -614,12 +652,12 @@ void app::select(const std::shared_ptr<tab> &t, const std::string &dn)
 			  }
 		  }
 		  assign(*t->class_model, std::move(classes));
-		  push_attributes(*t);
+		  editor().push_attributes(*t);
 		  push_entry(*t);
-		  push_edit(*t);
+		  editor().push(*t);
 		  load_groups(t);
-		  show_account(t, dn, std::move(loaded.account));
-		  show_rights(t, dn, std::move(loaded.rights));
+		  account().show(t, dn, std::move(loaded.account));
+		  rights().show(t, dn, std::move(loaded.rights));
 		  set_status(*t, std::format("{} attributes", std::ranges::count_if(t->rows, &attribute_row::first)));
 	  },
 	  { .read = true, .stop = t->entry_stop.get_token() });
@@ -698,7 +736,7 @@ void app::load_groups(const std::shared_ptr<tab> &t)
 
 void app::continue_reveal(const std::shared_ptr<tab> &t)
 {
-	if (t->filtered && reveal_filtered(t)) {
+	if (t->filtered && filtering().reveal(t)) {
 		return;
 	}
 	const auto step = t->tree.reveal(t->reveal_target);
@@ -734,7 +772,7 @@ void app::follow_link(const std::shared_ptr<tab> &t, const std::string &dn)
 	if (same_dn(dn, t->selected) && unsaved(*t)) {
 		return;
 	}
-	leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) {
+	editor().leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) {
 		select(t, dn);
 		if (t->filtered) {
 			return;// the filtered tree is left as it is (select placed a result there)
@@ -747,7 +785,7 @@ void app::follow_link(const std::shared_ptr<tab> &t, const std::string &dn)
 
 void app::scroll_tree_to(tab &t, const std::string &dn)
 {
-	const auto rows = tree_rows(t);
+	const auto rows = filtering().tree_rows(t);
 	const auto it = std::ranges::find_if(rows, [&dn](const tree_row &r) { return !r.more && same_dn(r.dn, dn); });
 	if (it == rows.end()) {
 		return;
@@ -776,12 +814,12 @@ void app::reveal(std::string dn)
 		go(t);
 		return;
 	}
-	leave_entry(t, go);
+	editor().leave_entry(t, go);
 }
 
 void app::tree_key(const std::shared_ptr<tab> &t, std::string_view key)
 {
-	auto rows = tree_rows(*t);
+	auto rows = filtering().tree_rows(*t);
 	if (key == "down") {
 		const auto here =
 		  std::ranges::find_if(rows, [&t](const tree_row &r) { return !r.more && r.dn == t->selected; });
@@ -796,20 +834,20 @@ void app::tree_key(const std::shared_ptr<tab> &t, std::string_view key)
 	}
 	const auto it = std::ranges::find(rows, t->selected, &tree_row::dn);
 	if (it == rows.end()) {
-		open_entry(t, rows.front().dn);
+		editor().open_entry(t, rows.front().dn);
 		return;
 	}
 	const auto i = static_cast<std::size_t>(it - rows.begin());
 	const tree_row &row = *it;
 	if (key == "up" && i > 0) {
-		open_entry(t, rows[i - 1].dn);
+		editor().open_entry(t, rows[i - 1].dn);
 	} else if (key == "down" && i + 1 < rows.size()) {
-		open_entry(t, rows[i + 1].dn);
+		editor().open_entry(t, rows[i + 1].dn);
 	} else if (key == "right") {
 		if (row.expandable && !row.expanded) {
 			toggle(t, row.dn);
 		} else if (row.expanded && i + 1 < rows.size()) {
-			open_entry(t, rows[i + 1].dn);
+			editor().open_entry(t, rows[i + 1].dn);
 		}
 	} else if (key == "left") {
 		if (row.expanded) {
@@ -818,7 +856,7 @@ void app::tree_key(const std::shared_ptr<tab> &t, std::string_view key)
 		}
 		for (std::size_t j = i; j-- > 0;) {
 			if (rows[j].depth < row.depth) {
-				open_entry(t, rows[j].dn);
+				editor().open_entry(t, rows[j].dn);
 				return;
 			}
 		}
@@ -831,16 +869,16 @@ void app::refresh(const std::shared_ptr<tab> &t)
 {
 	if (t->reconnecting) {
 		if (t->pending == 0) {
-			reconnect_tab(t);// Refresh while waiting: try again now
+			reconnection().reconnect_tab(t);// Refresh while waiting: try again now
 		}
 		return;
 	}
 	if (t->view != 0) {
-		load_view(t, true);
+		pages().load(t, true);
 		return;
 	}
 	if (unsaved(*t)) {
-		leave_entry(t, [this](const std::shared_ptr<tab> &t) { refresh(t); });
+		editor().leave_entry(t, [this](const std::shared_ptr<tab> &t) { refresh(t); });
 		return;
 	}
 	if (t->selected.empty() || t->deleted) {
@@ -868,10 +906,10 @@ void app::search(bool typed)
 	for (const auto &w : words) {
 		letters += fold_length(w);
 	}
-	const int query = new_query(*t);
+	const int query = results().new_query(*t);
 	if (typed && !raw && letters < min_search_letters) {
 		if (words.empty()) {
-			clear_results(t);
+			results().clear(t);
 		}
 		return;
 	}
@@ -879,13 +917,13 @@ void app::search(bool typed)
 	t->results = { .base = base, .scope = t->scope, .text = t->search_text, .mode = t->search_mode };
 	if (t->table.report) {
 		t->table.report.reset();// a search of the user's: no longer the report
-		push_table(*t);// its title and columns gone
+		results().push(*t);// its title and columns gone
 	}
 	const auto columns = t->table.requested();
 	run(t,
 	  results_page(*t, false, columns),
 	  [this, query, columns](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
-		  show_query_results(t, query, std::move(hits), columns);
+		  results().show_query(t, query, std::move(hits), columns);
 	  },
 	  { .read = true });
 }
@@ -916,12 +954,12 @@ void app::more_results(const std::shared_ptr<tab> &t)
 			  }
 			  return;
 		  }
-		  prepare_hits(*t, hits->entries, columns);
+		  results().prepare_hits(*t, hits->entries, columns);
 		  // Counted after the report post-filter: the rows shown, not the entries read.
 		  t->note = hits->note_for(t->result_model->row_count() + hits->entries.size());
 		  t->results.next = hits->next;
 		  push_results(*t, hits->entries, true);
-		  filter_results(t, hits->entries, true);
+		  filtering().show(t, hits->entries, true);
 		  set_status(*t, std::format("{} found", t->result_model->row_count() == 1 ? std::string("1 entry") : std::format("{} entries", t->result_model->row_count())));
 		  if (after) {
 			  after(t, {});
@@ -959,7 +997,7 @@ void app::push_results(tab &t, const std::vector<search_hit> &hits, bool append)
 	} else {
 		assign(*t.result_model, std::move(rows));
 	}
-	table_results(t, hits, append);
+	results().show(t, hits, append);
 	push_status(t);
 }
 
@@ -971,7 +1009,7 @@ void app::show_browse(tab &t)
 	}
 	t.view = 0;
 	if (shown(t)) {
-		push_view(t);
+		pages().push(t);
 	}
 }
 
@@ -994,21 +1032,21 @@ void app::close_tab(std::size_t index, bool to_form)
 	if (unsaved(*closing) && !shown(*closing)) {
 		activate(index);
 	}
-	leave_entry(closing, [this, to_form](const std::shared_ptr<tab> &t) {
+	editor().leave_entry(closing, [this, to_form](const std::shared_ptr<tab> &t) {
 		// Looked up before the tab goes: a saved one by its name.
-		const profile *p = saved_profile(*t);
+		const profile *p = nav().saved_profile(*t);
 		const int saved = p != nullptr ? static_cast<int>(p - profiles_.data()) : -1;
 		close_tab_now(t);
 		if (!to_form) {
 			return;
 		}
-		if (saved >= 0 && !connecting_) {
-			open_profile(saved);// its password only if remembered
+		if (saved >= 0 && !connections().connecting()) {
+			connections().open_profile(saved);// its password only if remembered
 			return;
 		}
-		new_connection();
-		if (!connecting_) {
-			fill_form(t->params, t->title);// no password: it is not kept
+		connections().new_connection();
+		if (!connections().connecting()) {
+			connections().fill_form(t->params, t->title);// no password: it is not kept
 		}
 	});
 }
@@ -1026,13 +1064,13 @@ void app::close_tab_now(const std::shared_ptr<tab> &closing)
 	const bool browsing = ui_->global<Browser>().get_page() == page_browse;
 	tabs_.erase(it);
 	retire(closing);
-	compare_lost(closing);
+	compare().connection_closed(closing);
 	if (tabs_.empty()) {
 		active_ = -1;
 		ui_->global<Browser>().set_status("");// the closed tab's last message
 		refresh_tabs();
 		if (browsing) {
-			show_welcome();
+			connections().show_welcome();
 		}
 		return;
 	}
@@ -1050,7 +1088,7 @@ void app::close_tab_now(const std::shared_ptr<tab> &closing)
 void app::retire(const std::shared_ptr<tab> &t)
 {
 	++t->generation;
-	stop_live(*t);
+	live().stop(*t);
 	if (t->io) {
 		t->io->stop.request_stop();
 		backend::post(t->io, [io = t->io.get()]() -> task<void> {
@@ -1074,7 +1112,7 @@ auto app::close_requested() -> slint::CloseRequestResponse
 		if (!shown(*t)) {
 			activate(i);
 		}
-		leave_entry(t, [this](const std::shared_ptr<tab> &) {
+		editor().leave_entry(t, [this](const std::shared_ptr<tab> &) {
 			if (close_requested() == slint::CloseRequestResponse::HideWindow) {
 				(void)ui_->hide();
 				slint::quit_event_loop();

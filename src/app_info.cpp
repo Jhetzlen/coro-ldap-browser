@@ -1,5 +1,8 @@
 // The schema browser and the server page of a tab.
-#include "app_detail.hpp"
+#include "app_info.hpp"
+#include "app_compare.hpp"
+#include "app_history.hpp"
+#include "app_recycle.hpp"
 #include "text.hpp"
 
 #include <format>
@@ -64,12 +67,12 @@ namespace {
 
 }// namespace
 
-void app::connect_info_callbacks()
+void server_pages::connect_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
 	b.on_view_changed(with_active([this](const auto &t) {
 		t->view = std::clamp(ui_->global<Browser>().get_view(), view_browse, view_history);
-		load_view(t);
+		load(t);
 	}));
 	b.on_schema_kind_changed(with_active([this](const auto &t) {
 		t->schema_kind = std::clamp(ui_->global<Browser>().get_schema_kind(), 0, 3);
@@ -92,15 +95,15 @@ void app::connect_info_callbacks()
 	}));
 }
 
-void app::load_view(const std::shared_ptr<tab> &t, bool force)
+void server_pages::load(const std::shared_ptr<tab> &t, bool force)
 {
 	if (t->view == view_compare) {
-		init_compare(*t);
+		app_.compare().init(*t);
 		if (force && t->compare.done && !t->compare.running) {
-			start_compare(t);
+			app_.compare().start(t);
 		}
 	}
-	push_view(*t);
+	push(*t);
 	if (t->view == view_schema && (force || (!t->catalog && !t->schema_loading))) {
 		t->schema_loading = true;
 		t->schema_error.clear();
@@ -150,7 +153,7 @@ void app::load_view(const std::shared_ptr<tab> &t, bool force)
 	}
 }
 
-void app::push_view(const tab &t)
+void server_pages::push(const tab &t)
 {
 	if (active().get() != &t) {
 		return;
@@ -165,12 +168,12 @@ void app::push_view(const tab &t)
 	b.set_schema_error(slint::SharedString(t.schema_error));
 	push_schema_info(t);
 	push_server(t);
-	push_compare(t);
-	push_recycle(t);
-	push_history(t);
+	app_.compare().push(t);
+	app_.recycle().push(t);
+	app_.history().push(t);
 }
 
-void app::push_schema_list(tab &t)
+void server_pages::push_schema_list(tab &t)
 {
 	std::vector<SchemaItem> rows;
 	if (t.catalog) {
@@ -188,7 +191,7 @@ void app::push_schema_list(tab &t)
 	b.set_schema_error(slint::SharedString(t.schema_error));
 }
 
-void app::push_schema_info(const tab &t)
+void server_pages::push_schema_info(const tab &t)
 {
 	if (active().get() != &t) {
 		return;
@@ -222,7 +225,7 @@ void app::push_schema_info(const tab &t)
 	});
 }
 
-void app::push_server(const tab &t)
+void server_pages::push_server(const tab &t)
 {
 	if (active().get() != &t) {
 		return;

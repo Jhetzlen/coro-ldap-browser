@@ -2,8 +2,8 @@
 // DNs (filtered_tree), shown in place of the full tree, which is kept as it
 // was (expansion, pages loaded) for when the search is cleared or the
 // "Filter tree" toggle turned off.
-#include "app_detail.hpp"
 
+#include "app_filter.hpp"
 #include <span>
 #include <utility>
 
@@ -11,9 +11,9 @@ namespace browser {
 
 using detail::to_string;
 
-auto app::tree_rows(const tab &t) -> std::vector<tree_row> { return t.filtered ? t.filter.rows() : t.tree.rows(); }
+auto tree_filtering::tree_rows(const tab &t) -> std::vector<tree_row> { return t.filtered ? t.filter.rows() : t.tree.rows(); }
 
-void app::push_filter(const tab &t)
+void tree_filtering::push(const tab &t)
 {
 	if (active().get() != &t) {
 		return;
@@ -23,7 +23,7 @@ void app::push_filter(const tab &t)
 	b.set_tree_filtered(t.filtered);
 }
 
-void app::filter_results(const std::shared_ptr<tab> &t, const std::vector<search_hit> &hits, bool append)
+void tree_filtering::show(const std::shared_ptr<tab> &t, const std::vector<search_hit> &hits, bool append)
 {
 	if (!t->filter_on) {
 		return;
@@ -50,41 +50,41 @@ void app::filter_results(const std::shared_ptr<tab> &t, const std::vector<search
 		}
 	}
 	auto unknown = t->filter.add(matches, &t->tree);
-	push_tree(*t);
-	push_filter(*t);
+	app_.push_tree(*t);
+	push(*t);
 	if (!unknown.empty()) {
 		read_ancestors(t, std::move(unknown));
 	}
 }
 
-void app::filter_toggled(const std::shared_ptr<tab> &t)
+void tree_filtering::toggled(const std::shared_ptr<tab> &t)
 {
-	stash(*t);
+	app_.stash(*t);
 	if (t->filter_on && t->searched) {
-		filter_results(t, {}, false);
+		show(t, {}, false);
 	} else {
-		leave_filter(t, true);
+		leave(t, true);
 	}
 }
 
-void app::leave_filter(const std::shared_ptr<tab> &t, bool restore)
+void tree_filtering::leave(const std::shared_ptr<tab> &t, bool restore)
 {
 	if (!t->filtered) {
 		return;
 	}
 	t->filtered = false;
 	t->filter.clear();
-	push_tree(*t);
-	push_filter(*t);
+	app_.push_tree(*t);
+	push(*t);
 	// The entry open stays open; the full tree shows where it is.
 	if (restore && !t->selected.empty() && !t->deleted) {
 		t->reveal_target = t->selected;
 		t->reveal_quiet = true;
-		continue_reveal(t);
+		app_.continue_reveal(t);
 	}
 }
 
-void app::read_ancestors(const std::shared_ptr<tab> &t, std::vector<std::string> dns)
+void tree_filtering::read_ancestors(const std::shared_ptr<tab> &t, std::vector<std::string> dns)
 {
 	run(
 	  t,
@@ -109,12 +109,12 @@ void app::read_ancestors(const std::shared_ptr<tab> &t, std::vector<std::string>
 		  for (const auto &[dn, kind] : kinds) {
 			  t->filter.set_kind(dn, kind);
 		  }
-		  push_tree(*t);
+		  app_.push_tree(*t);
 	  },
 	  { .read = true });
 }
 
-auto app::reveal_filtered(const std::shared_ptr<tab> &t) -> bool
+auto tree_filtering::reveal(const std::shared_ptr<tab> &t) -> bool
 {
 	if (const auto dn = t->filter.find(t->reveal_target)) {
 		t->reveal_target.clear();
@@ -122,13 +122,13 @@ auto app::reveal_filtered(const std::shared_ptr<tab> &t) -> bool
 		if (*dn != t->selected) {
 			select(t, *dn);
 		}
-		push_status(*t);
+		app_.push_status(*t);
 		return true;
 	}
 	// Not a result: the full tree, to show it there.
 	t->filter_on = false;
-	leave_filter(t, false);
-	push_filter(*t);
+	leave(t, false);
+	push(*t);
 	return false;
 }
 

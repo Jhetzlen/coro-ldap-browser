@@ -1,7 +1,8 @@
 // The compare page: the active tab's entries (left) against another tab's
 // (right), read a page at a time on each tab's worker.
-#include "app_detail.hpp"
 
+#include "app_compare.hpp"
+#include "app_info.hpp"
 #include <format>
 #include <utility>
 
@@ -67,24 +68,24 @@ namespace {
 
 }// namespace
 
-void app::connect_compare_callbacks()
+void compare_page::connect_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
-	b.on_compare_edited(with_active([this](const auto &t) { stash_compare(*t); }));
+	b.on_compare_edited(with_active([this](const auto &t) { stash(*t); }));
 	b.on_compare_start(with_active([this](const auto &t) {
-		stash_compare(*t);
-		start_compare(t);
+		stash(*t);
+		start(t);
 	}));
 	b.on_compare_stop(with_active([this](const auto &t) {
-		stop_compare(*t);
+		stop(*t);
 		t->compare.note = "Stopped: the results are partial";
-		push_compare(*t);
+		push(*t);
 	}));
 	b.on_compare_right_picked(with_active([this](const auto &t) {
-		stash_compare(*t);
+		stash(*t);
 		if (const auto right = t->compare.right.lock()) {
 			t->compare.right_base = matching_base(t->compare.right_base.empty() ? t->compare.left_base : t->compare.right_base, right->roots);
-			push_compare(*t);
+			push(*t);
 		}
 	}));
 	b.on_compare_copied(with_active([this](const auto &t) {
@@ -99,13 +100,13 @@ void app::connect_compare_callbacks()
 		if (kind >= 0 && static_cast<std::size_t>(kind) < diff_kinds) {
 			auto &shown = t->compare.shown[static_cast<std::size_t>(kind)];
 			shown = !shown;
-			push_compare_rows(*t);
+			push_rows(*t);
 		}
 	}));
 	b.on_compare_select(with_active([this](const auto &t, const slint::SharedString &key) {
 		t->compare.selected = to_string(key);
 		t->compare.has_selection = true;
-		push_compare_detail(*t);
+		push_detail(*t);
 	}));
 	b.on_compare_open(with_active(
 	  [this](const auto &t, int side) { open_compared(t, side == 0 ? compare_side::left : compare_side::right); }));
@@ -115,13 +116,13 @@ void app::connect_compare_callbacks()
 		if (c.right.expired() || c.right.lock() == t || c.right_base.empty()) {
 			c.right_base = c.left_base;
 		}
-		default_compare_side(*t);
+		default_side(*t);
 		t->view = view_compare;
-		push_view(*t);
+		app_.pages().push(*t);
 	}));
 }
 
-void app::stash_compare(tab &t)
+void compare_page::stash(tab &t)
 {
 	if (!shown(t)) {
 		return;
@@ -133,12 +134,12 @@ void app::stash_compare(tab &t)
 	c.scope = std::clamp(b.get_compare_scope(), 0, 2);
 	c.ignore = to_string(b.get_compare_ignore());
 	const int right = b.get_compare_right();
-	if (right >= 0 && static_cast<std::size_t>(right) < tabs_.size()) {
-		c.right = tabs_[static_cast<std::size_t>(right)];
+	if (right >= 0 && static_cast<std::size_t>(right) < app_.tabs().size()) {
+		c.right = app_.tabs()[static_cast<std::size_t>(right)];
 	}
 }
 
-void app::init_compare(tab &t)
+void compare_page::init(tab &t)
 {
 	auto &c = t.compare;
 	if (c.left_base.empty()) {
@@ -147,44 +148,44 @@ void app::init_compare(tab &t)
 	if (c.right_base.empty()) {
 		c.right_base = c.left_base;
 	}
-	default_compare_side(t);
+	default_side(t);
 }
 
 // The right side is another connection when one is open: an entry compared
 // with itself shows nothing. One chosen, or a base of its own, is kept.
-void app::default_compare_side(tab &t)
+void compare_page::default_side(tab &t)
 {
 	auto &c = t.compare;
 	const auto right = c.right.lock();
-	const bool chosen = right && std::ranges::contains(tabs_, right) && (right.get() != &t || c.right_base != c.left_base);
+	const bool chosen = right && std::ranges::contains(app_.tabs(), right) && (right.get() != &t || c.right_base != c.left_base);
 	if (chosen || c.running) {
 		return;
 	}
-	const auto other = std::ranges::find_if(tabs_, [&t](const auto &p) { return p.get() != &t; });
-	if (other != tabs_.end()) {
+	const auto other = std::ranges::find_if(app_.tabs(), [&t](const auto &p) { return p.get() != &t; });
+	if (other != app_.tabs().end()) {
 		c.right = *other;
 		c.right_base = matching_base(c.left_base, (*other)->roots);
 	}
 }
 
-void app::start_compare(const std::shared_ptr<tab> &t)
+void compare_page::start(const std::shared_ptr<tab> &t)
 {
 	auto &c = t->compare;
-	stop_compare(*t);
+	stop(*t);
 	c.note.clear();
 	c.selected.clear();
 	c.has_selection = false;
 	c.rows.clear();
 	c.done = false;
 	const auto right = c.right.lock();
-	if (!right || std::ranges::find(tabs_, right) == tabs_.end()) {
+	if (!right || std::ranges::find(app_.tabs(), right) == app_.tabs().end()) {
 		c.error = "Pick the connection to compare with";
-		push_compare(*t);
+		push(*t);
 		return;
 	}
 	if (c.left_base.empty() || c.right_base.empty()) {
 		c.error = "Give a base DN on each side";
-		push_compare(*t);
+		push(*t);
 		return;
 	}
 	c.error.clear();
@@ -195,14 +196,14 @@ void app::start_compare(const std::shared_ptr<tab> &t)
 	++c.generation;
 	// One connection: one paged search at a time.
 	c.right_queued = right == t;
-	push_compare(*t);
-	fetch_compare(t, t, compare_side::left, std::nullopt);
+	push(*t);
+	fetch(t, t, compare_side::left, std::nullopt);
 	if (!c.right_queued) {
-		fetch_compare(t, right, compare_side::right, std::nullopt);
+		fetch(t, right, compare_side::right, std::nullopt);
 	}
 }
 
-void app::stop_compare(tab &t, std::string error)
+void compare_page::stop(tab &t, std::string error)
 {
 	auto &c = t.compare;
 	if (c.running) {
@@ -221,7 +222,7 @@ void app::stop_compare(tab &t, std::string error)
 	}
 }
 
-void app::fetch_compare(const std::shared_ptr<tab> &owner,
+void compare_page::fetch(const std::shared_ptr<tab> &owner,
   const std::shared_ptr<tab> &source,
   compare_side side,
   std::optional<page_token> from)
@@ -256,8 +257,8 @@ void app::fetch_compare(const std::shared_ptr<tab> &owner,
 		  auto &c = owner->compare;
 		  if (!page) {
 			  const auto base = side == compare_side::left ? c.left_base : c.right_base;
-			  stop_compare(*owner, std::format("{} ({}): {}", side_name(side), base, explain(page.error()).summary));
-			  push_compare(*owner);
+			  stop(*owner, std::format("{} ({}): {}", side_name(side), base, explain(page.error()).summary));
+			  push(*owner);
 			  return;
 		  }
 		  const bool more = c.result->add(side, std::move(page->entries));
@@ -266,8 +267,8 @@ void app::fetch_compare(const std::shared_ptr<tab> &owner,
 				"{}: the server's size or time limit cut the read short; the results are partial", side_name(side));
 		  }
 		  if (more && page->next) {
-			  fetch_compare(owner, source, side, std::move(page->next));
-			  push_compare(*owner);
+			  fetch(owner, source, side, std::move(page->next));
+			  push(*owner);
 			  return;
 		  }
 		  if (c.result->capped()) {
@@ -279,9 +280,9 @@ void app::fetch_compare(const std::shared_ptr<tab> &owner,
 		  if (--c.sides_running > 0) {
 			  if (c.right_queued) {
 				  c.right_queued = false;
-				  fetch_compare(owner, source, compare_side::right, std::nullopt);
+				  fetch(owner, source, compare_side::right, std::nullopt);
 			  }
-			  push_compare(*owner);
+			  push(*owner);
 			  return;
 		  }
 		  c.running = false;
@@ -291,22 +292,22 @@ void app::fetch_compare(const std::shared_ptr<tab> &owner,
 			  c.selected = c.rows.front().key;
 			  c.has_selection = true;
 		  }
-		  push_compare(*owner);
+		  push(*owner);
 	  },
 	  { .read = true });
 }
 
-void app::compare_lost(const std::shared_ptr<tab> &closed)
+void compare_page::connection_closed(const std::shared_ptr<tab> &closed)
 {
-	for (const auto &t : tabs_) {
+	for (const auto &t : app_.tabs()) {
 		if (t->compare.running && t->compare.right.lock() == closed) {
-			stop_compare(*t, "The other connection was closed");
-			push_compare(*t);
+			stop(*t, "The other connection was closed");
+			push(*t);
 		}
 	}
 }
 
-void app::open_compared(const std::shared_ptr<tab> &t, compare_side side)
+void compare_page::open_compared(const std::shared_ptr<tab> &t, compare_side side)
 {
 	const auto &c = t->compare;
 	if (!c.result) {
@@ -314,20 +315,20 @@ void app::open_compared(const std::shared_ptr<tab> &t, compare_side side)
 	}
 	const auto *e = c.result->find(side, c.selected);
 	const auto target = side == compare_side::left ? t : c.right.lock();
-	const auto it = std::ranges::find(tabs_, target);
-	if (e == nullptr || !target || it == tabs_.end()) {
+	const auto it = std::ranges::find(app_.tabs(), target);
+	if (e == nullptr || !target || it == app_.tabs().end()) {
 		return;
 	}
 	std::string dn = e->dn;
 	if (target != t) {
-		activate(static_cast<std::size_t>(it - tabs_.begin()));
+		app_.activate(static_cast<std::size_t>(it - app_.tabs().begin()));
 	}
 	target->view = 0;
-	push_view(*target);
-	reveal(std::move(dn));
+	app_.pages().push(*target);
+	app_.reveal(std::move(dn));
 }
 
-void app::push_compare(const tab &t)
+void compare_page::push(const tab &t)
 {
 	if (active().get() != &t) {
 		return;
@@ -339,8 +340,8 @@ void app::push_compare(const tab &t)
 	b.set_compare_scope(c.scope);
 	b.set_compare_ignore(slint::SharedString(c.ignore));
 	const auto right = c.right.lock();
-	const auto it = std::ranges::find(tabs_, right ? right : active());
-	b.set_compare_right(it == tabs_.end() ? active_ : static_cast<int>(it - tabs_.begin()));
+	const auto it = std::ranges::find(app_.tabs(), right ? right : active());
+	b.set_compare_right(it == app_.tabs().end() ? app_.active_index() : static_cast<int>(it - app_.tabs().begin()));
 	b.set_compare_running(c.running);
 	b.set_compare_done(c.done);
 	b.set_compare_error(slint::SharedString(c.error));
@@ -351,10 +352,10 @@ void app::push_compare(const tab &t)
 		  "Left {} · Right {} entries", c.result->count(compare_side::left), c.result->count(compare_side::right));
 	}
 	b.set_compare_progress(slint::SharedString(progress));
-	push_compare_rows(t);
+	push_rows(t);
 }
 
-void app::push_compare_rows(const tab &t)
+void compare_page::push_rows(const tab &t)
 {
 	const auto &c = t.compare;
 	std::vector<int> counts(diff_kinds, 0);
@@ -379,10 +380,10 @@ void app::push_compare_rows(const tab &t)
 	b.set_compare_rows(c.model);
 	b.set_compare_counts(std::make_shared<slint::VectorModel<int>>(std::move(counts)));
 	b.set_compare_shown(std::make_shared<slint::VectorModel<bool>>(std::vector<bool>(c.shown.begin(), c.shown.end())));
-	push_compare_detail(t);
+	push_detail(t);
 }
 
-void app::push_compare_detail(const tab &t)
+void compare_page::push_detail(const tab &t)
 {
 	if (active().get() != &t) {
 		return;

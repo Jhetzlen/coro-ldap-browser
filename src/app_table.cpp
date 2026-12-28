@@ -1,7 +1,10 @@
 // The Results tab as a table (columns picked by the user, kept with the
 // saved connection, sorted by a header click) and the saved searches.
-#include "app.hpp"
-#include "app_detail.hpp"
+#include "app_table.hpp"
+#include "app_edit.hpp"
+#include "app_filter.hpp"
+#include "app_nav.hpp"
+#include "app_reports.hpp"
 #include "file_io.hpp"
 #include "ldif.hpp"
 #include "text.hpp"
@@ -40,7 +43,7 @@ namespace {
 
 }// namespace
 
-void app::connect_table_callbacks()
+void results_view::connect_callbacks()
 {
 	const auto &rt = ui_->global<ResultsTable>();
 	rt.on_view_toggled(with_active([this](const auto &t) {
@@ -48,8 +51,8 @@ void app::connect_table_callbacks()
 		t->table.picker_open = false;
 		t->result_cursor = -1;
 		ui_->global<Browser>().set_result_cursor(-1);
-		save_table_settings(*t);
-		push_table(*t);
+		save_settings(*t);
+		push(*t);
 	}));
 	rt.on_sort_clicked(with_active([this](const auto &t, int column) {
 		t->result_cursor = -1;
@@ -65,18 +68,18 @@ void app::connect_table_callbacks()
 			v.sort = column;
 			v.ascending = true;
 		}
-		push_table_columns(*t);
-		push_table_rows(*t, true);
+		push_columns(*t);
+		push_rows(*t, true);
 	}));
 	rt.on_column_removed(with_active([this](const auto &t, int index) { remove_column(t, index); }));
 	rt.on_report_closed(with_active([this](const auto &t) {
 		(void)new_query(*t);
-		clear_results(t);
+		clear(t);
 	}));
 	rt.on_picker_opened(with_active([this](const auto &t) {
 		t->table.picker_open = true;
 		t->table.picker_filter.clear();
-		push_table(*t);
+		push(*t);
 	}));
 	rt.on_picker_filter_changed(with_active([this](const auto &t) {
 		t->table.picker_filter = to_string(ui_->global<ResultsTable>().get_picker_filter());
@@ -93,7 +96,7 @@ void app::connect_table_callbacks()
 		push_saved_searches(*t);
 	}));
 	ss.on_rename(with_active([this](const auto &t, int index) {
-		const profile *p = saved_profile(*t);
+		const profile *p = app_.nav().saved_profile(*t);
 		if (p == nullptr || index < 0 || static_cast<std::size_t>(index) >= p->search.searches.size()) {
 			return;
 		}
@@ -112,12 +115,12 @@ void app::connect_table_callbacks()
 	ss.on_remove(with_active([this](const auto &t, int index) { delete_saved_search(t, index); }));
 }
 
-void app::push_table(tab &t)
+void results_view::push(tab &t)
 {
 	auto &v = t.table;
 	if (!v.loaded) {
 		v.loaded = true;
-		if (const profile *p = saved_profile(t)) {
+		if (const profile *p = app_.nav().saved_profile(t)) {
 			v.columns = p->search.columns;
 			v.table = p->search.table;
 		}
@@ -136,15 +139,15 @@ void app::push_table(tab &t)
 	rt.set_picker_open(v.picker_open);
 	rt.set_picker_filter(slint::SharedString(v.picker_filter));
 	rt.set_report(slint::SharedString(v.report ? v.report->title : std::string()));
-	push_table_columns(t);
+	push_columns(t);
 	if (v.picker_open) {
 		push_column_choices(t);
 	}
 	push_saved_searches(t);
-	push_reports(t);
+	app_.reports().push(t);
 }
 
-void app::prepare_hits(tab &t, std::vector<search_hit> &hits, const std::vector<std::string> &requested)
+void results_view::prepare_hits(tab &t, std::vector<search_hit> &hits, const std::vector<std::string> &requested)
 {
 	const auto &shown = t.table.shown();
 	const auto *report = t.table.report ? &*t.table.report : nullptr;
@@ -170,7 +173,7 @@ void app::prepare_hits(tab &t, std::vector<search_hit> &hits, const std::vector<
 	hits = std::move(kept);
 }
 
-void app::table_results(tab &t, const std::vector<search_hit> &hits, bool append)
+void results_view::show(tab &t, const std::vector<search_hit> &hits, bool append)
 {
 	auto &v = t.table;
 	if (!append) {
@@ -187,20 +190,20 @@ void app::table_results(tab &t, const std::vector<search_hit> &hits, bool append
 			texts.push_back(c < h.cells.size() ? cell_text(shown[c], h.cells[c], schema.get(), now) : std::string());
 		}
 	}
-	push_table_rows(t, !append);
+	push_rows(t, !append);
 	push_saved_searches(t);
 }
 
-void app::clear_table(tab &t)
+void results_view::clear_rows(tab &t)
 {
 	t.table.report.reset();
 	t.table.hits.clear();
 	t.table.texts.clear();
-	push_table(t);
-	push_table_rows(t, true);
+	push(t);
+	push_rows(t, true);
 }
 
-void app::push_table_rows(tab &t, bool reset)
+void results_view::push_rows(tab &t, bool reset)
 {
 	auto &v = t.table;
 	const auto before = v.order;
@@ -261,7 +264,7 @@ void app::push_table_rows(tab &t, bool reset)
 	v.model->set_vector(std::move(rows));
 }
 
-void app::push_table_columns(const tab &t)
+void results_view::push_columns(const tab &t)
 {
 	const auto &v = t.table;
 	std::vector<TableColumn> columns;
@@ -276,7 +279,7 @@ void app::push_table_columns(const tab &t)
 	}
 }
 
-void app::push_column_choices(tab &t)
+void results_view::push_column_choices(tab &t)
 {
 	std::vector<std::string> seen;
 	const auto add = [&seen](const ldap::entry &e) {
@@ -298,13 +301,13 @@ void app::push_column_choices(tab &t)
 	}
 	assign(*t.table.choice_model, std::move(rows));
 	if (!t.table.kind_known && !t.table.kind_loading) {
-		if (const auto it = std::ranges::find_if(tabs_, [&t](const auto &p) { return p.get() == &t; }); it != tabs_.end()) {
-			read_server_kind(*it);// for the schema's attributes
+		if (const auto it = std::ranges::find_if(app_.tabs(), [&t](const auto &p) { return p.get() == &t; }); it != app_.tabs().end()) {
+			app_.reports().read_server_kind(*it);// for the schema's attributes
 		}
 	}
 }
 
-void app::toggle_column(const std::shared_ptr<tab> &t, const std::string &name)
+void results_view::toggle_column(const std::shared_ptr<tab> &t, const std::string &name)
 {
 	if (!valid_column_name(name)) {
 		return;
@@ -316,8 +319,8 @@ void app::toggle_column(const std::shared_ptr<tab> &t, const std::string &name)
 		return;
 	}
 	v.shown().push_back(name);
-	save_table_settings(*t);
-	push_table_columns(*t);
+	save_settings(*t);
+	push_columns(*t);
 	push_column_choices(*t);
 	// The results shown were read without it: read again.
 	for (auto &h : v.hits) {
@@ -326,13 +329,13 @@ void app::toggle_column(const std::shared_ptr<tab> &t, const std::string &name)
 	for (auto &texts : v.texts) {
 		texts.emplace_back();
 	}
-	push_table_rows(*t, true);
+	push_rows(*t, true);
 	if (t->searched) {
 		requery(t);
 	}
 }
 
-void app::remove_column(const std::shared_ptr<tab> &t, int index)
+void results_view::remove_column(const std::shared_ptr<tab> &t, int index)
 {
 	auto &v = t->table;
 	auto &shown = v.shown();
@@ -356,27 +359,27 @@ void app::remove_column(const std::shared_ptr<tab> &t, int index)
 	} else if (v.sort > index) {
 		--v.sort;
 	}
-	save_table_settings(*t);
-	push_table_columns(*t);
-	push_table_rows(*t, true);
+	save_settings(*t);
+	push_columns(*t);
+	push_rows(*t, true);
 }
 
-void app::save_table_settings(tab &t)
+void results_view::save_settings(tab &t)
 {
-	profile *p = saved_profile(t);
+	profile *p = app_.nav().saved_profile(t);
 	if (p == nullptr || (p->search.columns == t.table.columns && p->search.table == t.table.table)) {
 		return;
 	}
 	const auto before = p->search;
 	p->search.columns = t.table.columns;
 	p->search.table = t.table.table;
-	if (auto written = save_profiles(profiles_file_, profiles_); !written) {
+	if (auto written = app_.save_profiles(); !written) {
 		p->search = before;
 		set_status(t, std::format("The columns were not saved: {}", written.error()), true);
 	}
 }
 
-void app::requery(const std::shared_ptr<tab> &t)
+void results_view::requery(const std::shared_ptr<tab> &t)
 {
 	if (t->results.next) {
 		t->results.next.reset();// read again from the first page
@@ -386,19 +389,19 @@ void app::requery(const std::shared_ptr<tab> &t)
 	run(t,
 	  results_page(*t, false, requested),
 	  [this, query, requested](const std::shared_ptr<tab> &t, ldap::result<search_hits> hits) {
-		  show_query_results(t, query, std::move(hits), requested);
+		  show_query(t, query, std::move(hits), requested);
 	  },
 	  { .read = true });
 }
 
-auto app::new_query(tab &t) -> int
+auto results_view::new_query(tab &t) -> int
 {
 	t.query_stop.request_stop();
 	t.query_stop = {};
 	return ++t.query;
 }
 
-void app::clear_results(const std::shared_ptr<tab> &t, bool failed)
+void results_view::clear(const std::shared_ptr<tab> &t, bool failed)
 {
 	t->searched = failed;
 	t->note.clear();
@@ -408,15 +411,15 @@ void app::clear_results(const std::shared_ptr<tab> &t, bool failed)
 	if (failed) {
 		t->table.hits.clear();
 		t->table.texts.clear();
-		push_table_rows(*t, true);
+		push_rows(*t, true);
 	} else {
-		clear_table(*t);
+		clear_rows(*t);
 	}
-	push_status(*t);
-	leave_filter(t, true);
+	app_.push_status(*t);
+	app_.filtering().leave(t, true);
 }
 
-void app::show_query_results(const std::shared_ptr<tab> &t,
+void results_view::show_query(const std::shared_ptr<tab> &t,
   int query,
   ldap::result<search_hits> hits,
   const std::vector<std::string> &requested)
@@ -431,8 +434,8 @@ void app::show_query_results(const std::shared_ptr<tab> &t,
 		if (hits.error().code == ldap::cond::canceled) {
 			return;
 		}
-		clear_results(t, true);
-		fail(*t, hits.error());
+		clear(t, true);
+		app_.fail(*t, hits.error());
 		return;
 	}
 	prepare_hits(*t, hits->entries, requested);
@@ -441,11 +444,11 @@ void app::show_query_results(const std::shared_ptr<tab> &t,
 	t->results.next = hits->next;
 	set_status(*t,
 	  hits->entries.empty() ? std::string("No results") : std::format("{} found", hits->entries.size() == 1 ? std::string("1 entry") : std::format("{} entries", hits->entries.size())));
-	push_results(*t, hits->entries, false);
-	filter_results(t, hits->entries, false);
+	app_.push_results(*t, hits->entries, false);
+	app_.filtering().show(t, hits->entries, false);
 }
 
-auto app::export_table(tab &t, const std::string &path, bool csv) -> bool
+auto results_view::export_shown(tab &t, const std::string &path, bool csv) -> bool
 {
 	const auto &v = t.table;
 	if (!v.table || v.hits.empty()) {
@@ -461,7 +464,7 @@ auto app::export_table(tab &t, const std::string &path, bool csv) -> bool
 		b.set_dialog_error(slint::SharedString(std::format("Could not write {}", path)));
 		return true;
 	}
-	close_dialog();
+	app_.editor().close_dialog();
 	const std::string what = entries.size() == 1 ? std::string("1 entry") : std::format("{} entries", entries.size());
 	b.set_toast(slint::SharedString(std::format("Exported {}, {} columns", what, v.shown().size())));
 	set_status(t, std::format("Exported {} as the table shows them to {}", what, path));
@@ -470,13 +473,13 @@ auto app::export_table(tab &t, const std::string &path, bool csv) -> bool
 
 // ---- saved searches
 
-void app::push_saved_searches(const tab &t)
+void results_view::push_saved_searches(const tab &t)
 {
 	if (active().get() != &t) {
 		return;
 	}
 	const auto &ss = ui_->global<SavedSearches>();
-	const profile *p = saved_profile(t);
+	const profile *p = app_.nav().saved_profile(t);
 	std::vector<SavedSearchItem> items;
 	if (p != nullptr) {
 		for (const auto &s : p->search.searches) {
@@ -495,9 +498,9 @@ void app::push_saved_searches(const tab &t)
 	ss.set_error(slint::SharedString(t.table.saved_error));
 }
 
-void app::confirm_saved_search(const std::shared_ptr<tab> &t)
+void results_view::confirm_saved_search(const std::shared_ptr<tab> &t)
 {
-	profile *p = saved_profile(*t);
+	profile *p = app_.nav().saved_profile(*t);
 	auto &v = t->table;
 	if (p == nullptr || v.saved_editing == -2) {
 		return;
@@ -513,7 +516,7 @@ void app::confirm_saved_search(const std::shared_ptr<tab> &t)
 	} else if (static_cast<std::size_t>(v.saved_editing) < searches.size()) {
 		searches[static_cast<std::size_t>(v.saved_editing)].name = name;
 	}
-	if (auto written = save_profiles(profiles_file_, profiles_); !written) {
+	if (auto written = app_.save_profiles(); !written) {
 		p->search = before;
 		v.saved_error = written.error();
 		push_saved_searches(*t);
@@ -526,9 +529,9 @@ void app::confirm_saved_search(const std::shared_ptr<tab> &t)
 	push_saved_searches(*t);
 }
 
-void app::run_saved_search(const std::shared_ptr<tab> &t, int index)
+void results_view::run_saved_search(const std::shared_ptr<tab> &t, int index)
 {
-	const profile *p = saved_profile(*t);
+	const profile *p = app_.nav().saved_profile(*t);
 	if (p == nullptr || index < 0 || static_cast<std::size_t>(index) >= p->search.searches.size()) {
 		return;
 	}
@@ -542,20 +545,20 @@ void app::run_saved_search(const std::shared_ptr<tab> &t, int index)
 	if (!t->roots.empty() && same_dn(t->scope_dn, t->roots.front())) {
 		t->scope_dn.clear();
 	}
-	push_scope(*t);
-	search(false);
+	app_.push_scope(*t);
+	app_.search(false);
 }
 
-void app::delete_saved_search(const std::shared_ptr<tab> &t, int index)
+void results_view::delete_saved_search(const std::shared_ptr<tab> &t, int index)
 {
-	profile *p = saved_profile(*t);
+	profile *p = app_.nav().saved_profile(*t);
 	if (p == nullptr || index < 0 || static_cast<std::size_t>(index) >= p->search.searches.size()) {
 		return;
 	}
 	const auto before = p->search;
 	const std::string name = p->search.searches[static_cast<std::size_t>(index)].name;
 	p->search.searches.erase(p->search.searches.begin() + index);
-	if (auto written = save_profiles(profiles_file_, profiles_); !written) {
+	if (auto written = app_.save_profiles(); !written) {
 		p->search = before;
 		set_status(*t, std::format("The saved search was not deleted: {}", written.error()), true);
 		return;

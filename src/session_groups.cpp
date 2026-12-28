@@ -9,7 +9,10 @@
 
 #include "jhetz/ldap/filter.hpp"
 
+#include <algorithm>
 #include <format>
+#include <optional>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -54,6 +57,211 @@ namespace {
 		std::vector<std::string> dns{};
 	};
 
+	struct read_plan
+	{
+		std::vector<dn_chunk> chunks{};
+		std::vector<std::string> alone{};// read one by one
+	};
+
+	// The index of the deepest root `key` is in or below; all dn_key()s.
+	auto deepest_root(std::string_view key, const std::vector<std::string> &root_keys) -> std::optional<std::size_t>
+	{
+		std::optional<std::size_t> best;
+		for (std::size_t i = 0; i < root_keys.size(); ++i) {
+			if (under(key, root_keys[i]) && (!best || root_keys[i].size() > root_keys[*best].size())) {
+				best = i;
+			}
+		}
+		return best;
+	}
+
+	// Each valid DN of `dns` once: in a chunk of those under the same root when
+	// `chunked`, alone otherwise or when under none.
+	auto plan_reads(std::vector<std::string> dns, const std::vector<std::string> &roots, bool chunked) -> read_plan
+	{
+		std::vector<std::string> root_keys;
+		for (const auto &r : roots) {
+			root_keys.push_back(dn_key(r));
+		}
+		read_plan plan;
+		std::unordered_set<std::string> keys;
+		std::vector<std::vector<std::string>> by_root(roots.size());
+		for (auto &dn : dns) {
+			auto key = dn_key(dn);
+			if (!ldap::dn::parse(dn) || !keys.insert(key).second) {
+				continue;
+			}
+			const auto root = chunked ? deepest_root(key, root_keys) : std::nullopt;
+			auto &list = root ? by_root[*root] : plan.alone;
+			list.push_back(std::move(dn));
+		}
+		for (std::size_t i = 0; i < by_root.size(); ++i) {
+			for (std::size_t k = 0; k < by_root[i].size(); k += dn_batch) {
+				dn_chunk c{ .base = roots[i] };
+				for (std::size_t j = k; j < by_root[i].size() && j < k + dn_batch; ++j) {
+					c.dns.push_back(std::move(by_root[i][j]));
+				}
+				plan.chunks.push_back(std::move(c));
+			}
+		}
+		return plan;
+	}
+
+	// The search for the chunk's entries by distinguishedName; nullopt when its
+	// base is not a DN.
+	auto chunk_search(const dn_chunk &c, const std::vector<std::string> &attributes)
+	  -> std::optional<ldap::search_params>
+	{
+		auto base = ldap::dn::parse(c.base);
+		if (!base) {
+			return std::nullopt;
+		}
+		const ldap::filters::attr name("distinguishedName");
+		ldap::filter f = name == c.dns.front();
+		for (std::size_t i = 1; i < c.dns.size(); ++i) {
+			f = std::move(f) || name == c.dns[i];
+		}
+		ldap::search_params request{ .base = std::move(*base), .filter = std::move(f) };
+		for (const auto &a : attributes) {
+			request.attributes.emplace_back(a);
+		}
+		return request;
+	}
+
+	// The DNs whose read was refused or not answered, by dn_key(), with why;
+	// kept only when the caller asks for them.
+	struct refusals
+	{
+		std::unordered_map<std::string, ldap::error> *failed = nullptr;
+
+		void add(const std::string &dn, const ldap::error &e) const
+		{
+			if (failed != nullptr && e.code != ldap::errc::no_such_object) {
+				failed->insert_or_assign(dn_key(dn), e);
+			}
+		}
+
+		// A search that ended on a limit or an error: those not returned are unknown.
+		void add_missing(const dn_chunk &c, const ldap::search_result &hits) const
+		{
+			auto e = ldap::make_error(hits.code(), "search");
+			e.diagnostic_message = std::string(hits.diagnostic_message);
+			std::unordered_set<std::string> got;
+			for (const auto &e2 : hits.entries) {
+				got.insert(dn_key(e2.dn));
+			}
+			for (const auto &dn : c.dns) {
+				if (!got.contains(dn_key(dn))) {
+					add(dn, e);
+				}
+			}
+		}
+	};
+
+	// What the memberOf reads found so far, by dn_key().
+	struct member_of_graph
+	{
+		std::unordered_map<std::string, std::vector<std::string>> parents_of{};
+		std::unordered_map<std::string, group_ref> refs{};
+
+		void add_parents(const std::string &key, std::vector<group_ref> groups)
+		{
+			for (auto &g : groups) {
+				parents_of[key].push_back(g.dn);
+				auto group_key = dn_key(g.dn);
+				refs.insert_or_assign(std::move(group_key), std::move(g));
+			}
+		}
+
+		// Reads the memberOf of those of `nodes` not read yet.
+		auto load_parents(session &s, const std::vector<std::string> &nodes) -> task<ldap::result<void>>
+		{
+			std::vector<std::string> unknown;
+			for (const auto &n : nodes) {
+				if (!parents_of.contains(dn_key(n))) {
+					unknown.push_back(n);
+				}
+			}
+			if (unknown.empty()) {
+				co_return ldap::result<void>{};
+			}
+			auto read = co_await s.read_entries(unknown, { "memberOf" });
+			if (!read) {
+				co_return std::unexpected(std::move(read.error()));
+			}
+			for (const auto &n : unknown) {
+				const auto it = read->find(dn_key(n));
+				parents_of[dn_key(n)] =
+				  it == read->end() ? std::vector<std::string>{} : values_of(it->second, "memberOf");
+			}
+			co_return ldap::result<void>{};
+		}
+
+		// The groups' names and their own memberOf in one read: the next
+		// level needs nothing more.
+		auto load_groups(session &s, const std::vector<std::string> &nodes) -> task<ldap::result<void>>
+		{
+			std::vector<std::string> groups;
+			std::unordered_set<std::string> listed;
+			for (const auto &n : nodes) {
+				for (const auto &g : parents_of[dn_key(n)]) {
+					if (auto key = dn_key(g); !refs.contains(key) && listed.insert(key).second) {
+						groups.push_back(g);
+					}
+				}
+			}
+			if (groups.empty()) {
+				co_return ldap::result<void>{};
+			}
+			auto read = co_await s.read_entries(groups, { "objectClass", "cn", "displayName", "memberOf" });
+			if (!read) {
+				co_return std::unexpected(std::move(read.error()));
+			}
+			for (const auto &g : groups) {
+				const auto key = dn_key(g);
+				group_ref ref{ .dn = g, .title = rdn_label(g) };
+				if (const auto it = read->find(key); it != read->end()) {
+					ref.title = title_of(it->second);
+					ref.kind = kind_of(it->second.find("objectClass"));
+					parents_of.try_emplace(key, values_of(it->second, "memberOf"));
+				}
+				refs.emplace(key, std::move(ref));
+			}
+			co_return ldap::result<void>{};
+		}
+
+		// A parent_lookup's answer for `nodes`.
+		auto parents(session &s, std::vector<std::string> nodes)
+		  -> task<ldap::result<std::vector<std::vector<group_ref>>>>
+		{
+			if (auto done = co_await load_parents(s, nodes); !done) {
+				co_return std::unexpected(std::move(done.error()));
+			}
+			if (auto done = co_await load_groups(s, nodes); !done) {
+				co_return std::unexpected(std::move(done.error()));
+			}
+			std::vector<std::vector<group_ref>> out;
+			for (const auto &n : nodes) {
+				auto &row = out.emplace_back();
+				for (const auto &g : parents_of[dn_key(n)]) {
+					row.push_back(refs.at(dn_key(g)));
+				}
+			}
+			co_return out;
+		}
+	};
+
+	// The groups listing `dn`, or one of `uids` as memberUid.
+	auto listing_filter(std::string_view dn, std::span<const std::string> uids) -> std::string
+	{
+		const std::string value(ldap::escape_filter_value(dn));
+		std::string filter = std::format("(|(member={0})(uniqueMember={0})", value);
+		for (const auto &u : uids) {
+			filter += std::format("(memberUid={})", ldap::escape_filter_value(u));
+		}
+		return filter + ')';
+	}
+
 }// namespace
 
 auto session::find_groups(std::string filter) -> task<ldap::result<std::vector<group_ref>>>
@@ -97,91 +305,30 @@ auto session::read_entries(std::vector<std::string> dns,
   std::unordered_map<std::string, ldap::error> *failed)
   -> task<ldap::result<std::unordered_map<std::string, ldap::entry>>>
 {
-	const auto refused = [failed](const std::string &dn, const ldap::error &e) {
-		if (failed != nullptr && e.code != ldap::errc::no_such_object) {
-			failed->insert_or_assign(dn_key(dn), e);
-		}
-	};
+	const refusals refused{ failed };
+	auto plan = plan_reads(std::move(dns), roots_, active_directory());
 	std::unordered_map<std::string, ldap::entry> out;
-	std::unordered_set<std::string> keys;
-	std::vector<std::string> alone;// read one by one
-	std::vector<dn_chunk> chunks;
-	std::vector<std::string> root_keys;
-	for (const auto &r : roots_) {
-		root_keys.push_back(dn_key(r));
-	}
-	std::vector<std::vector<std::string>> by_root(roots_.size());
-	for (auto &dn : dns) {
-		auto key = dn_key(dn);
-		if (!ldap::dn::parse(dn) || !keys.insert(key).second) {
-			continue;
-		}
-		std::size_t best = roots_.size();
-		if (active_directory()) {
-			for (std::size_t i = 0; i < roots_.size(); ++i) {
-				if (under(key, root_keys[i]) && (best == roots_.size() || root_keys[i].size() > root_keys[best].size())) {
-					best = i;
-				}
-			}
-		}
-		if (best == roots_.size()) {
-			alone.push_back(std::move(dn));
-		} else {
-			by_root[best].push_back(std::move(dn));
-		}
-	}
-	for (std::size_t i = 0; i < by_root.size(); ++i) {
-		for (std::size_t k = 0; k < by_root[i].size(); k += dn_batch) {
-			dn_chunk c{ .base = roots_[i] };
-			for (std::size_t j = k; j < by_root[i].size() && j < k + dn_batch; ++j) {
-				c.dns.push_back(std::move(by_root[i][j]));
-			}
-			chunks.push_back(std::move(c));
-		}
-	}
 
-	if (!chunks.empty()) {
-		auto found = co_await fan_out<ldap::search_result>(std::move(chunks),
+	if (!plan.chunks.empty()) {
+		auto found = co_await fan_out<ldap::search_result>(std::move(plan.chunks),
 		  [this, &attributes, &refused](const dn_chunk &c) -> task<ldap::result<ldap::search_result>> {
-			  auto base = ldap::dn::parse(c.base);
-			  if (!base) {
+			  const auto request = chunk_search(c, attributes);
+			  if (!request) {
 				  co_return ldap::search_result{};
 			  }
-			  const ldap::filters::attr name("distinguishedName");
-			  ldap::filter f = name == c.dns.front();
-			  for (std::size_t i = 1; i < c.dns.size(); ++i) {
-				  f = std::move(f) || name == c.dns[i];
-			  }
-			  ldap::search_params request{ .base = std::move(*base), .filter = std::move(f) };
-			  for (const auto &a : attributes) {
-				  request.attributes.emplace_back(a);
-			  }
-			  auto hits = co_await find(request);
-			  if (hits) {
-				  std::ranges::for_each(hits->entries, drop_secrets);
-			  }
+			  auto hits = co_await find(*request);
 			  if (!hits) {
 				  if (unreadable(hits.error())) {
 					  for (const auto &dn : c.dns) {
-						  refused(dn, hits.error());// the whole chunk: unknown, not absent
+						  refused.add(dn, hits.error());// the whole chunk: unknown, not absent
 					  }
 					  co_return ldap::search_result{};
 				  }
 				  co_return std::unexpected(std::move(hits.error()));
 			  }
+			  std::ranges::for_each(hits->entries, drop_secrets);
 			  if (!hits->is_success()) {
-				  // A search that ended on a limit or an error: those not returned are unknown.
-				  auto e = ldap::make_error(hits->code(), "search");
-				  e.diagnostic_message = std::string(hits->diagnostic_message);
-				  std::unordered_set<std::string> got;
-				  for (const auto &e2 : hits->entries) {
-					  got.insert(dn_key(e2.dn));
-				  }
-				  for (const auto &dn : c.dns) {
-					  if (!got.contains(dn_key(dn))) {
-						  refused(dn, e);
-					  }
-				  }
+				  refused.add_missing(c, *hits);
 			  }
 			  co_return std::move(*hits);
 		  });
@@ -196,12 +343,12 @@ auto session::read_entries(std::vector<std::string> dns,
 		}
 	}
 
-	if (!alone.empty()) {
-		auto found = co_await fan_out<std::optional<ldap::entry>>(alone,
+	if (!plan.alone.empty()) {
+		auto found = co_await fan_out<std::optional<ldap::entry>>(plan.alone,
 		  [this, &attributes, &refused](const std::string &dn) -> task<ldap::result<std::optional<ldap::entry>>> {
 			  auto one = co_await read_one(std::string_view(dn), attributes);
 			  if (!one && unreadable(one.error())) {
-				  refused(dn, one.error());
+				  refused.add(dn, one.error());
 				  co_return std::optional<ldap::entry>{};
 			  }
 			  co_return std::move(one);
@@ -209,9 +356,9 @@ auto session::read_entries(std::vector<std::string> dns,
 		if (!found) {
 			co_return std::unexpected(std::move(found.error()));
 		}
-		for (std::size_t i = 0; i < alone.size(); ++i) {
+		for (std::size_t i = 0; i < plan.alone.size(); ++i) {
 			if ((*found)[i]) {
-				out.insert_or_assign(dn_key(alone[i]), std::move(*(*found)[i]));
+				out.insert_or_assign(dn_key(plan.alone[i]), std::move(*(*found)[i]));
 			}
 		}
 	}
@@ -335,8 +482,7 @@ auto session::group_memberships(std::string_view dn, group_limits limits)
 	// where it is absent when empty): a level is a read of the groups found,
 	// whose memberOf is the next level.
 	if (ad || self.find("memberOf") != nullptr) {
-		std::unordered_map<std::string, std::vector<std::string>> parents_of{ { self_key, values_of(self, "memberOf") } };
-		std::unordered_map<std::string, group_ref> refs;
+		member_of_graph graph{ .parents_of = { { self_key, values_of(self, "memberOf") } } };
 		if (ad) {
 			// The primary group (Domain Users, usually) is not in memberOf.
 			if (const auto sid = primary_group_sid(self)) {
@@ -344,66 +490,12 @@ auto session::group_memberships(std::string_view dn, group_limits limits)
 				if (!primary) {
 					co_return std::unexpected(std::move(primary.error()));
 				}
-				for (auto &g : *primary) {
-					parents_of[self_key].push_back(g.dn);
-					auto key = dn_key(g.dn);
-					refs.insert_or_assign(std::move(key), std::move(g));
-				}
+				graph.add_parents(self_key, std::move(*primary));
 			}
 		}
 		const parent_lookup parents =
 		  [&](std::vector<std::string> nodes) -> task<ldap::result<std::vector<std::vector<group_ref>>>> {
-			std::vector<std::string> unknown;
-			for (const auto &n : nodes) {
-				if (!parents_of.contains(dn_key(n))) {
-					unknown.push_back(n);
-				}
-			}
-			if (!unknown.empty()) {
-				auto read = co_await read_entries(unknown, { "memberOf" });
-				if (!read) {
-					co_return std::unexpected(std::move(read.error()));
-				}
-				for (const auto &n : unknown) {
-					const auto it = read->find(dn_key(n));
-					parents_of[dn_key(n)] = it == read->end() ? std::vector<std::string>{} : values_of(it->second, "memberOf");
-				}
-			}
-			// The groups' names and their own memberOf in one read: the next
-			// level needs nothing more.
-			std::vector<std::string> groups;
-			std::unordered_set<std::string> listed;
-			for (const auto &n : nodes) {
-				for (const auto &g : parents_of[dn_key(n)]) {
-					if (auto key = dn_key(g); !refs.contains(key) && listed.insert(key).second) {
-						groups.push_back(g);
-					}
-				}
-			}
-			if (!groups.empty()) {
-				auto read = co_await read_entries(groups, { "objectClass", "cn", "displayName", "memberOf" });
-				if (!read) {
-					co_return std::unexpected(std::move(read.error()));
-				}
-				for (const auto &g : groups) {
-					const auto key = dn_key(g);
-					group_ref ref{ .dn = g, .title = rdn_label(g) };
-					if (const auto it = read->find(key); it != read->end()) {
-						ref.title = title_of(it->second);
-						ref.kind = kind_of(it->second.find("objectClass"));
-						parents_of.try_emplace(key, values_of(it->second, "memberOf"));
-					}
-					refs.emplace(key, std::move(ref));
-				}
-			}
-			std::vector<std::vector<group_ref>> out;
-			for (const auto &n : nodes) {
-				auto &row = out.emplace_back();
-				for (const auto &g : parents_of[dn_key(n)]) {
-					row.push_back(refs.at(dn_key(g)));
-				}
-			}
-			co_return out;
+			co_return co_await graph.parents(*this, std::move(nodes));
 		};
 		co_return co_await expand_memberships(std::string(dn), parents, limits);
 	}
@@ -413,14 +505,9 @@ auto session::group_memberships(std::string_view dn, group_limits limits)
 	  [&](std::vector<std::string> nodes) -> task<ldap::result<std::vector<std::vector<group_ref>>>> {
 		co_return co_await fan_out<std::vector<group_ref>>(
 		  std::move(nodes), [&](const std::string &node) -> task<ldap::result<std::vector<group_ref>>> {
-			  const std::string value(ldap::escape_filter_value(node));
-			  std::string filter = std::format("(|(member={0})(uniqueMember={0})", value);
-			  if (dn_key(node) == self_key) {
-				  for (const auto &u : uids) {
-					  filter += std::format("(memberUid={})", ldap::escape_filter_value(u));
-				  }
-			  }
-			  co_return co_await find_groups(filter + ')');
+			  const bool is_self = dn_key(node) == self_key;
+			  co_return co_await find_groups(
+				listing_filter(node, is_self ? std::span(uids) : std::span<const std::string>{}));
 		  });
 	};
 	co_return co_await expand_memberships(std::string(dn), parents, limits);

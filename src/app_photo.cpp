@@ -1,7 +1,8 @@
 // The entry's photo in edit mode: thumbnailPhoto (Active Directory) or
 // jpegPhoto, picked from a file, cropped, downscaled and re-encoded
 // (photo.hpp), or removed, as pending edits like any other value.
-#include "app_detail.hpp"
+#include "app_photo.hpp"
+#include "app_edit.hpp"
 #include "file_io.hpp"
 #include "photo.hpp"
 
@@ -21,7 +22,7 @@ namespace {
 
 	constexpr std::uintmax_t max_photo_file = 16U << 20U;
 
-	// Where a photo goes for the entry being edited (an app::tab, private: deduced);
+	// Where a photo goes for the entry being edited (an tab, private: deduced);
 	// empty when it cannot take one.
 	template<class Tab> auto photo_target(const Tab &t) -> std::string
 	{
@@ -49,11 +50,11 @@ namespace {
 
 }// namespace
 
-void app::connect_photo_callbacks()
+void photo_editor::connect_callbacks()
 {
 	const auto &b = ui_->global<Browser>();
-	b.on_photo_pick(with_active([this](const auto &t) { pick_photo(t); }));
-	b.on_photo_chosen(with_active([this](const auto &t) { use_photo(t); }));
+	b.on_photo_pick(with_active([this](const auto &t) { pick(t); }));
+	b.on_photo_chosen(with_active([this](const auto &t) { use(t); }));
 	b.on_photo_removed(with_active([this](const auto &t) {
 		if (!t->edit) {
 			return;
@@ -62,12 +63,12 @@ void app::connect_photo_callbacks()
 		if (!attribute.empty()) {
 			t->edit_error = set_photo(*t->edit, attribute, {});
 		}
-		push_attributes(*t);
-		push_edit(*t);
+		app_.editor().push_attributes(*t);
+		app_.editor().push(*t);
 	}));
 }
 
-void app::push_photo(const tab &t)
+void photo_editor::push(const tab &t)
 {
 	if (active().get() != &t) {
 		return;
@@ -92,7 +93,7 @@ void app::push_photo(const tab &t)
 	b.set_entry_has_photo(!bytes.empty() && photo_shown_.size().width > 0);
 }
 
-void app::pick_photo(const std::shared_ptr<tab> &t)
+void photo_editor::pick(const std::shared_ptr<tab> &t)
 {
 	photo_attribute_ = photo_target(*t);
 	if (photo_attribute_.empty() || t->selected.empty()) {
@@ -100,7 +101,7 @@ void app::pick_photo(const std::shared_ptr<tab> &t)
 	}
 	const auto &b = ui_->global<Browser>();
 	const auto limits = limits_for(photo_attribute_);
-	dialog_dn_ = t->selected;
+	app_.editor().dialog_dn() = t->selected;
 	b.set_dialog_error("");
 	b.set_dialog_busy(false);
 	b.set_target_dn(slint::SharedString(t->selected));
@@ -120,7 +121,7 @@ void app::pick_photo(const std::shared_ptr<tab> &t)
 	b.set_dialog("photo");
 }
 
-void app::use_photo(const std::shared_ptr<tab> &t)
+void photo_editor::use(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
 	const auto file = read_file(detail::expand_home(to_string(b.get_file_path())), max_photo_file);
@@ -150,9 +151,9 @@ void app::use_photo(const std::shared_ptr<tab> &t)
 		b.set_dialog_error(slint::SharedString(error));
 		return;
 	}
-	close_dialog();
-	push_attributes(*t);
-	push_edit(*t);
+	app_.editor().close_dialog();
+	app_.editor().push_attributes(*t);
+	app_.editor().push(*t);
 }
 
 }// namespace browser

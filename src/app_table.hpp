@@ -1,77 +1,53 @@
-// A tab's Results table, saved-search editing and Reports page state
-// (src/app_table.cpp, src/app_reports.cpp).
+// The Results tab as a table, saved searches.
 #pragma once
 
-#include "app.h"
-#include "app_report_request.hpp"
-#include "reports.hpp"
-#include "results_table.hpp"
-#include "search.hpp"
-
-#include <cstddef>
-#include <memory>
-#include <optional>
-#include <string>
-#include <vector>
+#include "app_page.hpp"
 
 namespace browser {
 
-struct table_view
+class results_view : public app_page
 {
-	bool loaded = false;// the saved connection's settings read
-	bool table = false;// the Results tab as a table
-	std::vector<std::string> columns{};// the user's, kept with the saved connection
-	// The results shown, their cells in the order of the columns shown (the
-	// report's while one is shown), and the cells' text.
-	std::vector<search_hit> hits{};
-	std::vector<std::vector<std::string>> texts{};
-	std::vector<std::size_t> order{};// the rows: indexes into hits
-	int sort = -2;// -2 none, -1 the Name column, else a column
-	bool ascending = true;
+  public:
+	explicit results_view(app &a) : app_page(a) {}
+	void connect_callbacks();
+	// The table, its columns and the saved searches, for the tab shown.
+	void push(tab &t);
+	// New results (`append`: the next page), already through prepare_hits().
+	void show(tab &t, const std::vector<search_hit> &hits, bool append);
+	// A search's hits, read with `requested`: a report's checks, then the
+	// cells in the order of the columns shown.
+	void prepare_hits(tab &t, std::vector<search_hit> &hits, const std::vector<std::string> &requested);
+	// The results of a query run from here (a report, or the search again
+	// with new columns), as search() shows them.
+	void show_query(const std::shared_ptr<tab> &t,
+	  int query,
+	  ldap::result<search_hits> hits,
+	  const std::vector<std::string> &requested);
+	// A new search or report: the one running stopped and its answer
+	// ignored; the new one's number (tab::query).
+	static auto new_query(tab &t) -> int;
+	// No results shown and the tree unfiltered. `failed`: a search or report
+	// that failed, still the one shown (searched, its report kept).
+	void clear(const std::shared_ptr<tab> &t, bool failed = false);
+	// Writes the results as the table shows them (columns, order); false when
+	// the Results tab is not a table.
+	[[nodiscard]] auto export_shown(tab &t, const std::string &path, bool csv) -> bool;
+	void push_column_choices(tab &t);
 
-	// The report shown in the results, if any.
-	struct report_run
-	{
-		report_kind kind = report_kind::empty_groups;
-		int days = 0;
-		std::string title{};
-		report_query query{};// as built: its attributes are always requested
-		std::vector<std::string> columns{};// shown: the query's, as the user changed them
-		report_context context{};
-	};
-	std::optional<report_run> report{};
-
-	// What the server is, read once for the Reports page.
-	bool kind_known = false;
-	bool kind_loading = false;
-	bool active_directory = false;
-	std::shared_ptr<const directory_schema> schema{};
-	std::vector<report_definition> reports{};
-	int running = -1;// the report being run
-	int report_serial = 0;// the run `running` is about; Stop moves it on
-	std::string report_error{};
-
-	bool picker_open = false;
-	std::string picker_filter{};
-	int saved_editing = -2;// SavedSearches.editing
-	std::string saved_draft{};
-	std::string saved_error{};
-
-	std::shared_ptr<slint::VectorModel<TableRow>> model = std::make_shared<slint::VectorModel<TableRow>>();
-	std::shared_ptr<slint::VectorModel<TableColumn>> column_model = std::make_shared<slint::VectorModel<TableColumn>>();
-	std::shared_ptr<slint::VectorModel<Choice>> choice_model = std::make_shared<slint::VectorModel<Choice>>();
-	std::shared_ptr<slint::VectorModel<SavedSearchItem>> saved_model =
-	  std::make_shared<slint::VectorModel<SavedSearchItem>>();
-	std::shared_ptr<slint::VectorModel<ReportItem>> report_model = std::make_shared<slint::VectorModel<ReportItem>>();
-
-	// The columns shown: the report's, else the user's.
-	[[nodiscard]] auto shown() -> std::vector<std::string> & { return report ? report->columns : columns; }
-	[[nodiscard]] auto shown() const -> const std::vector<std::string> & { return report ? report->columns : columns; }
-	// The attributes a search of the results asks for.
-	[[nodiscard]] auto requested() const -> std::vector<std::string>
-	{
-		return report ? report_request(report->query, report->columns) : columns;
-	}
+  private:
+	// The results are gone (and the report with them).
+	void clear_rows(tab &t);
+	// The search or report shown, again (a column added).
+	void requery(const std::shared_ptr<tab> &t);
+	void push_rows(tab &t, bool reset);
+	void push_columns(const tab &t);
+	void toggle_column(const std::shared_ptr<tab> &t, const std::string &name);
+	void remove_column(const std::shared_ptr<tab> &t, int index);
+	void save_settings(tab &t);
+	void push_saved_searches(const tab &t);
+	void confirm_saved_search(const std::shared_ptr<tab> &t);
+	void run_saved_search(const std::shared_ptr<tab> &t, int index);
+	void delete_saved_search(const std::shared_ptr<tab> &t, int index);
 };
 
 }// namespace browser

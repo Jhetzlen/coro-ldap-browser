@@ -1,8 +1,10 @@
 // The Deleted page: Active Directory's deleted objects, listed from
 // CN=Deleted Objects, and their restore (an undelete to the last known
 // parent or another one, then the memberships the live feed saw lost).
-#include "app.hpp"
-#include "app_detail.hpp"
+#include "app_recycle.hpp"
+#include "app_edit.hpp"
+#include "app_io.hpp"
+#include "app_live.hpp"
 #include "text.hpp"
 #include "time_format.hpp"
 #include "values.hpp"
@@ -47,34 +49,34 @@ namespace {
 
 }// namespace
 
-void app::connect_recycle_callbacks()
+void recycle_page::connect_callbacks()
 {
 	const auto &r = ui_->global<RecycleBin>();
 	r.on_opened(with_active([this](const auto &t) {
 		if (!t->recycle.loaded && !t->recycle.loading && domain_controller(t->server_type)) {
-			load_deleted(t);
+			load(t);
 		}
-		push_recycle(*t);
+		push(*t);
 	}));
-	r.on_refresh(with_active([this](const auto &t) { load_deleted(t); }));
+	r.on_refresh(with_active([this](const auto &t) { load(t); }));
 	r.on_filter_changed(with_active([this](const auto &t) {
 		t->recycle.filter = to_string(ui_->global<RecycleBin>().get_filter());
-		push_recycle(*t);
+		push(*t);
 	}));
 	r.on_select(with_active([this](const auto &t, const slint::SharedString &dn) {
 		t->recycle.selected = to_string(dn);
-		push_recycle(*t);
+		push(*t);
 	}));
 	r.on_restore_requested(
-	  with_active([this](const auto &t, const slint::SharedString &dn) { open_recycle_restore(t, to_string(dn)); }));
+	  with_active([this](const auto &t, const slint::SharedString &dn) { open_restore(t, to_string(dn)); }));
 	r.on_restore_parent_edited(with_active([this](const auto &t, const slint::SharedString &parent) {
 		t->recycle.restore_parent = to_string(parent);
-		push_recycle_restore(*t);
+		push_restore(*t);
 	}));
-	r.on_restore(with_active([this](const auto &t) { restore_deleted(t); }));
+	r.on_restore(with_active([this](const auto &t) { restore(t); }));
 }
 
-void app::push_recycle(const tab &t)
+void recycle_page::push(const tab &t)
 {
 	if (active().get() != &t) {
 		return;
@@ -103,18 +105,18 @@ void app::push_recycle(const tab &t)
 	r.set_selected(slint::SharedString(v.selected));
 }
 
-void app::load_deleted(const std::shared_ptr<tab> &t)
+void recycle_page::load(const std::shared_ptr<tab> &t)
 {
 	auto &v = t->recycle;
 	if (!domain_controller(t->server_type)) {
-		push_recycle(*t);
+		push(*t);
 		return;
 	}
 	const int generation = ++v.generation;
 	v.loading = true;
 	v.error.clear();
 	v.error_details.clear();
-	push_recycle(*t);
+	push(*t);
 	run(
 	  t,
 	  [](std::unique_ptr<session> &s) { return s->deleted_objects(); },
@@ -128,7 +130,7 @@ void app::load_deleted(const std::shared_ptr<tab> &t)
 			  const auto why = explain(listing.error(), true);
 			  v.error = std::format("The deleted objects could not be listed: {}", why.summary);
 			  v.error_details = why.details;
-			  push_recycle(*t);
+			  push(*t);
 			  return;
 		  }
 		  v.loaded = true;
@@ -139,12 +141,12 @@ void app::load_deleted(const std::shared_ptr<tab> &t)
 		  if (!find_object(v, v.selected)) {
 			  v.selected.clear();
 		  }
-		  push_recycle(*t);
+		  push(*t);
 	  },
 	  { .read = true });
 }
 
-void app::open_recycle_restore(const std::shared_ptr<tab> &t, const std::string &dn)
+void recycle_page::open_restore(const std::shared_ptr<tab> &t, const std::string &dn)
 {
 	auto &v = t->recycle;
 	const auto *o = find_object(v, dn);
@@ -155,7 +157,7 @@ void app::open_recycle_restore(const std::shared_ptr<tab> &t, const std::string 
 	v.restoring = *o;
 	v.restore_parent = o->last_known_parent;
 	// The memberships it lost, when the live feed saw the delete.
-	restore_groups_.clear();
+	app_.live().restore_groups().clear();
 	std::vector<Choice> groups;
 	if (const auto original = restore_dn(*o, o->last_known_parent)) {
 		if (const auto *deletion = find_deletion(t->live.events, *original)) {
@@ -163,7 +165,7 @@ void app::open_recycle_restore(const std::shared_ptr<tab> &t, const std::string 
 				groups.push_back({ .checked = true,
 				  .detail = slint::SharedString(std::format("{}: {}", m.attribute, m.value)),
 				  .name = slint::SharedString(m.group) });
-				restore_groups_.emplace_back(std::move(m), true);
+				app_.live().restore_groups().emplace_back(std::move(m), true);
 			}
 		}
 	}
@@ -173,12 +175,12 @@ void app::open_recycle_restore(const std::shared_ptr<tab> &t, const std::string 
 	b.set_target_label(slint::SharedString(o->name));
 	b.set_dialog_error("");
 	b.set_dialog_busy(false);
-	push_recycle(*t);
-	push_recycle_restore(*t);
+	push(*t);
+	push_restore(*t);
 	b.set_dialog("recycle-restore");
 }
 
-void app::push_recycle_restore(const tab &t)
+void recycle_page::push_restore(const tab &t)
 {
 	if (active().get() != &t || !t.recycle.restoring) {
 		return;
@@ -194,7 +196,7 @@ void app::push_recycle_restore(const tab &t)
 	r.set_restore_dn(slint::SharedString(target && !is_deleted_dn(*target) ? *target : std::string()));
 }
 
-void app::restore_deleted(const std::shared_ptr<tab> &t)
+void recycle_page::restore(const std::shared_ptr<tab> &t)
 {
 	auto &v = t->recycle;
 	if (!v.restoring) {
@@ -212,7 +214,7 @@ void app::restore_deleted(const std::shared_ptr<tab> &t)
 	// Restored elsewhere: the memberships name it by its new DN.
 	const auto original = restore_dn(o, o.last_known_parent);
 	std::vector<lost_membership> groups;
-	for (const auto &[m, chosen] : restore_groups_) {
+	for (const auto &[m, chosen] : app_.live().restore_groups()) {
 		if (chosen) {
 			groups.push_back(m);
 			if (original && !same_dn(*original, *target) && !text::iequals(m.attribute, "memberUid")
@@ -240,14 +242,14 @@ void app::restore_deleted(const std::shared_ptr<tab> &t)
 	  },
 	  [this, deleted = o.dn, name = o.name, dn = *target, parent](const std::shared_ptr<tab> &t, restored r) {
 		  if (!r.undeleted) {
-			  dialog_failed(r.undeleted.error());
+			  app_.editor().dialog_failed(r.undeleted.error());
 			  return;
 		  }
 		  auto &v = t->recycle;
 		  std::erase_if(v.items, [&deleted](const deleted_object &x) { return x.dn == deleted; });
 		  v.selected.clear();
 		  v.restoring.reset();
-		  push_recycle(*t);
+		  push(*t);
 		  const auto &b = ui_->global<Browser>();
 		  if (!r.regroup.failures.empty()) {
 			  b.set_dialog_busy(false);
@@ -257,7 +259,7 @@ void app::restore_deleted(const std::shared_ptr<tab> &t)
 			  }
 			  b.set_dialog_error(slint::SharedString(text));
 		  } else {
-			  close_dialog();
+			  app_.editor().close_dialog();
 		  }
 		  const std::string done =
 			r.regroup.added > 0
@@ -266,9 +268,9 @@ void app::restore_deleted(const std::shared_ptr<tab> &t)
 		  b.set_toast(slint::SharedString(std::format("Restored {}", name)));
 		  set_status(*t, done);
 		  if (unsaved(*t)) {
-			  refresh_after(t, { dn });// the entry being edited stays shown
+			  app_.ldif().refresh_after(t, { dn });// the entry being edited stays shown
 		  } else {
-			  refresh_and_reveal(t, parent, dn);
+			  app_.editor().refresh_and_reveal(t, parent, dn);
 		  }
 	  });
 }

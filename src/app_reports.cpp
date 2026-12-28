@@ -1,8 +1,9 @@
 // The Reports page: the ready-made searches that apply to the server, run
 // into the Results tab's table.
-#include "app.hpp"
-#include "app_detail.hpp"
 
+#include "app_reports.hpp"
+#include "app_info.hpp"
+#include "app_table.hpp"
 #include <charconv>
 #include <chrono>
 #include <format>
@@ -42,37 +43,37 @@ namespace {
 
 }// namespace
 
-void app::connect_report_callbacks()
+void reports_page::connect_callbacks()
 {
 	const auto &r = ui_->global<Reports>();
 	r.on_opened(with_active([this](const auto &t) {
 		if (!t->table.kind_known) {
 			read_server_kind(t);
 		}
-		push_reports(*t);
+		push(*t);
 	}));
 	r.on_run(with_active([this](const auto &t, int index, const slint::SharedString &days) {
-		run_report(t, index, detail::to_string(days));
+		start(t, index, detail::to_string(days));
 	}));
 	r.on_stop(with_active([this](const auto &t) {
 		// Its searches are reads: abandoned, the result dropped (another query).
 		if (t->table.running >= 0) {
-			(void)new_query(*t);
+			(void)app_.results().new_query(*t);
 			t->table.running = -1;
 			++t->table.report_serial;// its late done() leaves the next run alone
 			set_status(*t, "Report stopped");
-			push_reports(*t);
+			push(*t);
 		}
 	}));
 }
 
-void app::read_server_kind(const std::shared_ptr<tab> &t)
+void reports_page::read_server_kind(const std::shared_ptr<tab> &t)
 {
 	if (t->table.kind_loading || t->table.kind_known) {
 		return;
 	}
 	t->table.kind_loading = true;
-	push_reports(*t);
+	push(*t);
 	run(
 	  t,
 	  [](std::unique_ptr<session> &s) { return std::pair{ s->active_directory(), s->schema() }; },
@@ -83,15 +84,15 @@ void app::read_server_kind(const std::shared_ptr<tab> &t)
 		  v.active_directory = kind.first;
 		  v.schema = std::move(kind.second);
 		  v.reports = available_reports(v.active_directory, v.schema.get());
-		  push_reports(*t);
+		  push(*t);
 		  if (v.picker_open) {
-			  push_column_choices(*t);
+			  app_.results().push_column_choices(*t);
 		  }
 	  },
 	  { .read = true });
 }
 
-void app::push_reports(const tab &t)
+void reports_page::push(const tab &t)
 {
 	if (active().get() != &t) {
 		return;
@@ -123,7 +124,7 @@ void app::push_reports(const tab &t)
 	r.set_error(slint::SharedString(v.report_error));
 }
 
-void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string &days_text)
+void reports_page::start(const std::shared_ptr<tab> &t, int index, const std::string &days_text)
 {
 	auto &v = t->table;
 	if (v.running >= 0 || index < 0 || static_cast<std::size_t>(index) >= v.reports.size() || t->roots.empty()) {
@@ -135,15 +136,15 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 		const auto [end, ec] = std::from_chars(days_text.data(), days_text.data() + days_text.size(), days);
 		if (ec != std::errc{} || end != days_text.data() + days_text.size() || days < 1 || days > max_report_days) {
 			v.report_error = std::format("Type a number of days from 1 to {}", max_report_days);
-			push_reports(*t);
+			push(*t);
 			return;
 		}
 	}
 	v.report_error.clear();
 	v.running = index;
 	const int serial = ++v.report_serial;
-	push_reports(*t);
-	const int query = new_query(*t);
+	push(*t);
+	const int query = app_.results().new_query(*t);
 	const report_context context{ .now = now_seconds() };
 	const std::string base = t->roots.front();
 	run(
@@ -186,12 +187,12 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 			  v.running = -1;
 		  }
 		  if (query != t->query) {
-			  push_reports(*t);// another search or report since
+			  push(*t);// another search or report since
 			  return;
 		  }
 		  if (!answer.query || !answer.hits) {
 			  v.report_error = answer.query ? std::string("The report could not be run") : answer.query.error();
-			  push_reports(*t);
+			  push(*t);
 			  return;
 		  }
 		  auto ctx = context;
@@ -209,10 +210,10 @@ void app::run_report(const std::shared_ptr<tab> &t, int index, const std::string
 		  t->results = { .base = base, .scope = 2, .text = answer.query->filter, .mode = 0 };
 		  t->view = view_browse;
 		  t->left_tab = results_tab;
-		  push_view(*t);
-		  push_table(*t);
-		  push_reports(*t);
-		  show_query_results(t, query, std::move(*answer.hits), answer.query->attributes);
+		  app_.pages().push(*t);
+		  app_.results().push(*t);
+		  push(*t);
+		  app_.results().show_query(t, query, std::move(*answer.hits), answer.query->attributes);
 	  },
 	  { .read = true });
 }

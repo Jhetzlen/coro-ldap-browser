@@ -1,6 +1,8 @@
 // The --screenshot scenes' made-up data: an Active Directory user without a
 // server, and made-up effective rights on it.
 #include "app_detail.hpp"
+#include "app_edit.hpp"
+#include "app_rights.hpp"
 #include "rights.hpp"
 #include "values.hpp"
 
@@ -98,9 +100,9 @@ void app::show_account_demo()
 	t->status = "Connected as Administrator (demo: no server)";
 	tabs_.push_back(t);
 	activate(tabs_.size() - 1);
-	push_attributes(*t);
+	editor().push_attributes(*t);
 	push_entry(*t);
-	push_edit(*t);
+	editor().push(*t);
 	push_status(*t);
 }
 
@@ -128,12 +130,12 @@ void app::show_rights_demo(std::string_view tip)
 		"lockoutTime" });
 	e.attributes.emplace_back(
 	  ldap::attribute_description::unchecked("sDRightsEffective"), std::initializer_list<std::string_view>{ "0" });
-	auto rights = ad_rights(e);
-	rights.dn = t->selected;
-	t->rights = std::make_shared<const entry_rights>(std::move(rights));
-	attach_rights(*t);
-	push_rights(*t);
-	push_attributes(*t);
+	auto demo = ad_rights(e);
+	demo.dn = t->selected;
+	t->rights = std::make_shared<const entry_rights>(std::move(demo));
+	rights().attach(*t);
+	rights().push(*t);
+	editor().push_attributes(*t);
 	ui_->global<Rights>().set_tip_attribute(slint::SharedString(tip));
 }
 

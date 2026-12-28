@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "app_connect.hpp"
 #include "cert_store.hpp"
 #include "dump.hpp"
 #include "screenshot.hpp"
@@ -44,7 +45,8 @@ struct options : browser::headless::scene_options
 				 "         [--cert file --key file | --cert file.pfx --cert-password pw | --cert-store thumbprint]\n"
 				 "         [--list-certificates]\n"
 				 "         [--name tab] [--profiles file] [--connect] [--dump] [--dark]\n"
-				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnect|home|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|classes|classes-pending|conflict|history|add-attribute|attribute-added|new-entry|delete|add-to-group[-done]|remove-member[-done]|groups|follow-link|ad-account|ad-password|palette|ad-rights|results-table|reports|report] "
+				 "         [--screenshot file.ppm [--scene welcome|connect|form|browse|disconnect|home|disconnected|reconnect|settings|delete-saved|upgrade|lost|search|search-tree|edit|classes|classes-pending|conflict|history|add-attribute|attribute-added|new-entry|delete|add-to-group[-done]|remove-member[-done]|groups|follow-link|ad-account|ad-password|palette|ad-rights|results-table|reports|report"
+				 "|schema|server|deleted|export|import[-done]|live[-deleted]|bulk-review|bulk-done|photo|rename|move|password] "
 				 "[--select dn] [--search text] [--tabs N] [--size WxH]]\n";
 	std::exit(2);// NOLINT(concurrency-mt-unsafe): argument parsing, before any thread starts
 }
@@ -228,8 +230,8 @@ auto run_gui(const options &o) -> int
 			  std::chrono::milliseconds(50), [&a] { a.window()->window().set_maximized(true); });
 		}
 		if (o.connect) {
-			a.fill_form(o.params, o.name);
-			a.submit();
+			a.connections().fill_form(o.params, o.name);
+			a.connections().submit();
 		}
 		// The window exists once the event loop runs: then its taskbar icon.
 		int tries = 0;

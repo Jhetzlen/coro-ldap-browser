@@ -445,6 +445,8 @@ class session
 	// What a delete of `dns` takes: the entries, the groups that list them.
 	[[nodiscard]] auto snapshot(const std::vector<std::string> &dns) -> task<change_record>;
 	[[nodiscard]] auto undo_one(const change_record &r, undo_report &report) -> task<std::expected<void, std::string>>;
+	struct snapshot_step;
+	struct undo_step;
 
 	[[nodiscard]] auto find_groups(std::string filter) -> task<ldap::result<std::vector<group_ref>>>;
 	[[nodiscard]] auto find_groups(ldap::filter filter) -> task<ldap::result<std::vector<group_ref>>>;

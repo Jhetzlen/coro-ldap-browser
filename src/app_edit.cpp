@@ -1,5 +1,11 @@
 // The editing half of app: edit mode, pending changes and the dialogs.
-#include "app_detail.hpp"
+#include "app_edit.hpp"
+#include "app_account.hpp"
+#include "app_files.hpp"
+#include "app_io.hpp"
+#include "app_live.hpp"
+#include "app_photo.hpp"
+#include "app_rights.hpp"
 #include "file_io.hpp"
 #include "text.hpp"
 
@@ -26,12 +32,30 @@ namespace {
 		assign(model, std::move(rows));
 	}
 
+	// The row keeps what was typed: the list builds its fields anew when
+	// scrolled or shown again.
+	void keep_typed(slint::VectorModel<AttrRow> &model,
+	  const slint::SharedString &name,
+	  int index,
+	  const slint::SharedString &text)
+	{
+		for (std::size_t i = 0; i < model.row_count(); ++i) {
+			auto row = *model.row_data(i);
+			if (!row.header && row.index == index && row.name == name) {
+				row.full = text;
+				row.changed = true;
+				model.set_row_data(i, row);
+				break;
+			}
+		}
+	}
+
 	constexpr std::uintmax_t max_file_size = 16U << 20U;
 	constexpr std::size_t max_optional_chips = 3;
 
 }// namespace
 
-void app::push_attributes(tab &t)
+void entry_editor::push_attributes(tab &t)
 {
 	std::vector<AttrRow> rows;
 	if (t.editing && t.edit) {
@@ -116,7 +140,7 @@ void app::push_attributes(tab &t)
 	assign(*t.attribute_model, std::move(rows));
 }
 
-void app::push_edit(const tab &t)
+void entry_editor::push(const tab &t)
 {
 	if (active().get() != &t) {
 		return;
@@ -155,7 +179,7 @@ void app::push_edit(const tab &t)
 		}
 	}
 	b.set_pending(std::make_shared<slint::VectorModel<DiffRow>>(std::move(lines)));
-	push_photo(t);
+	app_.photo().push(t);
 	const auto *classes = t.has_current ? t.current.user.find("objectClass") : nullptr;
 	const std::vector<std::string> names =
 	  classes ? std::vector<std::string>(classes->begin(), classes->end()) : std::vector<std::string>{};
@@ -181,7 +205,16 @@ void app::push_edit(const tab &t)
 	b.set_password_refused(slint::SharedString(password ? route.reason : std::string()));
 }
 
-void app::connect_edit_callbacks()
+void entry_editor::connect_callbacks()
+{
+	connect_edits();
+	connect_guard();
+	connect_dialogs();
+	connect_pickers();
+	connect_new_entry();
+}
+
+void entry_editor::connect_edits()
 {
 	const auto &b = ui_->global<Browser>();
 	b.on_edit_toggled(with_active([this](const auto &t) {
@@ -193,6 +226,46 @@ void app::connect_edit_callbacks()
 			set_editing(t, true);
 		}
 	}));
+	b.on_value_edited(
+	  with_active([this](const auto &t, const slint::SharedString &name, int index, const slint::SharedString &text) {
+		  if (t->edit) {
+			  t->edit_error = t->edit->set_value(to_string(name), static_cast<std::size_t>(index), to_string(text));
+			  keep_typed(*t->attribute_model, name, index, text);
+			  push(*t);
+		  }
+	  }));
+	b.on_value_removed(with_active([this](const auto &t, const slint::SharedString &name, int index) {
+		if (t->edit) {
+			t->edit_error = t->edit->remove_value(to_string(name), static_cast<std::size_t>(index));
+			push_attributes(*t);
+			push(*t);
+		}
+	}));
+	b.on_value_added(with_active([this](const auto &t, const slint::SharedString &name) {
+		if (t->edit) {
+			t->edit_error = t->edit->add_value(to_string(name));
+			push_attributes(*t);
+			push(*t);
+			focus_value(*t, to_string(name));
+		}
+	}));
+	b.on_apply(with_active([this](const auto &t) {
+		if (t->editing) {
+			apply(t);
+		}
+	}));
+	b.on_conflict_resolved(with_active([this](const auto &t, const slint::SharedString &attribute, int choice) {
+		if (t->edit) {
+			t->edit->resolve(to_string(attribute), static_cast<conflict_choice>(std::clamp(choice, 0, 2)));
+			push_attributes(*t);
+			push(*t);
+		}
+	}));
+}
+
+void entry_editor::connect_guard()
+{
+	const auto &b = ui_->global<Browser>();
 	b.on_guard_apply([this] {
 		const auto t = guarded_.lock();
 		if (!t || !after_guard_) {
@@ -201,7 +274,7 @@ void app::connect_edit_callbacks()
 		}
 		ui_->global<Browser>().set_dialog_busy(true);
 		ui_->global<Browser>().set_dialog_error("");
-		apply_edit(t, [this, weak = guarded_, then = after_guard_] {
+		apply(t, [this, weak = guarded_, then = after_guard_] {
 			if (ui_->global<Browser>().get_dialog() != "unsaved") {
 				return;
 			}
@@ -224,53 +297,38 @@ void app::connect_edit_callbacks()
 		t->edit_error.clear();
 		t->conflict = false;
 		push_attributes(*t);
-		push_edit(*t);
+		push(*t);
 		then(t);
 	});
-	b.on_value_edited(
-	  with_active([this](const auto &t, const slint::SharedString &name, int index, const slint::SharedString &text) {
-		  if (t->edit) {
-			  t->edit_error = t->edit->set_value(to_string(name), static_cast<std::size_t>(index), to_string(text));
-			  // The row keeps what was typed: the list builds its fields anew when
-			  // scrolled or shown again.
-			  for (std::size_t i = 0; i < t->attribute_model->row_count(); ++i) {
-				  auto row = *t->attribute_model->row_data(i);
-				  if (!row.header && row.index == index && row.name == name) {
-					  row.full = text;
-					  row.changed = true;
-					  t->attribute_model->set_row_data(i, row);
-					  break;
-				  }
-			  }
-			  push_edit(*t);
-		  }
-	  }));
-	b.on_value_removed(with_active([this](const auto &t, const slint::SharedString &name, int index) {
-		if (t->edit) {
-			t->edit_error = t->edit->remove_value(to_string(name), static_cast<std::size_t>(index));
-			push_attributes(*t);
-			push_edit(*t);
-		}
-	}));
-	b.on_value_added(with_active([this](const auto &t, const slint::SharedString &name) {
-		if (t->edit) {
-			t->edit_error = t->edit->add_value(to_string(name));
-			push_attributes(*t);
-			push_edit(*t);
-			focus_value(*t, to_string(name));
-		}
-	}));
-	b.on_apply(with_active([this](const auto &t) {
-		if (t->editing) {
-			apply_edit(t);
-		}
-	}));
+}
 
-	b.on_conflict_resolved(with_active([this](const auto &t, const slint::SharedString &attribute, int choice) {
-		if (t->edit) {
-			t->edit->resolve(to_string(attribute), static_cast<conflict_choice>(std::clamp(choice, 0, 2)));
-			push_attributes(*t);
-			push_edit(*t);
+void entry_editor::connect_dialogs()
+{
+	const auto &b = ui_->global<Browser>();
+	b.on_open_dialog(with_active([this](const auto &t, const slint::SharedString &kind, const slint::SharedString &dn) {
+		open_dialog(t, to_string(kind), to_string(dn));
+	}));
+	b.on_dialog_closed([this] { close_dialog(); });
+	b.on_cancel_operation([this] {
+		app_.stop_operation();// the running operation's: the dialog can't be closed meanwhile
+		ui_->global<Browser>().set_dialog_stopping(true);
+	});
+	b.on_rename_entry(with_active([this](const auto &t) { rename_entry(t, false); }));
+	b.on_move_entry(with_active([this](const auto &t) { rename_entry(t, true); }));
+	b.on_delete_entry(with_active([this](const auto &t) { delete_entry(t); }));
+	b.on_set_password(with_active([this](const auto &t) { set_password(t); }));
+}
+
+void entry_editor::connect_pickers()
+{
+	const auto &b = ui_->global<Browser>();
+	b.on_picker_filter_changed(with_active([this](const auto &t) {
+		if (ui_->global<Browser>().get_dialog() == "new-entry") {
+			build_new_entry(*t, false);
+		} else if (ui_->global<Browser>().get_dialog() == "classes") {
+			push_classes(*t);
+		} else {
+			push_addable(*t);
 		}
 	}));
 	b.on_class_toggled(with_active([this](const auto &t, const slint::SharedString &name) {
@@ -287,24 +345,7 @@ void app::connect_edit_callbacks()
 		  slint::SharedString(it->present ? t->edit->remove_class(cls) : t->edit->add_class(cls)));
 		push_classes(*t);
 		push_attributes(*t);
-		push_edit(*t);
-	}));
-	b.on_open_dialog(with_active([this](const auto &t, const slint::SharedString &kind, const slint::SharedString &dn) {
-		open_dialog(t, to_string(kind), to_string(dn));
-	}));
-	b.on_dialog_closed([this] { close_dialog(); });
-	b.on_cancel_operation([this] {
-		operation_stop_.request_stop();// the running operation's: the dialog can't be closed meanwhile
-		ui_->global<Browser>().set_dialog_stopping(true);
-	});
-	b.on_picker_filter_changed(with_active([this](const auto &t) {
-		if (ui_->global<Browser>().get_dialog() == "new-entry") {
-			build_new_entry(*t, false);
-		} else if (ui_->global<Browser>().get_dialog() == "classes") {
-			push_classes(*t);
-		} else {
-			push_addable(*t);
-		}
+		push(*t);
 	}));
 	b.on_attribute_added(with_active([this](const auto &t, const slint::SharedString &name) {
 		if (t->edit) {
@@ -314,12 +355,17 @@ void app::connect_edit_callbacks()
 			t->attribute_filter.clear();
 			ui_->global<Browser>().set_attribute_filter("");
 			push_attributes(*t);
-			push_edit(*t);
+			push(*t);
 			focus_value(*t, to_string(name));
 		}
 	}));
 	b.on_file_path_changed([this] { preview_file(); });
 	b.on_file_chosen(with_active([this](const auto &t) { use_file(t); }));
+}
+
+void entry_editor::connect_new_entry()
+{
+	const auto &b = ui_->global<Browser>();
 	b.on_new_template_changed(with_active([this](const auto &t) {
 		new_classes_.clear();
 		build_new_entry(*t, true);
@@ -332,17 +378,7 @@ void app::connect_edit_callbacks()
 		build_new_entry(*t, false);
 	}));
 	b.on_new_class_toggled(with_active([this](const auto &t, const slint::SharedString &name) {
-		const std::string n = to_string(name);
-		const auto *c = t->schema ? t->schema->object_class(n) : nullptr;
-		if (std::erase(new_classes_, n) == 0) {
-			if (c != nullptr && c->kind == ldap::object_class_kind::structural) {
-				std::erase_if(new_classes_, [&t](const std::string &x) {
-					const auto *o = t->schema->object_class(x);
-					return o != nullptr && o->kind == ldap::object_class_kind::structural;
-				});
-			}
-			new_classes_.push_back(n);
-		}
+		toggle_new_class(*t, to_string(name));
 		build_new_entry(*t, true);
 	}));
 	b.on_optional_filter_changed(with_active([this](const auto &t) { build_new_entry(*t, true); }));
@@ -351,14 +387,24 @@ void app::connect_edit_callbacks()
 		build_new_entry(*t, true);
 	}));
 	b.on_create_entry(with_active([this](const auto &t) { create_entry(t); }));
-	b.on_rename_entry(with_active([this](const auto &t) { rename_entry(t, false); }));
-	b.on_move_entry(with_active([this](const auto &t) { rename_entry(t, true); }));
-	b.on_delete_entry(with_active([this](const auto &t) { delete_entry(t); }));
-	b.on_set_password(with_active([this](const auto &t) { set_password(t); }));
+}
+
+void entry_editor::toggle_new_class(const tab &t, const std::string &n)
+{
+	const auto *c = t.schema ? t.schema->object_class(n) : nullptr;
+	if (std::erase(new_classes_, n) == 0) {
+		if (c != nullptr && c->kind == ldap::object_class_kind::structural) {
+			std::erase_if(new_classes_, [&t](const std::string &x) {
+				const auto *o = t.schema->object_class(x);
+				return o != nullptr && o->kind == ldap::object_class_kind::structural;
+			});
+		}
+		new_classes_.push_back(n);
+	}
 }
 
 // The attribute's last value scrolled to and focused, ready to type in.
-void app::focus_value(const tab &t, const std::string &attribute)
+void entry_editor::focus_value(const tab &t, const std::string &attribute)
 {
 	if (active().get() != &t) {
 		return;
@@ -389,22 +435,22 @@ void app::focus_value(const tab &t, const std::string &attribute)
 	b.set_attribute_scroll_serial(b.get_attribute_scroll_serial() + 1);
 }
 
-void app::set_editing(const std::shared_ptr<tab> &t, bool on)
+void entry_editor::set_editing(const std::shared_ptr<tab> &t, bool on)
 {
 	t->editing = on;
 	t->edit.reset();
 	if (t->editing && t->has_current) {
 		t->edit.emplace(t->current.user, t->schema);
-		attach_rights(*t);
+		app_.rights().attach(*t);
 	}
 	t->edit_error.clear();
 	t->conflict = false;
 	push_attributes(*t);
-	push_edit(*t);
-	push_deleted(*t);
+	push(*t);
+	app_.live().push_deleted(*t);
 }
 
-void app::leave_entry(const std::shared_ptr<tab> &t, std::function<void(const std::shared_ptr<tab> &)> proceed)
+void entry_editor::leave_entry(const std::shared_ptr<tab> &t, std::function<void(const std::shared_ptr<tab> &)> proceed)
 {
 	if (!unsaved(*t)) {
 		proceed(t);
@@ -420,7 +466,7 @@ void app::leave_entry(const std::shared_ptr<tab> &t, std::function<void(const st
 	b.set_dialog("unsaved");
 }
 
-void app::open_entry(const std::shared_ptr<tab> &t, const std::string &dn)
+void entry_editor::open_entry(const std::shared_ptr<tab> &t, const std::string &dn)
 {
 	if (same_dn(dn, t->selected) && unsaved(*t)) {
 		return;
@@ -428,14 +474,14 @@ void app::open_entry(const std::shared_ptr<tab> &t, const std::string &dn)
 	leave_entry(t, [this, dn](const std::shared_ptr<tab> &t) { select(t, dn); });
 }
 
-void app::apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then)
+void entry_editor::apply(const std::shared_ptr<tab> &t, std::function<void()> then)
 {
 	if (!t->edit || t->applying) {
 		return;
 	}
 	const auto refuse = [this, &t, &then](std::string why) {
 		t->edit_error = std::move(why);
-		push_edit(*t);
+		push(*t);
 		if (then) {
 			const auto &b = ui_->global<Browser>();
 			b.set_dialog_busy(false);
@@ -461,7 +507,7 @@ void app::apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then)
 	}
 	t->applying = true;
 	t->edit_error.clear();
-	push_edit(*t);
+	push(*t);
 	run(
 	  t,
 	  [dn = t->edit->dn(), changes = std::move(changes), guard = change_guard(t->current)](
@@ -471,7 +517,7 @@ void app::apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then)
 		  if (!done) {
 			  t->conflict = done.error().code == ldap::errc::assertion_failed;
 			  t->edit_error = t->conflict ? std::string() : explain(done.error(), ad_family(t->server_type)).summary;
-			  push_edit(*t);
+			  push(*t);
 			  if (then) {
 				  const auto &b = ui_->global<Browser>();
 				  b.set_dialog_busy(false);
@@ -495,7 +541,7 @@ void app::apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then)
 		  if (shown(*t)) {
 			  ui_->global<Browser>().set_toast("Changes saved");
 		  }
-		  push_edit(*t);
+		  push(*t);
 		  if (same_dn(t->selected, dn)) {
 			  select(t, t->selected);
 		  }
@@ -505,7 +551,7 @@ void app::apply_edit(const std::shared_ptr<tab> &t, std::function<void()> then)
 	  });
 }
 
-void app::reload_entry(const std::shared_ptr<tab> &t)
+void entry_editor::reload_entry(const std::shared_ptr<tab> &t)
 {
 	if (t->selected.empty()) {
 		return;
@@ -516,7 +562,7 @@ void app::reload_entry(const std::shared_ptr<tab> &t)
 	  [this, dn = t->selected](const std::shared_ptr<tab> &t, ldap::result<entry_data> e) {
 		  if (!e) {
 			  t->edit_error = explain(e.error(), ad_family(t->server_type)).summary;
-			  push_edit(*t);
+			  push(*t);
 			  return;
 		  }
 		  if (!same_dn(dn, t->selected) || !t->edit) {
@@ -528,12 +574,12 @@ void app::reload_entry(const std::shared_ptr<tab> &t)
 		  t->conflict = true;
 		  t->edit_error.clear();
 		  push_attributes(*t);
-		  push_edit(*t);
+		  push(*t);
 	  },
 	  { .read = true });
 }
 
-void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::string dn)
+void entry_editor::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::string dn)
 {
 	if ((kind == "new-entry" || kind == "rename" || kind == "move" || kind == "delete" || kind == "import")
 		&& unsaved(*t)) {
@@ -544,21 +590,9 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 	}
 	const auto &b = ui_->global<Browser>();
 	if (kind == "password") {
-		const auto *classes = t->has_current ? t->current.user.find("objectClass") : nullptr;
-		const std::vector<std::string> names =
-		  classes ? std::vector<std::string>(classes->begin(), classes->end()) : std::vector<std::string>{};
-		const auto route =
-		  choose_password_route(t->server_type, t->password_modify, names, t->account && t->account->encrypted);
-		if (route.route == password_route::refused) {
-			set_status(*t, route.reason, true);
+		kind = password_dialog(*t);
+		if (kind.empty()) {
 			return;
-		}
-		if (route.route == password_route::unicode_pwd) {
-			if (!t->account) {
-				set_status(*t, "The account is still being read: try again in a moment", true);
-				return;
-			}
-			kind = "ad-password";// Active Directory has no Password Modify: unicodePwd
 		}
 	}
 	if (kind == "file") {
@@ -578,122 +612,190 @@ void app::open_dialog(const std::shared_ptr<tab> &t, std::string kind, std::stri
 	b.set_target_label(slint::SharedString(rdn_label(dn)));
 	b.set_picker_filter("");
 	if (kind == "delete" || kind == "rename" || kind == "move") {
-		b.set_dialog_error(slint::SharedString(rights_refusal(*t, dn, kind)));
+		b.set_dialog_error(slint::SharedString(app_.rights().why_refused(*t, dn, kind)));
 	}
 	if (kind == "new-entry") {
-		const auto rows = t->tree.rows();
-		const auto row = std::ranges::find(rows, dn, &tree_row::dn);
-		std::string parent = dn;
-		if (row != rows.end() && !row->expandable) {
-			parent = parent_text(dn);
-		}
-		if (parent.empty() && !t->roots.empty()) {
-			parent = t->roots.front();
-		}
-		dialog_dn_ = parent;
-		b.set_new_parent(slint::SharedString(parent));
-		b.set_new_template(0);
-		b.set_new_rdn(0);
-		new_classes_.clear();
-		new_fields_.clear();
-		b.set_optional_filter("");
-		build_new_entry(*t, true);
+		open_new_entry(*t, dn);
 	} else if (kind == "rename") {
-		auto parsed = ldap::dn::parse(dn);
-		b.set_rename_rdn(slint::SharedString(
-		  parsed && !parsed->empty() ? std::string(parsed->rdns().front().to_string()) : std::string()));
-		b.set_rename_delete_old(true);
+		open_rename(dn);
 	} else if (kind == "move") {
-		std::vector<Choice> targets;
-		const std::string here = parent_text(dn);
-		for (const auto &r : t->tree.rows()) {
-			const bool inside = same_dn(r.dn, dn) || r.dn.ends_with("," + dn);
-			if ((r.expandable || r.depth == 0) && !inside && !same_dn(r.dn, here)) {
-				targets.push_back(
-				  { .checked = false, .detail = slint::SharedString(r.dn), .name = slint::SharedString(r.dn) });
-			}
-		}
-		b.set_move_targets(std::make_shared<slint::VectorModel<Choice>>(std::move(targets)));
-		b.set_move_superior("");
+		open_move(*t, dn);
 	} else if (kind == "delete") {
-		b.set_delete_count(-1);
-		b.set_delete_undo(domain_controller(t->server_type)
-							? "You can restore it from the Deleted tab as long as the server keeps it."
-							: "You can undo it from the History tab.");
-		b.set_delete_done(0);
-		b.set_delete_confirmed_subtree(false);
-		b.set_delete_result("");
-		delete_list_.clear();
-		run(
-		  t,
-		  [dn](std::unique_ptr<session> &s) { return s->subtree(dn); },
-		  [this](const std::shared_ptr<tab> &, ldap::result<std::vector<std::string>> all) {
-			  if (!all) {
-				  dialog_failed(all.error());
-				  return;
-			  }
-			  delete_list_ = std::move(*all);
-			  ui_->global<Browser>().set_delete_count(static_cast<int>(delete_list_.size()));
-		  },
-		  { .read = true });
+		open_delete(t, dn);
 	} else if (kind == "password") {
-		b.set_new_password("");
-		b.set_confirm_password("");
-		b.set_generate_password(false);
-		b.set_generated_password("");
+		open_password();
 	} else if (kind == "ad-password") {
-		open_account_password(*t);
+		app_.account().open_password(*t);
 	} else if (kind == "file") {
-		b.set_file_attribute(slint::SharedString(file_attribute_));
-		b.set_file_path("");
-		b.set_file_has_preview(false);
-		b.set_file_info("");
+		open_file();
 	} else if (kind == "restore") {
-		restore_groups_.clear();
-		std::vector<Choice> rows;
-		if (t->deleted) {
-			for (const auto &m : t->deleted->memberships) {
-				restore_groups_.emplace_back(m, true);
-				rows.push_back({ .checked = true,
-				  .detail = slint::SharedString(std::format("{}: {}", m.attribute, m.value)),
-				  .name = slint::SharedString(m.group) });
-			}
-		}
-		b.set_restore_groups(std::make_shared<slint::VectorModel<Choice>>(std::move(rows)));
+		open_restore(*t);
 	} else if (kind == "add-attribute") {
 		push_addable(*t);
 	} else if (kind == "classes") {
 		push_classes(*t);
 	} else if (kind == "export") {
-		prepare_export(*t, dn, from_tree);
+		app_.ldif().prepare_export(*t, dn, from_tree);
 	} else if (kind == "import") {
-		++import_generation_;
-		import_records_.clear();
-		detail::assign(*import_model_, {});
-		b.set_import_path("");
-		b.set_import_state(0);
-		b.set_import_problems("");
-		b.set_import_result("");
-		b.set_import_done(0);
+		open_import();
 	}
 	b.set_dialog(slint::SharedString(kind));
 }
 
-void app::close_dialog()
+// The dialog that sets the password; empty when there is none, the status line says why.
+auto entry_editor::password_dialog(tab &t) -> std::string
+{
+	const auto *classes = t.has_current ? t.current.user.find("objectClass") : nullptr;
+	const std::vector<std::string> names =
+	  classes ? std::vector<std::string>(classes->begin(), classes->end()) : std::vector<std::string>{};
+	const auto route =
+	  choose_password_route(t.server_type, t.password_modify, names, t.account && t.account->encrypted);
+	if (route.route == password_route::refused) {
+		set_status(t, route.reason, true);
+		return {};
+	}
+	if (route.route == password_route::unicode_pwd) {
+		if (!t.account) {
+			set_status(t, "The account is still being read: try again in a moment", true);
+			return {};
+		}
+		return "ad-password";// Active Directory has no Password Modify: unicodePwd
+	}
+	return "password";
+}
+
+void entry_editor::open_new_entry(const tab &t, const std::string &dn)
+{
+	const auto &b = ui_->global<Browser>();
+	const auto rows = t.tree.rows();
+	const auto row = std::ranges::find(rows, dn, &tree_row::dn);
+	std::string parent = dn;
+	if (row != rows.end() && !row->expandable) {
+		parent = parent_text(dn);
+	}
+	if (parent.empty() && !t.roots.empty()) {
+		parent = t.roots.front();
+	}
+	dialog_dn_ = parent;
+	b.set_new_parent(slint::SharedString(parent));
+	b.set_new_template(0);
+	b.set_new_rdn(0);
+	new_classes_.clear();
+	new_fields_.clear();
+	b.set_optional_filter("");
+	build_new_entry(t, true);
+}
+
+void entry_editor::open_rename(const std::string &dn)
+{
+	const auto &b = ui_->global<Browser>();
+	auto parsed = ldap::dn::parse(dn);
+	b.set_rename_rdn(slint::SharedString(
+	  parsed && !parsed->empty() ? std::string(parsed->rdns().front().to_string()) : std::string()));
+	b.set_rename_delete_old(true);
+}
+
+void entry_editor::open_move(const tab &t, const std::string &dn)
+{
+	const auto &b = ui_->global<Browser>();
+	std::vector<Choice> targets;
+	const std::string here = parent_text(dn);
+	for (const auto &r : t.tree.rows()) {
+		const bool inside = same_dn(r.dn, dn) || r.dn.ends_with("," + dn);
+		if ((r.expandable || r.depth == 0) && !inside && !same_dn(r.dn, here)) {
+			targets.push_back(
+			  { .checked = false, .detail = slint::SharedString(r.dn), .name = slint::SharedString(r.dn) });
+		}
+	}
+	b.set_move_targets(std::make_shared<slint::VectorModel<Choice>>(std::move(targets)));
+	b.set_move_superior("");
+}
+
+void entry_editor::open_delete(const std::shared_ptr<tab> &t, const std::string &dn)
+{
+	const auto &b = ui_->global<Browser>();
+	b.set_delete_count(-1);
+	b.set_delete_undo(domain_controller(t->server_type)
+						? "You can restore it from the Deleted tab as long as the server keeps it."
+						: "You can undo it from the History tab.");
+	b.set_delete_done(0);
+	b.set_delete_confirmed_subtree(false);
+	b.set_delete_result("");
+	delete_list_.clear();
+	run(
+	  t,
+	  [dn](std::unique_ptr<session> &s) { return s->subtree(dn); },
+	  [this](const std::shared_ptr<tab> &, ldap::result<std::vector<std::string>> all) {
+		  if (!all) {
+			  dialog_failed(all.error());
+			  return;
+		  }
+		  delete_list_ = std::move(*all);
+		  ui_->global<Browser>().set_delete_count(static_cast<int>(delete_list_.size()));
+	  },
+	  { .read = true });
+}
+
+void entry_editor::open_password()
+{
+	const auto &b = ui_->global<Browser>();
+	b.set_new_password("");
+	b.set_confirm_password("");
+	b.set_generate_password(false);
+	b.set_generated_password("");
+}
+
+void entry_editor::open_file()
+{
+	const auto &b = ui_->global<Browser>();
+	b.set_file_attribute(slint::SharedString(file_attribute_));
+	b.set_file_path("");
+	b.set_file_has_preview(false);
+	b.set_file_info("");
+}
+
+void entry_editor::open_restore(const tab &t)
+{
+	const auto &b = ui_->global<Browser>();
+	app_.live().restore_groups().clear();
+	std::vector<Choice> rows;
+	if (t.deleted) {
+		for (const auto &m : t.deleted->memberships) {
+			app_.live().restore_groups().emplace_back(m, true);
+			rows.push_back({ .checked = true,
+			  .detail = slint::SharedString(std::format("{}: {}", m.attribute, m.value)),
+			  .name = slint::SharedString(m.group) });
+		}
+	}
+	b.set_restore_groups(std::make_shared<slint::VectorModel<Choice>>(std::move(rows)));
+}
+
+void entry_editor::open_import()
+{
+	const auto &b = ui_->global<Browser>();
+	app_.ldif().forget_import();
+	b.set_import_path("");
+	b.set_import_state(0);
+	b.set_import_problems("");
+	b.set_import_result("");
+	b.set_import_done(0);
+}
+
+void entry_editor::close_dialog()
 {
 	const auto &b = ui_->global<Browser>();
 	guarded_.reset();
 	after_guard_ = {};
-	forget_replace();
+	app_.files().forget_replace();
 	b.set_dialog("");
 	b.set_new_password("");
 	b.set_confirm_password("");
 	b.set_dialog_busy(false);
 	b.set_dialog_stopping(false);
-	clear_account_dialog();
+	app_.account().clear_dialog();
 }
 
-void app::dialog_failed(const ldap::error &e)
+void entry_editor::dialog_failed(const ldap::error &e)
 {
 	const auto &b = ui_->global<Browser>();
 	b.set_dialog_busy(false);
@@ -702,7 +804,7 @@ void app::dialog_failed(const ldap::error &e)
 	b.set_dialog_error(slint::SharedString(why.summary));
 }
 
-void app::push_classes(const tab &t)
+void entry_editor::push_classes(const tab &t)
 {
 	const auto &b = ui_->global<Browser>();
 	const auto filter = text::ascii_lower(to_string(b.get_picker_filter()));
@@ -725,7 +827,7 @@ void app::push_classes(const tab &t)
 	b.set_class_choices(std::make_shared<slint::VectorModel<Choice>>(std::move(present)));
 }
 
-void app::push_addable(const tab &t)
+void entry_editor::push_addable(const tab &t)
 {
 	std::vector<Choice> items;
 	if (t.edit) {
@@ -747,7 +849,7 @@ void app::push_addable(const tab &t)
 	ui_->global<Browser>().set_addable(std::make_shared<slint::VectorModel<Choice>>(std::move(items)));
 }
 
-void app::build_new_entry(const tab &t, bool reset)
+void entry_editor::build_new_entry(const tab &t, bool reset)
 {
 	const auto &b = ui_->global<Browser>();
 	const auto kind = static_cast<entry_template>(std::clamp(b.get_new_template(), 0, 3));
@@ -829,7 +931,7 @@ void app::build_new_entry(const tab &t, bool reset)
 		const std::string filter = to_string(b.get_picker_filter());
 		const auto class_list = [&](ldap::object_class_kind k) {
 			std::vector<Choice> out;
-			for (const auto &c : new_entry_classes(t, dialog_dn_, k)) {
+			for (const auto &c : app_.rights().new_entry_classes(t, dialog_dn_, k)) {
 				const bool chosen = std::ranges::find(new_classes_, c) != new_classes_.end();
 				if (chosen || filter.empty() || k != ldap::object_class_kind::structural || contains_ci(c, filter)) {
 					out.push_back({ .checked = chosen, .detail = {}, .name = slint::SharedString(c) });
@@ -844,10 +946,10 @@ void app::build_new_entry(const tab &t, bool reset)
 	  std::ranges::find_if(new_fields_, [&rdn](const new_field &f) { return iequals(f.name, rdn); });
 	b.set_new_dn(
 	  slint::SharedString(child_dn(rdn, value == new_fields_.end() ? std::string() : value->value, dialog_dn_)));
-	check_new_entry_rights(t, classes);
+	app_.rights().check_new_entry(t, classes);
 }
 
-void app::create_entry(const std::shared_ptr<tab> &t)
+void entry_editor::create_entry(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
 	const std::string dn = to_string(b.get_new_dn());
@@ -890,7 +992,7 @@ void app::create_entry(const std::shared_ptr<tab> &t)
 	  });
 }
 
-void app::rename_entry(const std::shared_ptr<tab> &t, bool move)
+void entry_editor::rename_entry(const std::shared_ptr<tab> &t, bool move)
 {
 	const auto &b = ui_->global<Browser>();
 	const std::string dn = dialog_dn_;
@@ -916,13 +1018,13 @@ void app::rename_entry(const std::shared_ptr<tab> &t, bool move)
 		  set_status(*t, std::format("Now {}", *moved));
 		  const std::string old_parent = parent_text(dn);
 		  if (!superior.empty() && t->tree.reload(old_parent)) {
-			  load_children(t, old_parent);
+			  app_.load_children(t, old_parent);
 		  }
 		  refresh_and_reveal(t, superior.empty() ? old_parent : superior, *moved);
 	  });
 }
 
-void app::delete_entry(const std::shared_ptr<tab> &t)
+void entry_editor::delete_entry(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
 	if (delete_list_.empty()) {
@@ -931,7 +1033,7 @@ void app::delete_entry(const std::shared_ptr<tab> &t)
 	b.set_dialog_busy(true);
 	b.set_dialog_stopping(false);
 	b.set_delete_done(0);
-	const auto operation = start_operation();
+	const auto operation = app_.start_operation();
 	const int op = operation.second;
 	const std::stop_token stop = operation.first;
 	run(
@@ -946,7 +1048,7 @@ void app::delete_entry(const std::shared_ptr<tab> &t)
 		  const auto &b = ui_->global<Browser>();
 		  const std::string parent = parent_text(dn);
 		  if (report.deleted > 0 && t->tree.reload(parent)) {
-			  load_children(t, parent);
+			  app_.load_children(t, parent);
 		  }
 		  std::string stopped;
 		  if (report.stopped) {
@@ -958,7 +1060,7 @@ void app::delete_entry(const std::shared_ptr<tab> &t)
 				explain(*report.failure).summary,
 				report.failed_dn);
 		  }
-		  if (op != operation_serial_) {
+		  if (op != app_.operation()) {
 			  // Another dialog's operation since: the status line alone.
 			  set_status(*t,
 				stopped.empty() ? std::format("Deleted {} entries", report.deleted) : stopped,
@@ -984,7 +1086,7 @@ void app::delete_entry(const std::shared_ptr<tab> &t)
 	  });
 }
 
-void app::set_password(const std::shared_ptr<tab> &t)
+void entry_editor::set_password(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
 	const bool generate = b.get_generate_password();
@@ -1016,7 +1118,7 @@ void app::set_password(const std::shared_ptr<tab> &t)
 	  });
 }
 
-void app::preview_file()
+void entry_editor::preview_file()
 {
 	const auto &b = ui_->global<Browser>();
 	const std::filesystem::path path(detail::expand_home(to_string(b.get_file_path())));
@@ -1037,7 +1139,7 @@ void app::preview_file()
 	b.set_file_has_preview(image.size().width > 0);
 }
 
-void app::use_file(const std::shared_ptr<tab> &t)
+void entry_editor::use_file(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
 	const auto bytes = read_file(detail::expand_home(to_string(b.get_file_path())), max_file_size);
@@ -1059,17 +1161,17 @@ void app::use_file(const std::shared_ptr<tab> &t)
 	}
 	close_dialog();
 	push_attributes(*t);
-	push_edit(*t);
+	push(*t);
 }
 
-void app::refresh_and_reveal(const std::shared_ptr<tab> &t, const std::string &parent, const std::string &dn)
+void entry_editor::refresh_and_reveal(const std::shared_ptr<tab> &t, const std::string &parent, const std::string &dn)
 {
 	t->reveal_target = dn;
 	if (t->tree.reload(parent)) {
-		load_children(t, parent);
+		app_.load_children(t, parent);
 		return;
 	}
-	continue_reveal(t);
+	app_.continue_reveal(t);
 }
 
 }// namespace browser

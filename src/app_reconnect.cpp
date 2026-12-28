@@ -1,7 +1,9 @@
 // A connection kept alive: plain LDAP encrypted in place (StartTLS or LDAPS),
 // a lost connection reconnected after a backoff, the pool's notices.
-#include "app_detail.hpp"
 
+#include "app_reconnect.hpp"
+#include "app_connect.hpp"
+#include "app_nav.hpp"
 #include <format>
 #include <utility>
 
@@ -12,7 +14,7 @@ namespace {
 
 }// namespace
 
-void app::upgrade_tls(const std::shared_ptr<tab> &t)
+void reconnector::upgrade_tls(const std::shared_ptr<tab> &t)
 {
 	const auto &b = ui_->global<Browser>();
 	if (t->params.security != transport::plain || b.get_upgrading()) {
@@ -68,17 +70,17 @@ void app::upgrade_tls(const std::shared_ptr<tab> &t)
 		  // A saved connection stays encrypted next time; a remembered
 		  // password follows the new address.
 		  bool saved = false;
-		  if (const profile *saved_as = saved_profile(*t)) {
-			  auto stored = store_profile(t->title, *used, t->title, saved_as->remember_password, {});
+		  if (const profile *saved_as = app_.nav().saved_profile(*t)) {
+			  auto stored = app_.connections().store_profile(t->title, *used, t->title, saved_as->remember_password, {});
 			  saved = stored.has_value();
 		  }
 		  set_status(*t, std::format("Connection encrypted with {}{}", how, saved ? "; the saved connection now uses it" : ""));
 		  b.set_toast(slint::SharedString(std::format("Encrypted with {}", how)));
-		  refresh_tabs();
+		  app_.refresh_tabs();
 	  });
 }
 
-void app::schedule_reconnect(const std::shared_ptr<tab> &t, std::string why)
+void reconnector::schedule_reconnect(const std::shared_ptr<tab> &t, std::string why)
 {
 	t->reconnecting = true;
 	const auto delay = backoff_delay(t->reconnect_attempt);
@@ -97,7 +99,7 @@ void app::schedule_reconnect(const std::shared_ptr<tab> &t, std::string why)
 	});
 }
 
-void app::reconnect_tab(const std::shared_ptr<tab> &t)
+void reconnector::reconnect_tab(const std::shared_ptr<tab> &t)
 {
 	++t->reconnect_serial;// a scheduled attempt is no longer needed
 	auto params = t->params;
@@ -137,11 +139,11 @@ void app::reconnect_tab(const std::shared_ptr<tab> &t)
 		  t->error.clear();
 		  t->details.clear();
 		  set_status(*t, std::format("Reconnected as {}", identity(t->params)));
-		  refresh(t);
+		  app_.refresh(t);
 	  });
 }
 
-auto app::notices_for(const std::shared_ptr<tab> &t) -> std::function<void(std::string)>
+auto reconnector::notices_for(const std::shared_ptr<tab> &t) -> std::function<void(std::string)>
 {
 	return [this, weak = std::weak_ptr<tab>(t)](std::string text) {
 		// On the pool's I/O thread: the status line is the UI thread's.
