@@ -94,6 +94,9 @@ namespace {
 			const std::string parent = r.new_superior.empty() ? parent_text(r.dn) : r.new_superior;
 			touched.push_back(parent.empty() ? r.new_rdn : std::format("{},{}", r.new_rdn, parent));
 		}
+		if (auto restored = undeleted_dn(r); !restored.empty()) {
+			touched.push_back(std::move(restored));
+		}
 	}
 
 	// `job` and `progress` outlive the task.
@@ -116,7 +119,9 @@ namespace {
 			if (job.dry) {
 				problem = co_await s.check(r, state);
 			} else if (auto done = co_await s.apply(r); !done) {
-				problem = explain(done.error()).summary;
+				problem = done.error().code == ldap::errc::assertion_failed
+							? std::string(assertion_does_not_hold)
+							: explain(done.error()).summary;
 			}
 			++out.done;
 			if (problem.empty()) {
@@ -176,6 +181,7 @@ void ldif_dialogs::connect_callbacks()
 		const auto &b = ui_->global<Browser>();
 		b.set_import_state(0);
 		b.set_import_deletes(0);
+		b.set_import_deletes_below(false);
 		b.set_import_problems("");
 		b.set_import_result("");
 		b.set_dialog_busy(false);
@@ -403,6 +409,7 @@ void ldif_dialogs::read_import(const std::shared_ptr<tab> &t)
 		  }
 		  detail::assign(*import_model_, std::move(rows));
 		  import_records_ = std::move(doc->records);
+		  b.set_import_deletes_below(std::ranges::any_of(import_records_, [](const auto &r) { return r.change == ldif_change::remove && deletes_tree(r.controls); }));
 		  b.set_import_deletes(static_cast<int>(std::ranges::count_if(import_records_, [](const auto &r) { return r.change == ldif_change::remove; })));
 		  b.set_import_state(import_records_.empty() ? 0 : 1);
 		  if (import_records_.empty()) {

@@ -129,6 +129,8 @@ struct dry_run
 {
 	std::set<std::string> added{};
 	std::set<std::string> removed{};
+	std::set<std::string> cut{};// removed with everything below (Tree delete)
+	std::set<std::string> changed{};// modified
 	// Whether each entry was there before the import (session::prefetch()).
 	std::map<std::string, bool, std::less<>> known{};
 };
@@ -253,15 +255,21 @@ class session
 	// One ModifyRequest, guarded by `guard` (attribute, value as read) when
 	// given: an assertion control, or where the server has none (Active
 	// Directory, Samba) a delete of that value and an add of the new one when
-	// the request replaces that attribute.
+	// the request replaces that attribute. `controls` go with the request, here
+	// and in the writes below; an undo sends none.
 	[[nodiscard]] auto modify(std::string_view dn,
 	  std::vector<ldap::modify_change> changes,
-	  const std::optional<std::pair<std::string, std::string>> &guard) -> task<ldap::result<void>>;
-	[[nodiscard]] auto add(std::string_view dn, const std::vector<edit_attribute> &attributes) -> task<ldap::result<void>>;
+	  const std::optional<std::pair<std::string, std::string>> &guard,
+	  std::vector<ldif_control> controls = {}) -> task<ldap::result<void>>;
+	[[nodiscard]] auto add(std::string_view dn,
+	  const std::vector<edit_attribute> &attributes,
+	  std::vector<ldif_control> controls = {}) -> task<ldap::result<void>>;
 	// ModifyDN; empty `new_superior`: the same parent. Returns the new DN.
-	[[nodiscard]] auto
-	  rename(std::string_view dn, std::string_view new_rdn, bool delete_old_rdn, std::string_view new_superior = {})
-		-> task<ldap::result<std::string>>;
+	[[nodiscard]] auto rename(std::string_view dn,
+	  std::string_view new_rdn,
+	  bool delete_old_rdn,
+	  std::string_view new_superior = {},
+	  std::vector<ldif_control> controls = {}) -> task<ldap::result<std::string>>;
 	// Password Modify (RFC 3062) for `dn`; an empty password lets the server
 	// generate one, which is returned.
 	[[nodiscard]] auto set_password(std::string_view dn, std::string new_password)
@@ -272,10 +280,12 @@ class session
 	// first) at a time, its deletes in flight together; stops after a level
 	// with an error, reporting its first in order. `progress` gets the count.
 	// Once `stop` is requested no further delete is sent (stopped); those in
-	// flight are let finish, never abandoned.
+	// flight are let finish, never abandoned. `controls` go with each delete;
+	// when may_delete_tree(), what is below each DN is recorded too.
 	[[nodiscard]] auto remove(const std::vector<std::string> &dns,
 	  const std::function<void(std::size_t)> &progress = {},
-	  std::stop_token stop = {}) -> task<delete_report>;
+	  std::stop_token stop = {},
+	  std::vector<ldif_control> controls = {}) -> task<delete_report>;
 
 	// User attributes ("*") of `base` and what `scope` takes below it, every
 	// page, parents before children.
@@ -309,7 +319,8 @@ class session
 	// Why the record would fail (read only, after the earlier records of
 	// `state`); empty if it would go through (session_ldif.cpp).
 	[[nodiscard]] auto check(const ldif_record &r, dry_run &state) -> task<std::string>;
-	// The record's add, modify, delete or modrdn.
+	// The record's add, modify, delete or modrdn, with its controls. A No-Op
+	// the server answers with noOperation went through.
 	[[nodiscard]] auto apply(const ldif_record &r) -> task<ldap::result<void>>;
 
 	// The group's members, nested groups expanded, memberUid names found by uid.
@@ -429,16 +440,28 @@ class session
 	// The requests themselves; the public functions record them.
 	[[nodiscard]] auto send_modify(std::string_view dn,
 	  std::vector<ldap::modify_change> changes,
-	  const std::optional<std::pair<std::string, std::string>> &guard) -> task<ldap::result<void>>;
-	[[nodiscard]] auto send_add(std::string_view dn, const std::vector<edit_attribute> &attributes)
-	  -> task<ldap::result<void>>;
+	  const std::optional<std::pair<std::string, std::string>> &guard,
+	  const std::vector<ldif_control> &controls) -> task<ldap::result<void>>;
+	[[nodiscard]] auto send_add(std::string_view dn,
+	  const std::vector<edit_attribute> &attributes,
+	  const std::vector<ldif_control> &controls) -> task<ldap::result<void>>;
 	[[nodiscard]] auto send_rename(std::string_view dn,
 	  std::string_view new_rdn,
 	  bool delete_old_rdn,
-	  std::string_view new_superior) -> task<ldap::result<std::string>>;
+	  std::string_view new_superior,
+	  const std::vector<ldif_control> &controls) -> task<ldap::result<std::string>>;
 	[[nodiscard]] auto send_remove(const std::vector<std::string> &dns,
 	  const std::function<void(std::size_t)> &progress,
-	  std::stop_token stop) -> task<delete_report>;
+	  std::stop_token stop,
+	  const std::vector<ldif_control> &controls) -> task<delete_report>;
+	// control_supported() by the root DSE open() read; nullopt without one.
+	[[nodiscard]] auto supports(std::string_view oid) const -> std::optional<bool>;
+	// Whether a No-Op among `controls` keeps the request from changing
+	// anything: a critical one, or one the server is known to take.
+	[[nodiscard]] auto changes_nothing(const std::vector<ldif_control> &controls) const -> bool;
+	// Whether a delete with `controls` may take everything below the entry: a
+	// Tree delete among them that the server is not known to lack.
+	[[nodiscard]] auto may_delete_tree(const std::vector<ldif_control> &controls) const -> bool;
 	// Its id; `log_` is set.
 	auto record(change_record r) -> std::uint64_t;
 	void record_password(std::string_view dn);
@@ -469,7 +492,7 @@ class session
 	[[nodiscard]] auto find(const ldap::search_params &request) -> task<ldap::result<ldap::search_result>>;
 	[[nodiscard]] auto find_paged(const ldap::search_params &request, std::int32_t page_size)
 	  -> task<ldap::result<ldap::search_result>>;
-	[[nodiscard]] auto exists(std::string_view dn) -> task<ldap::result<bool>>;
+	[[nodiscard]] auto exists(std::string_view dn, ldap::search_controls controls = {}) -> task<ldap::result<bool>>;
 	// read_one() on a connection already leased.
 	[[nodiscard]] static auto read_one(ldap::connection &conn,
 	  const ldap::dn &dn,
@@ -575,6 +598,13 @@ struct friendly_error
 	std::string summary{};
 	std::string details{};
 };
+
+// LDAP_X_NO_OPERATION (0x410e): OpenLDAP's answer to a request with No-Op that
+// would have gone through.
+[[nodiscard]] auto no_operation(const ldap::error &e) -> bool;
+
+// For an imported record whose Assertion control (RFC 4528) is false.
+inline constexpr std::string_view assertion_does_not_hold = "The record's assertion does not hold for this entry";
 
 // On Active Directory (ctive_directory), the Win32 code a diagnosticMessage
 // starts with in ldap::ad::explain()'s words where it has some.

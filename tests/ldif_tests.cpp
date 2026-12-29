@@ -316,6 +316,123 @@ TEST_CASE("record labels and summaries")
 		  == "1 attribute, 2 values");
 }
 
+TEST_CASE("control lines: OID, criticality and value")
+{
+	const auto doc = parse_ldif(
+	  "dn: cn=a,dc=example,dc=org\n"
+	  "control: 1.2.3\n"
+	  "control:1.2.4 true\n"
+	  "Control:   1.2.5   FALSE\n"
+	  "control: 1.2.6 true: text: more\n"
+	  "control: 1.2.7:: AAE=\n"
+	  "control: 1.2.8 false:< file:///value.bin\n"
+	  "control: 1.2.9 true:\n"
+	  "control: 1.2.\n"
+	  " 10 tr\n"
+	  " ue\n"
+	  "changetype: delete\n",
+	  [](std::string_view url) -> std::optional<std::string> {
+		  return url == "file:///value.bin" ? std::optional<std::string>("loaded") : std::nullopt;
+	  });
+	CHECK(doc.problems.empty());
+	REQUIRE(doc.records.size() == 1);
+	CHECK(doc.records[0].change == ldif_change::remove);
+	const std::vector<ldif_control> expected{
+		{ .oid = "1.2.3" },
+		{ .oid = "1.2.4", .critical = true },
+		{ .oid = "1.2.5" },
+		{ .oid = "1.2.6", .critical = true, .value = "text: more" },
+		{ .oid = "1.2.7", .value = std::string("\0\1", 2) },
+		{ .oid = "1.2.8", .value = "loaded" },
+		{ .oid = "1.2.9", .critical = true, .value = "" },
+		{ .oid = "1.2.10", .critical = true },
+	};
+	CHECK(doc.records[0].controls == expected);
+}
+
+TEST_CASE("a malformed control line leaves its record out")
+{
+	for (const std::string line : { "control:",
+		   "control: true",
+		   "control:: MS4yLjM=",
+		   "control: 1..2",
+		   "control: 1.2.",
+		   "control: 1.2.3x",
+		   "control: 1.2.3 yes",
+		   "control: 1.2.3 true false",
+		   "control: 1.2.3 : value",
+		   "control: 1.2.3 true:: !!!",
+		   "control: 1.2.3 true:< file:///missing" }) {
+		CAPTURE(line);
+		const auto doc = parse_ldif("dn: cn=a,dc=example,dc=org\ncontrol: 1.2.3\n" + line
+									+ "\nchangetype: delete\n\ndn: cn=b,dc=example,dc=org\nchangetype: delete\n");
+		REQUIRE(doc.records.size() == 1);
+		CHECK(doc.records[0].dn == "cn=b,dc=example,dc=org");
+		REQUIRE(doc.problems.size() == 1);
+		CHECK(doc.problems[0].line == 3);
+		CHECK_FALSE(doc.problems[0].message.empty());
+	}
+}
+
+TEST_CASE("records round-trip with their controls")
+{
+	const std::vector<ldif_control> controls{
+		{ .oid = "1.2.840.113556.1.4.805", .critical = true },
+		{ .oid = "1.3.6.1.1.12", .critical = true, .value = binary_bytes() },
+		{ .oid = "1.2.3", .value = "plain" },
+		{ .oid = "1.2.4", .value = "" },
+	};
+	const std::vector<edit_attribute> attributes{ { .name = "cn", .values = { "a" } } };
+	const std::vector<ldif_record> records{
+		{ .dn = "cn=a,dc=example,dc=org", .change = ldif_change::remove, .controls = controls },
+		{ .dn = "cn=a,dc=example,dc=org", .content = true, .attributes = attributes, .controls = controls },
+		{ .dn = "cn=a,dc=example,dc=org", .change = ldif_change::modrdn, .new_rdn = "cn=b", .controls = controls },
+	};
+	std::string text;
+	for (const auto &r : records) {
+		text += to_ldif(r);
+	}
+	CHECK(folded(text));
+	const auto doc = parse_ldif(text);
+	CHECK(doc.problems.empty());
+	CHECK(without_lines(doc.records) == records);
+	CHECK(to_ldif(ldif_record{ .dn = "cn=a", .change = ldif_change::remove, .controls = { controls[0], controls[2] } })
+		  == "dn: cn=a\ncontrol: 1.2.840.113556.1.4.805 true\ncontrol: 1.2.3: plain\nchangetype: delete\n\n");
+	CHECK(to_ldif(ldif_record{ .dn = "cn=a", .change = ldif_change::remove }) == "dn: cn=a\nchangetype: delete\n\n");
+}
+
+TEST_CASE("a record's summary names its controls")
+{
+	CHECK(record_summary({ .dn = "cn=a",
+			.change = ldif_change::remove,
+			.controls = { { .oid = "1.2.840.113556.1.4.805", .critical = true } } })
+		  == "the entry, with Tree delete (AD)");
+	CHECK(record_summary({ .dn = "cn=a",
+			.change = ldif_change::modrdn,
+			.new_rdn = "cn=b",
+			.controls = { { .oid = "1.2.3.4" }, { .oid = "2.16.840.1.113730.3.4.2" } } })
+		  == "to cn=b, with 1.2.3.4, ManageDsaIT (RFC 3296)");
+	const auto removal_as = [](std::optional<std::string> identity) {
+		return record_summary({ .dn = "cn=a",
+		  .change = ldif_change::remove,
+		  .controls = { { .oid = "2.16.840.1.113730.3.4.18", .critical = true, .value = std::move(identity) } } });
+	};
+	CHECK(removal_as("dn:cn=Ann,dc=x") == "the entry, with Proxied authorization (RFC 4370) as \"dn:cn=Ann,dc=x\"");
+	CHECK(removal_as("u:a\nb") == "the entry, with Proxied authorization (RFC 4370) as \"u:a\\nb\"");
+	CHECK(removal_as("") == "the entry, with Proxied authorization (RFC 4370) as anonymous");
+	CHECK(removal_as(std::nullopt) == "the entry, with Proxied authorization (RFC 4370)");
+}
+
+TEST_CASE("an undelete names the DN it restores")
+{
+	ldif_record r{ .dn = "CN=x\\0ADEL:1,CN=Deleted Objects,DC=x", .change = ldif_change::modify };
+	r.modifications = { { .operation = ldif_operation::remove, .attribute = "isDeleted" } };
+	CHECK(undeleted_dn(r).empty());
+	r.modifications.push_back(
+	  { .operation = ldif_operation::replace, .attribute = "distinguishedname", .values = { "CN=x,DC=x" } });
+	CHECK(undeleted_dn(r) == "CN=x,DC=x");
+}
+
 TEST_CASE("CSV cells a spreadsheet would run as formulas are defused")
 {
 	const auto cell = [](const char *value) {

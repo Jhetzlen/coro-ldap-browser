@@ -998,7 +998,7 @@ component ImportDialog inherits VerticalLayout {
         }
         Button {
             // Records that delete entries are asked about once more.
-            text: root.asking ? (Browser.import-deletes == 1 ? "Delete 1 entry and import" : "Delete \{Browser.import-deletes} entries and import")
+            text: root.asking ? (Browser.import-deletes == 1 ? "Delete 1 entry" : "Delete \{Browser.import-deletes} entries") + (Browser.import-deletes-below ? " and all below, then import" : " and import")
                 : Browser.import-records.length == 0 ? "Import"
                 : Browser.import-records.length == 1 ? "Import 1 record" : "Import \{Browser.import-records.length} records";
             kind: root.asking ? "destructive" : "primary";

@@ -30,6 +30,16 @@ struct ldif_modification
 	friend auto operator==(const ldif_modification &, const ldif_modification &) -> bool = default;
 };
 
+// A control the record asks to be sent with (RFC 4511 section 4.1.11).
+struct ldif_control
+{
+	std::string oid{};
+	bool critical = false;
+	std::optional<std::string> value{};
+
+	friend auto operator==(const ldif_control &, const ldif_control &) -> bool = default;
+};
+
 struct ldif_record
 {
 	std::string dn{};
@@ -40,6 +50,7 @@ struct ldif_record
 	std::string new_rdn{};// modrdn
 	bool delete_old_rdn = true;
 	std::string new_superior{};// empty: the same parent
+	std::vector<ldif_control> controls{};
 	std::size_t line = 0;// where the record starts, from 1; 0 when made, not read
 
 	friend auto operator==(const ldif_record &, const ldif_record &) -> bool = default;
@@ -94,9 +105,17 @@ inline constexpr std::string_view ldif_version = "version: 1\n";
 // As above with each attribute as a column, in the order first seen.
 [[nodiscard]] auto to_csv(std::span<const ldap::entry> entries) -> std::string;
 
+// Whether `oid` is among them.
+[[nodiscard]] auto has_control(std::span<const ldif_control> controls, std::string_view oid) -> bool;
+// Whether one asks a delete to take everything below the entry too.
+[[nodiscard]] auto deletes_tree(std::span<const ldif_control> controls) -> bool;
+// The DN an undelete (MS-ADTS 3.1.1.5.3.7.2) gives the entry back; empty for another record.
+[[nodiscard]] auto undeleted_dn(const ldif_record &r) -> std::string;
+
 [[nodiscard]] auto base64_decode(std::string_view text) -> std::optional<std::string>;
 
-// "Add", "Modify", "Delete", "Rename"; a one-line summary of what it changes.
+// "Add", "Modify", "Delete", "Rename"; a one-line summary of what it changes,
+// its controls by name, Proxied authorization with the identity it asks for.
 [[nodiscard]] auto change_label(ldif_change c) -> std::string_view;
 [[nodiscard]] auto record_summary(const ldif_record &r) -> std::string;
 

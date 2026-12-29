@@ -359,7 +359,7 @@ TEST_CASE("read_entries tells a refused read from a missing entry", "[ranged-ser
 	dry_run state;
 	s.prefetch(records, state);
 	CHECK_FALSE(state.known.contains(dn_key(busy)));
-	CHECK(s.check(records[0], state).starts_with("The server is busy"));
+	CHECK(s.check(records[0], state).starts_with("The server refuses to do this, or is busy"));
 }
 
 TEST_CASE("membership outcomes say which modifies a stop kept from going", "[ranged-server]")

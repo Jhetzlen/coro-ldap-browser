@@ -171,10 +171,14 @@ For a quick overview, see the [README](../README.md).
 - **LDIF values from files** (`attribute:< file:///…`): the import preview names the local files
   it would send; files on other computers are refused.
 - **Import** an LDIF file: content records (added) and change records (add, modify
-  with add / delete / replace / increment, delete, modrdn), `attr:< file://` values;
+  with add / delete / replace / increment, delete, modrdn), `attr:< file://` values,
+  `control:` lines sent with their record (a malformed one leaves its record out);
   a preview of every record and of those left out (line and why), a dry run that
   checks each record against the server and the file's earlier records without
   writing, then Apply with a result per record, stopping at the first error or not.
+  The dry run reports a critical control the server does not list, and an Assertion control
+  that is false on the entry as it is now: not for an entry to add, nor one an earlier record
+  of the file adds, renames or modifies. OpenLDAP does not say whether it takes Tree delete.
 - **Passwords are never read**: every request names the attributes the schema defines, except
   `userPassword`, the password histories and the like, instead of asking for `*` and `+`. Whether an
   entry has one is asked with `typesOnly`, which returns no value. Exports, comparisons, the live

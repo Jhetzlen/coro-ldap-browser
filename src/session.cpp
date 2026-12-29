@@ -18,6 +18,7 @@
 #include <array>
 #include <cctype>
 #include <format>
+#include <span>
 #include <system_error>
 #include <utility>
 
@@ -32,6 +33,16 @@ namespace {
 			return std::unexpected(ldap::detail::with_context(std::move(d.error()), std::format("DN \"{}\"", text)));
 		}
 		return d;
+	}
+
+	// `controls` as a request's list.
+	template<class List> auto as_sent(const std::vector<ldif_control> &controls) -> List
+	{
+		List out;
+		for (const auto &c : controls) {
+			out.push_back(ldap::control(c.oid, c.critical, c.value));
+		}
+		return out;
 	}
 
 	auto limit_code(std::int32_t code) noexcept -> bool
@@ -921,13 +932,14 @@ auto change_guard(const entry_data &e) -> std::optional<std::pair<std::string, s
 
 auto session::send_modify(std::string_view dn,
   std::vector<ldap::modify_change> changes,
-  const std::optional<std::pair<std::string, std::string>> &guard) -> task<ldap::result<void>>
+  const std::optional<std::pair<std::string, std::string>> &guard,
+  const std::vector<ldif_control> &controls) -> task<ldap::result<void>>
 {
 	auto entry = parse_dn(dn);
 	if (!entry) {
 		co_return std::unexpected(std::move(entry.error()));
 	}
-	ldap::modify_params request{ .object = std::move(*entry) };
+	ldap::modify_params request{ .object = std::move(*entry), .controls = as_sent<ldap::modify_controls>(controls) };
 	request.changes.assign(std::make_move_iterator(changes.begin()), std::make_move_iterator(changes.end()));
 	// Without the Assertion control (Active Directory, Samba), a guard on the
 	// attribute the request replaces with one value becomes a delete of the
@@ -973,13 +985,15 @@ auto session::send_modify(std::string_view dn,
 	co_return ldap::result<void>{};
 }
 
-auto session::send_add(std::string_view dn, const std::vector<edit_attribute> &attributes) -> task<ldap::result<void>>
+auto session::send_add(std::string_view dn,
+  const std::vector<edit_attribute> &attributes,
+  const std::vector<ldif_control> &controls) -> task<ldap::result<void>>
 {
 	auto entry = parse_dn(dn);
 	if (!entry) {
 		co_return std::unexpected(std::move(entry.error()));
 	}
-	ldap::add_params request{ .entry = std::move(*entry) };
+	ldap::add_params request{ .entry = std::move(*entry), .controls = as_sent<ldap::add_controls>(controls) };
 	for (const auto &a : attributes) {
 		request.attributes.emplace_back(a.name, a.values);
 	}
@@ -994,8 +1008,8 @@ auto session::send_add(std::string_view dn, const std::vector<edit_attribute> &a
 auto session::send_rename(std::string_view dn,
   std::string_view new_rdn,
   bool delete_old_rdn,
-  std::string_view new_superior)
-  -> task<ldap::result<std::string>>
+  std::string_view new_superior,
+  const std::vector<ldif_control> &controls) -> task<ldap::result<std::string>>
 {
 	auto entry = parse_dn(dn);
 	if (!entry) {
@@ -1006,7 +1020,10 @@ auto session::send_rename(std::string_view dn,
 		co_return std::unexpected(
 		  ldap::detail::with_context(std::move(rdn.error()), std::format("RDN \"{}\"", new_rdn)));
 	}
-	ldap::modify_dn_params request{ .entry = *entry, .new_rdn = *rdn, .delete_old_rdn = delete_old_rdn };
+	ldap::modify_dn_params request{ .entry = *entry,
+		.new_rdn = *rdn,
+		.delete_old_rdn = delete_old_rdn,
+		.controls = as_sent<ldap::modify_dn_controls>(controls) };
 	ldap::dn parent = entry->parent();
 	if (!new_superior.empty()) {
 		auto superior = parse_dn(new_superior);
@@ -1068,7 +1085,8 @@ auto session::subtree(std::string_view dn) -> task<ldap::result<std::vector<std:
 
 auto session::send_remove(const std::vector<std::string> &dns,
   const std::function<void(std::size_t)> &progress,
-  std::stop_token stop) -> task<delete_report>
+  std::stop_token stop,
+  const std::vector<ldif_control> &controls) -> task<delete_report>
 {
 	delete_report report{ .total = dns.size() };
 	// A level (a run of DNs as deep) at a time, its deletes in flight
@@ -1085,6 +1103,7 @@ auto session::send_remove(const std::vector<std::string> &dns,
 		}
 		parsed.push_back(std::move(*entry));
 	}
+	const auto sent_controls = as_sent<ldap::del_controls>(controls);
 	// One delete: not sent once stopped, else its error if it failed.
 	struct deleted_one
 	{
@@ -1109,8 +1128,9 @@ auto session::send_remove(const std::vector<std::string> &dns,
 			  if (stop.stop_requested()) {
 				  co_return deleted_one{};
 			  }
-			  auto done = co_await on_lease(false,
-				[&parsed, i](ldap::connection &conn) { return conn.del(ldap::del_params{ .entry = parsed[i] }); });
+			  auto done = co_await on_lease(false, [&parsed, &sent_controls, i](ldap::connection &conn) {
+				  return conn.del(ldap::del_params{ .entry = parsed[i], .controls = sent_controls });
+			  });
 			  if (!done) {
 				  co_return deleted_one{ .sent = true, .error = std::move(done.error()) };
 			  }
@@ -1268,9 +1288,9 @@ auto session::entries(std::span<const std::string> dns) -> task<ldap::result<std
 	co_return out;
 }
 
-auto session::exists(std::string_view dn) -> task<ldap::result<bool>>
+auto session::exists(std::string_view dn, ldap::search_controls controls) -> task<ldap::result<bool>>
 {
-	auto found = co_await read_one(dn, { "1.1" });
+	auto found = co_await read_one(dn, { "1.1" }, std::move(controls));
 	if (!found) {
 		if (found.error().code == ldap::errc::no_such_object) {
 			co_return false;
@@ -1278,6 +1298,26 @@ auto session::exists(std::string_view dn) -> task<ldap::result<bool>>
 		co_return std::unexpected(std::move(found.error()));
 	}
 	co_return found->has_value();
+}
+
+auto session::supports(std::string_view oid) const -> std::optional<bool>
+{
+	return root_dse_ ? control_supported(*root_dse_, oid) : std::nullopt;
+}
+
+auto session::changes_nothing(const std::vector<ldif_control> &controls) const -> bool
+{
+	return std::ranges::any_of(controls, [this](const ldif_control &c) {
+		return (c.oid == no_op_control || c.oid == openldap_no_op_control)
+			   && (c.critical || supports(c.oid).value_or(false));
+	});
+}
+
+auto session::may_delete_tree(const std::vector<ldif_control> &controls) const -> bool
+{
+	return std::ranges::any_of(controls, [this](const ldif_control &c) {
+		return deletes_tree(std::span(&c, 1)) && supports(c.oid).value_or(true);
+	});
 }
 
 void session::close()
@@ -1337,6 +1377,12 @@ namespace {
 
 }// namespace
 
+auto no_operation(const ldap::error &e) -> bool
+{
+	constexpr int code = 0x410e;
+	return e.code == std::error_code(code, ldap::result_category());
+}
+
 auto explain(const ldap::error &e, bool active_directory) -> friendly_error
 {
 	friendly_error out{ .details = std::string(e.message()) };
@@ -1367,6 +1413,9 @@ auto explain(const ldap::error &e, bool active_directory) -> friendly_error
 			out.summary = e.matched_dn.empty()
 							? std::string("No such entry")
 							: std::format("No such entry (the closest existing one is {})", e.matched_dn);
+			break;
+		case ldap::errc::unavailable_critical_extension:
+			out.summary = with_diagnostic("The server cannot do this with a control the request marks as critical");
 			break;
 		case ldap::errc::insufficient_access_rights:
 			out.summary = with_diagnostic("Your bind identity is not allowed to do this (insufficient access rights)");
