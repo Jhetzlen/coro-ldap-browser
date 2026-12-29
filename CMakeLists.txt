@@ -137,14 +137,18 @@ if(BROWSER_BUILD_GUI)
         pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
         target_link_libraries(slint_cpp INTERFACE PkgConfig::FONTCONFIG)
     endif()
-    add_executable(coro-ldap-browser src/main.cpp src/app.cpp src/app_connect.cpp src/app_reconnect.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_files.cpp src/app_info.cpp src/app_compare.cpp src/app_filter.cpp src/app_membership.cpp src/app_account.cpp src/app_demo.cpp src/app_nav.cpp src/app_rights.cpp src/app_table.cpp src/app_reports.cpp src/app_history.cpp src/app_recycle.cpp src/app_bulk.cpp src/app_photo.cpp src/screenshot.cpp src/win_shell.cpp)
-    target_link_libraries(coro-ldap-browser PRIVATE browser_core Slint::Slint)
-    target_compile_options(coro-ldap-browser PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
+    # The window: everything but main(), which the window tests link too.
+    add_library(browser_gui STATIC src/app.cpp src/app_connect.cpp src/app_reconnect.cpp src/app_edit.cpp src/app_live.cpp src/app_io.cpp src/app_files.cpp src/app_info.cpp src/app_compare.cpp src/app_filter.cpp src/app_membership.cpp src/app_account.cpp src/app_demo.cpp src/app_nav.cpp src/app_rights.cpp src/app_table.cpp src/app_reports.cpp src/app_history.cpp src/app_recycle.cpp src/app_bulk.cpp src/app_photo.cpp src/screenshot.cpp)
+    target_link_libraries(browser_gui PUBLIC browser_core Slint::Slint)
+    target_compile_options(browser_gui PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
     # Icons and fonts inside the executable: Slint's default loads them at run time from
     # their absolute paths in this source tree, which do not exist on another machine.
-    set_property(TARGET coro-ldap-browser PROPERTY SLINT_EMBED_RESOURCES embed-files)
+    set_property(TARGET browser_gui PROPERTY SLINT_EMBED_RESOURCES embed-files)
     # Several C++ files: in one, the generated code takes GCC some 10 minutes and 9 GB.
-    slint_target_sources(coro-ldap-browser ui/app.slint COMPILATION_UNITS 4)
+    slint_target_sources(browser_gui ui/app.slint COMPILATION_UNITS 4)
+    add_executable(coro-ldap-browser src/main.cpp src/win_shell.cpp)
+    target_link_libraries(coro-ldap-browser PRIVATE browser_gui)
+    target_compile_options(coro-ldap-browser PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
     if(WIN32)
         # UTF-8 process code page: non-ASCII DNs on the command line, non-ASCII file paths.
         target_sources(coro-ldap-browser PRIVATE src/coro-ldap-browser.manifest)
@@ -199,12 +203,24 @@ if(BROWSER_BUILD_TESTS)
     endif()
     target_compile_options(browser_tests PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
     add_test(NAME browser_tests COMMAND browser_tests)
+    set(test_programs browser_tests)
+    if(BROWSER_BUILD_GUI)
+        # The window itself, without a display.
+        add_executable(window_tests tests/runtime_listener.cpp tests/window_tests.cpp)
+        target_link_libraries(window_tests PRIVATE browser_gui Catch2::Catch2WithMain)
+        target_compile_options(window_tests PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4;/utf-8;/bigobj;/Zc:preprocessor;/D_CRT_SECURE_NO_WARNINGS,-Wall;-Wextra>")
+        add_test(NAME window_tests COMMAND window_tests)
+        set_tests_properties(window_tests PROPERTIES SKIP_RETURN_CODE 4)# all skipped: no server
+        list(APPEND test_programs window_tests)
+    endif()
     if(WIN32)
-        # Slint turns BUILD_SHARED_LIBS on, so Catch2 may be a DLL: next to the test executable.
+        # Slint turns BUILD_SHARED_LIBS on, so Catch2 may be a DLL: next to the test executables.
         # None in a static build, as above.
-        set(test_dlls "$<TARGET_RUNTIME_DLLS:browser_tests>")
-        add_custom_command(TARGET browser_tests POST_BUILD
-            COMMAND "$<IF:$<BOOL:${test_dlls}>,${CMAKE_COMMAND};-E;copy_if_different;${test_dlls};$<TARGET_FILE_DIR:browser_tests>,${CMAKE_COMMAND};-E;true>"
-            COMMAND_EXPAND_LISTS)
+        foreach(program IN LISTS test_programs)
+            set(test_dlls "$<TARGET_RUNTIME_DLLS:${program}>")
+            add_custom_command(TARGET ${program} POST_BUILD
+                COMMAND "$<IF:$<BOOL:${test_dlls}>,${CMAKE_COMMAND};-E;copy_if_different;${test_dlls};$<TARGET_FILE_DIR:${program}>,${CMAKE_COMMAND};-E;true>"
+                COMMAND_EXPAND_LISTS)
+        endforeach()
     endif()
 endif()

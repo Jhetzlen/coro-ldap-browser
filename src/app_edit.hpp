@@ -3,6 +3,8 @@
 
 #include "app_page.hpp"
 
+#include <optional>
+
 namespace browser {
 
 class entry_editor : public app_page
@@ -51,6 +53,7 @@ class entry_editor : public app_page
 	void open_rename(const std::string &dn);
 	void open_move(const tab &t, const std::string &dn);
 	void open_delete(const std::shared_ptr<tab> &t, const std::string &dn);
+	void show_renamed();
 	void open_password();
 	void open_file();
 	void open_restore(const tab &t);
@@ -73,6 +76,15 @@ class entry_editor : public app_page
 	};
 	std::string dialog_dn_{};
 	int dialog_ticket_ = 0;
+	// The entry shown was renamed while a dialog was open: shown under its new name once
+	// none is.
+	struct renamed_entry
+	{
+		std::weak_ptr<tab> on{};
+		std::string from{};
+		std::string to{};
+	};
+	std::optional<renamed_entry> renamed_{};
 	std::vector<std::string> new_classes_{};// custom template: chosen classes
 	std::vector<new_field> new_fields_{};
 	std::vector<std::string> new_rdn_choices_{};
