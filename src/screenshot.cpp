@@ -22,6 +22,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace browser::headless {
@@ -83,7 +84,7 @@ namespace {
 				std::deque<Task> tasks;
 				{
 					std::unique_lock lock(mutex_);
-					if (quit_) {
+					if (std::exchange(quit_, false)) {
 						return;
 					}
 					tasks.swap(tasks_);
