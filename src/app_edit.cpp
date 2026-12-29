@@ -305,7 +305,10 @@ void entry_editor::connect_dialogs()
 	b.on_open_dialog(with_active([this](const auto &t, const slint::SharedString &kind, const slint::SharedString &dn) {
 		open_dialog(t, to_string(kind), to_string(dn));
 	}));
-	b.on_dialog_closed([this] { close_dialog(); });
+	b.on_dialog_closed([this] {
+		close_dialog();
+		show_renamed();
+	});
 	b.on_cancel_operation([this] {
 		app_.stop_operation();// the running operation's: the dialog can't be closed meanwhile
 		ui_->global<Browser>().set_dialog_stopping(true);
@@ -445,6 +448,7 @@ void entry_editor::set_editing(const std::shared_ptr<tab> &t, bool on)
 	push_attributes(*t);
 	push(*t);
 	app_.live().push_deleted(*t);
+	show_renamed();
 }
 
 void entry_editor::leave_entry(const std::shared_ptr<tab> &t, std::function<void(const std::shared_ptr<tab> &)> proceed)
@@ -811,6 +815,21 @@ void entry_editor::close_dialog()
 	app_.account().clear_dialog();
 }
 
+void entry_editor::show_renamed()
+{
+	if (!renamed_) {
+		return;
+	}
+	const auto t = renamed_->on.lock();
+	if (t && t->editing) {
+		return;
+	}
+	const auto entry = *std::exchange(renamed_, std::nullopt);
+	if (t && dn_within(t->selected, entry.from)) {
+		refresh_and_reveal(t, parent_text(entry.to), entry.to);
+	}
+}
+
 void entry_editor::dialog_failed(const ldap::error &e)
 {
 	const auto &b = ui_->global<Browser>();
@@ -1059,6 +1078,9 @@ void entry_editor::rename_entry(const std::shared_ptr<tab> &t, bool move)
 			  app_.load_children(t, old_parent);
 		  }
 		  refresh_and_reveal(t, superior.empty() ? old_parent : superior, *moved);
+		  if (holds_entry(*t) && dn_within(t->selected, dn)) {
+			  renamed_ = { .on = t, .from = dn, .to = *moved };
+		  }
 	  });
 }
 
@@ -1173,6 +1195,7 @@ void entry_editor::set_password(const std::shared_ptr<tab> &t)
 			  return;
 		  }
 		  close_dialog();
+		  show_renamed();
 	  });
 }
 
@@ -1230,6 +1253,9 @@ auto entry_editor::holds_entry(const tab &t) const -> bool
 
 void entry_editor::refresh_and_reveal(const std::shared_ptr<tab> &t, const std::string &parent, const std::string &dn)
 {
+	if (!holds_entry(*t)) {
+		renamed_.reset();
+	}
 	t->reveal_target = dn;
 	if (t->tree.reload(parent)) {
 		app_.load_children(t, parent);
