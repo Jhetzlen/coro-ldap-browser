@@ -3,6 +3,7 @@
 #include "text.hpp"
 
 #include "jhetz/ldap/content_sync.hpp"
+#include "jhetz/ldap/controls.hpp"
 #include "jhetz/ldap/dn.hpp"
 
 #include <algorithm>
@@ -37,18 +38,21 @@ namespace {
 	  { .oid = "2.16.840.1.113730.3.4.2", .name = "ManageDsaIT (RFC 3296)" },
 	  { .oid = "1.3.6.1.4.1.4203.1.10.1", .name = "Subentries (RFC 3672)" },
 	  { .oid = "1.3.6.1.4.1.4203.1.10.2", .name = "No-Op" },
+	  { .oid = openldap_no_op_control, .name = "No-Op (OpenLDAP)" },
 	  { .oid = "2.16.840.1.113730.3.4.18", .name = "Proxied authorization (RFC 4370)" },
 	  { .oid = "2.16.840.1.113730.3.4.16", .name = "Authorization identity request (RFC 3829)" },
 	  { .oid = "2.16.840.1.113730.3.4.15", .name = "Authorization identity response (RFC 3829)" },
 	  { .oid = "1.3.6.1.4.1.42.2.27.8.5.1", .name = "Password policy" },
 	  { .oid = "1.2.826.0.1.3344810.2.3", .name = "Matched values (RFC 3876)" },
 	  { .oid = "1.3.6.1.4.1.4203.666.5.12", .name = "Relax rules (OpenLDAP)" },
+	  { .oid = session_tracking_control, .name = "Session tracking" },
 	  { .oid = "1.3.6.1.1.21.2", .name = "Transaction specification (RFC 5805)" },
 	  { .oid = "1.2.840.113556.1.4.417", .name = "Show deleted (AD)" },
 	  { .oid = "1.2.840.113556.1.4.528", .name = "Change notification (AD)" },
 	  { .oid = "1.2.840.113556.1.4.841", .name = "DirSync (AD)" },
 	  { .oid = "1.2.840.113556.1.4.801", .name = "Security descriptor flags (AD)" },
 	  { .oid = "1.2.840.113556.1.4.805", .name = "Tree delete (AD)" },
+	  { .oid = tree_delete_ex_control, .name = "Tree delete with a limit (AD)" },
 	  { .oid = "1.2.840.113556.1.4.1339", .name = "Domain scope (AD)" },
 	  { .oid = "1.2.840.113556.1.4.1340", .name = "Search options (AD)" },
 	  { .oid = "1.2.840.113556.1.4.1413", .name = "Permissive modify (AD)" },
@@ -132,6 +136,33 @@ auto oid_name(std::string_view oid) -> std::string_view
 {
 	const auto it = std::ranges::find(known, oid, &oid_label::oid);
 	return it == known.end() ? std::string_view{} : it->name;
+}
+
+auto control_name(std::string_view oid) -> std::string_view
+{
+	const auto name = oid_name(oid);
+	return name.empty() ? oid : name;
+}
+
+auto control_supported(const ldap::entry &root, std::string_view oid) -> std::optional<bool>
+{
+	const auto *listed = root.find("supportedControl");
+	if (listed == nullptr) {
+		return std::nullopt;
+	}
+	// SLAP_CTRL_HIDE in slapd's controls.c.
+	constexpr std::array<std::string_view, 5> hidden{ openldap_no_op_control,
+		ldap::relax_rules_oid,
+		permissive_modify_control,
+		lazy_commit_control,
+		session_tracking_control };
+	if (std::ranges::find(*listed, oid) != listed->end()) {
+		return true;
+	}
+	if (detect_server(root) != server_kind::openldap) {
+		return false;
+	}
+	return oid == tree_delete_control ? std::nullopt : std::optional(std::ranges::contains(hidden, oid));
 }
 
 auto detect_server(const ldap::entry &root) -> server_kind

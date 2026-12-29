@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <unordered_set>
 #include <utility>
 
@@ -20,6 +21,13 @@ namespace {
 	auto unsure(const ldap::error &e) -> bool
 	{
 		return e.code == ldap::cond::connection_lost && e.code != ldap::client_errc::not_sent;
+	}
+
+	// Answers to a delete that come before any entry is deleted.
+	auto nothing_deleted(const ldap::error &e) -> bool
+	{
+		return no_operation(e) || e.code == ldap::errc::no_such_object
+			   || e.code == ldap::errc::unavailable_critical_extension;
 	}
 
 	// The user attributes compared to tell whether an entry changed since it
@@ -132,11 +140,14 @@ void session::record_password(std::string_view dn)
 
 auto session::modify(std::string_view dn,
   std::vector<ldap::modify_change> changes,
-  const std::optional<std::pair<std::string, std::string>> &guard) -> task<ldap::result<void>>
+  const std::optional<std::pair<std::string, std::string>> &guard,
+  std::vector<ldif_control> controls) -> task<ldap::result<void>>
 {
 	if (!log_) {
-		co_return co_await send_modify(dn, std::move(changes), guard);
+		co_return co_await send_modify(dn, std::move(changes), guard, controls);
 	}
+	// Values already there, or already gone, are then no error.
+	const bool permissive = has_control(controls, permissive_modify_control);
 	change_record r{ .dn = std::string(dn) };
 	std::vector<std::string> names;
 	for (const auto &c : changes) {
@@ -146,14 +157,15 @@ auto session::modify(std::string_view dn,
 		}
 	}
 	std::optional<ldap::entry> before;
-	if (needs_before(changes)) {
+	if (!permissive && needs_before(changes)) {
 		if (auto read = co_await read_one(dn, names); read && *read) {
 			if (auto done = co_await complete_ranges(**read); done) {
 				before = std::move(*read);
 			}
 		}
 	}
-	if (auto deltas = deltas_of(changes, before ? &*before : nullptr)) {
+	if (auto deltas = permissive ? std::unexpected<std::string>("Permissive modify does not tell which values it changed")
+								 : deltas_of(changes, before ? &*before : nullptr)) {
 		r.values = std::move(*deltas);
 	} else {
 		r.blocked = std::move(deltas.error());
@@ -164,7 +176,7 @@ auto session::modify(std::string_view dn,
 			r.kind = write_kind::password;
 		}
 	}
-	auto done = co_await send_modify(dn, std::move(changes), guard);
+	auto done = co_await send_modify(dn, std::move(changes), guard, controls);
 	if (!done && unsure(done.error())) {
 		r.state = change_state::started;
 	}
@@ -174,9 +186,11 @@ auto session::modify(std::string_view dn,
 	co_return done;
 }
 
-auto session::add(std::string_view dn, const std::vector<edit_attribute> &attributes) -> task<ldap::result<void>>
+auto session::add(std::string_view dn,
+  const std::vector<edit_attribute> &attributes,
+  std::vector<ldif_control> controls) -> task<ldap::result<void>>
 {
-	auto done = co_await send_add(dn, attributes);
+	auto done = co_await send_add(dn, attributes, controls);
 	if (!log_ || (!done && !unsure(done.error()))) {
 		co_return done;
 	}
@@ -198,11 +212,17 @@ auto session::add(std::string_view dn, const std::vector<edit_attribute> &attrib
 	co_return done;
 }
 
-auto session::rename(std::string_view dn, std::string_view new_rdn, bool delete_old_rdn, std::string_view new_superior)
-  -> task<ldap::result<std::string>>
+auto session::rename(std::string_view dn,
+  std::string_view new_rdn,
+  bool delete_old_rdn,
+  std::string_view new_superior,
+  std::vector<ldif_control> controls) -> task<ldap::result<std::string>>
 {
+	if (!log_) {
+		co_return co_await send_rename(dn, new_rdn, delete_old_rdn, new_superior, controls);
+	}
 	change_record r{ .kind = write_kind::rename, .dn = std::string(dn) };
-	if (const auto rdn = ldap::rdn::parse(new_rdn); log_ && rdn) {
+	if (const auto rdn = ldap::rdn::parse(new_rdn)) {
 		// A naming value the entry had before must survive the undo.
 		std::vector<std::string> types;
 		for (const auto &a : rdn->avas) {
@@ -219,8 +239,8 @@ auto session::rename(std::string_view dn, std::string_view new_rdn, bool delete_
 			r.blocked = "its values could not be read before it was renamed";
 		}
 	}
-	auto done = co_await send_rename(dn, new_rdn, delete_old_rdn, new_superior);
-	if (log_ && done) {
+	auto done = co_await send_rename(dn, new_rdn, delete_old_rdn, new_superior, controls);
+	if (done) {
 		r.new_dn = *done;
 		record(std::move(r));
 	}
@@ -358,19 +378,56 @@ auto session::snapshot(const std::vector<std::string> &dns) -> task<change_recor
 
 auto session::remove(const std::vector<std::string> &dns,
   const std::function<void(std::size_t)> &progress,
-  std::stop_token stop) -> task<delete_report>
+  std::stop_token stop,
+  std::vector<ldif_control> controls) -> task<delete_report>
 {
 	if (!log_ || dns.empty()) {
-		co_return co_await send_remove(dns, progress, std::move(stop));
+		co_return co_await send_remove(dns, progress, std::move(stop), controls);
 	}
+	const bool tree = may_delete_tree(controls);
+	bool listed = true;
+	// Each of `dns` after what is below it.
+	const auto subtrees = [&]() -> task<std::vector<std::string>> {
+		std::vector<std::string> out;
+		for (const auto &dn : dns) {
+			auto all = co_await subtree(dn);
+			if (!all || all->empty()) {
+				listed = false;
+				out.push_back(dn);
+				continue;
+			}
+			out.insert(out.end(), std::make_move_iterator(all->begin()), std::make_move_iterator(all->end()));
+		}
+		co_return out;
+	};
+	std::vector<std::string> below;
+	if (tree) {
+		below = co_await subtrees();
+	}
+	const auto &taken = tree ? below : dns;
 	// Saved before the first delete is sent: a crash halfway loses nothing.
-	auto saved = co_await snapshot(dns);
+	auto saved = co_await snapshot(taken);
+	if (tree) {
+		if (!listed && saved.blocked.empty()) {
+			saved.blocked = "the entries below it could not be listed before the delete";
+		}
+		saved.note += saved.note.empty() ? "" : ". ";
+		saved.note += "Entries below it that this identity cannot see may have been deleted too, and are not kept here";
+	}
 	const auto id = record(std::move(saved));
-	auto report = co_await send_remove(dns, progress, std::move(stop));
+	auto report = co_await send_remove(dns, progress, std::move(stop), controls);
 	if (report.deleted == dns.size()) {
 		log_->set_state(id, change_state::done);
 	} else if (report.deleted == 0 && !(report.failure && unsure(*report.failure))) {
-		log_->set_state(id, change_state::dropped);
+		// A tree delete that fails may have deleted some of the entries.
+		bool untouched = !tree || !report.failure || nothing_deleted(*report.failure);
+		if (!untouched) {
+			const auto left = co_await subtrees();
+			untouched = listed && left.size() == taken.size();
+		}
+		if (untouched) {
+			log_->set_state(id, change_state::dropped);
+		}
 	}
 	co_return report;
 }

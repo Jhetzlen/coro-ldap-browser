@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -17,6 +18,19 @@ namespace browser {
 
 // "Simple Paged Results (RFC 2696)" for 1.2.840.113556.1.4.319; empty if unknown.
 [[nodiscard]] auto oid_name(std::string_view oid) -> std::string_view;
+// oid_name(), or the OID itself when unknown.
+[[nodiscard]] auto control_name(std::string_view oid) -> std::string_view;
+
+// Controls that change what a write does, or on which entries.
+inline constexpr std::string_view tree_delete_control = "1.2.840.113556.1.4.805";// LDAP_SERVER_TREE_DELETE_OID
+inline constexpr std::string_view tree_delete_ex_control = "1.2.840.113556.1.4.2204";// LDAP_SERVER_TREE_DELETE_EX_OID
+inline constexpr std::string_view permissive_modify_control = "1.2.840.113556.1.4.1413";// LDAP_SERVER_PERMISSIVE_MODIFY_OID
+inline constexpr std::string_view show_deleted_control = "1.2.840.113556.1.4.417";// LDAP_SERVER_SHOW_DELETED_OID
+inline constexpr std::string_view show_recycled_control = "1.2.840.113556.1.4.2064";// LDAP_SERVER_SHOW_RECYCLED_OID
+inline constexpr std::string_view no_op_control = "1.3.6.1.4.1.4203.1.10.2";// draft-zeilenga-ldap-noop
+inline constexpr std::string_view openldap_no_op_control = "1.3.6.1.4.1.4203.666.5.2";
+inline constexpr std::string_view lazy_commit_control = "1.2.840.113556.1.4.619";// LDAP_SERVER_LAZY_COMMIT_OID
+inline constexpr std::string_view session_tracking_control = "1.3.6.1.4.1.21008.108.63.1";// draft-wahl-ldap-session
 
 struct named_oid
 {
@@ -87,6 +101,12 @@ inline constexpr std::array<std::string_view, 5> server_kind_attributes{
 {
 	return domain_controller(kind) || kind == server_kind::ad_lds;
 }
+
+// Whether the server takes the control on a write: its supportedControl lists
+// it, or it is one OpenLDAP (2.5 and later, on an mdb database) takes and
+// leaves out of that list. nullopt, not known: `root` has no supportedControl,
+// or the control is Tree delete on OpenLDAP, where it depends on the database.
+[[nodiscard]] auto control_supported(const ldap::entry &root, std::string_view oid) -> std::optional<bool>;
 
 // Whether the live feed can watch this server: DirSync on a domain
 // controller, content synchronization (RFC 4533) in supportedControl elsewhere.

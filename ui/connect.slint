@@ -166,6 +166,18 @@ export component WelcomePage inherits Rectangle {
                 clicked => { Browser.new-connection(); }
             }
         }
+        if Browser.welcome-message != "": HorizontalLayout {
+            alignment: center;
+            Banner {
+                width: 460px;
+                message: Browser.welcome-message;
+                details: Browser.welcome-details;
+                dismissed => {
+                    Browser.welcome-message = "";
+                    Browser.welcome-details = "";
+                }
+            }
+        }
         if Browser.profiles.length > 0: HorizontalLayout {
             alignment: center;
             VerticalLayout {

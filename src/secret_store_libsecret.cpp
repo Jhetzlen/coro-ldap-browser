@@ -81,6 +81,24 @@ namespace {
 			if (error != nullptr) {
 				return failure(error);
 			}
+			// Only unlocked items are cleared.
+			GList *left = secret_password_search_sync(schema(),
+			  SECRET_SEARCH_ALL,
+			  nullptr,
+			  &error,
+			  "url",
+			  id.url.c_str(),
+			  "user",
+			  id.user.c_str(),
+			  nullptr);
+			const bool locked = left != nullptr;
+			g_list_free_full(left, g_object_unref);
+			if (error != nullptr) {
+				return failure(error);
+			}
+			if (locked) {
+				return std::unexpected(std::string("The keyring is locked"));
+			}
 			return {};
 		}
 	};

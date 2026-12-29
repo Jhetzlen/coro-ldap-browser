@@ -22,6 +22,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <random>
@@ -29,6 +30,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -48,6 +50,38 @@ class no_secrets : public secret_store
 		return std::nullopt;
 	}
 	auto erase(const secret_id & /*id*/) -> std::expected<void, std::string> override { return {}; }
+};
+
+// Keeps what it is given but cannot remove it; stores nothing either unless `stores`.
+class stuck_secrets : public secret_store
+{
+  public:
+	using passwords = std::map<secret_id, std::string>;
+
+	explicit stuck_secrets(std::shared_ptr<passwords> kept, std::shared_ptr<bool> stores)
+	  : kept_(std::move(kept)), stores_(std::move(stores))
+	{}
+	auto store(const secret_id &id, std::string_view secret) -> std::expected<void, std::string> override
+	{
+		if (!*stores_) {
+			return std::unexpected(std::string("store refused"));
+		}
+		(*kept_)[id] = std::string(secret);
+		return {};
+	}
+	auto load(const secret_id &id) -> std::expected<std::optional<std::string>, std::string> override
+	{
+		const auto it = kept_->find(id);
+		return it == kept_->end() ? std::nullopt : std::optional<std::string>(it->second);
+	}
+	auto erase(const secret_id & /*id*/) -> std::expected<void, std::string> override
+	{
+		return std::unexpected(std::string("erase refused"));
+	}
+
+  private:
+	std::shared_ptr<passwords> kept_;
+	std::shared_ptr<bool> stores_;
 };
 
 // Where the app keeps its files (connections, history), removed with it.
@@ -95,10 +129,11 @@ auto large_container() -> std::string
 class test_window
 {
   public:
-	explicit test_window(const connect_params &params)
+	explicit test_window(const connect_params &params,
+	  std::unique_ptr<secret_store> secrets = std::make_unique<no_secrets>())
 	{
 		install_platform();
-		app_.emplace(AppWindow::create(), files_.file("connections.conf"), std::make_unique<no_secrets>());
+		app_.emplace(AppWindow::create(), files_.file("connections.conf"), std::move(secrets));
 		app_->window()->show();
 		connect(params, "First");
 		settle();
@@ -183,6 +218,17 @@ class test_window
 	auto selected() -> std::string { return plain(ui().get_selected_dn()); }
 	auto status() -> std::string { return plain(ui().get_status()); }
 	auto error() -> std::string { return plain(ui().get_error()); }
+	auto error_details() -> std::string { return plain(ui().get_error_details()); }
+
+	// The pointer pressed and released there.
+	void click(float x, float y)
+	{
+		auto &window = app_->window()->window();
+		const slint::LogicalPosition at({ x, y });
+		window.dispatch_pointer_move_event(at);
+		window.dispatch_pointer_press_event(at, slint::PointerEventButton::Left);
+		window.dispatch_pointer_release_event(at, slint::PointerEventButton::Left);
+	}
 
 	// The dialog of `kind` on `dn`, as it was opened.
 	void check_untouched(std::string_view kind, const std::string &dn)
@@ -220,6 +266,44 @@ struct two_people
 	sandbox unit;
 	std::string first;
 	std::string second;
+	test_window window;
+};
+
+// The window with saved connections whose passwords the secret store does not give up.
+struct stuck_window
+{
+	stuck_window() : window(admin(), std::make_unique<stuck_secrets>(kept, stores)) {}
+
+	void save(const std::string &name)
+	{
+		REQUIRE(window.app().connections().store_profile({}, admin(), name, true, {}));
+		window.settle();
+		REQUIRE(kept->contains(secret_for(admin())));
+	}
+	// The form of saved connection `index`, its password read.
+	void open(int index)
+	{
+		window.app().connections().open_profile(index);
+		window.settle();
+	}
+	void remove(int index)
+	{
+		open(index);
+		window.ui().invoke_profile_delete_confirmed();
+		window.settle();
+	}
+	void save_form()
+	{
+		window.ui().invoke_profile_saved();
+		window.settle();
+	}
+	auto form_message() -> std::string { return plain(window.ui().get_form_message()); }
+	auto form_details() -> std::string { return plain(window.ui().get_form_details()); }
+	auto welcome_message() -> std::string { return plain(window.ui().get_welcome_message()); }
+	auto welcome_details() -> std::string { return plain(window.ui().get_welcome_details()); }
+
+	std::shared_ptr<stuck_secrets::passwords> kept = std::make_shared<stuck_secrets::passwords>();
+	std::shared_ptr<bool> stores = std::make_shared<bool>(true);
 	test_window window;
 };
 
@@ -516,4 +600,143 @@ TEST_CASE("window: an export of every page goes on when another connection fails
 	std::ifstream in(out);
 	const std::string written{ std::istreambuf_iterator<char>(in), {} };
 	CHECK_THAT(written, ContainsSubstring("cn: Person 00001") && ContainsSubstring(std::format("cn: Person {:05}", std::stoi(env("BROWSER_TEST_LARGE")))));
+}
+
+TEST_CASE("window: a password left behind by a deleted connection is reported on the page shown", "[window]")
+{
+	stuck_window s;
+	auto &w = s.window;
+	s.save("One");
+	s.save("Two");
+	s.save("Three");
+
+	s.remove(0);
+	CHECK(w.ui().get_page() == detail::page_browse);
+	CHECK(w.error() == "\"One\" was deleted, but its password could not be removed from the system's secret store");
+	CHECK(w.error_details() == "erase refused");
+
+	w.app().close_tab(0);
+	w.settle();
+	REQUIRE(w.app().tab_count() == 0);
+	s.remove(0);
+	CHECK(w.ui().get_page() == detail::page_welcome);
+	CHECK(s.welcome_message() == "\"Two\" was deleted, but its password could not be removed from the system's secret store");
+	CHECK(s.welcome_details() == "erase refused");
+	w.app().connections().show_welcome();
+	CHECK(s.welcome_message().empty());
+
+	s.remove(0);
+	CHECK(w.app().profiles().empty());
+	CHECK(w.ui().get_page() == detail::page_form);
+	CHECK(s.form_message() == "\"Three\" was deleted, but its password could not be removed from the system's secret store");
+	CHECK(s.form_details() == "erase refused");
+}
+
+TEST_CASE("window: a connection deleted with its password is no error", "[window]")
+{
+	test_window w(admin(), std::make_unique<memory_secret_store>());
+	auto unsaved = admin();
+	unsaved.password.clear();
+	REQUIRE(w.app().connections().store_profile({}, admin(), "Stored", true, {}));
+	REQUIRE(w.app().connections().store_profile({}, unsaved, "Never stored", true, {}));
+	w.settle();
+	for (int i = 0; i < 2; ++i) {
+		w.app().connections().open_profile(0);
+		w.settle();
+		w.ui().invoke_profile_delete_confirmed();
+		w.settle();
+	}
+	CHECK(w.app().profiles().empty());
+	CHECK(w.error().empty());
+	CHECK(plain(w.ui().get_welcome_message()).empty());
+	CHECK(plain(w.ui().get_form_message()).empty());
+}
+
+TEST_CASE("window: saving a connection tells the password not saved from the old one not removed", "[window]")
+{
+	stuck_window s;
+	auto &w = s.window;
+	s.save("One");
+	s.open(0);
+	auto moved = admin();
+	moved.port = "1";
+
+	SECTION("another server: the new password is stored all the same")
+	{
+		w.ui().set_form_port("1");
+		s.save_form();
+		CHECK(s.form_message() == "\"One\" was saved, but the old password could not be removed from the system's secret store");
+		CHECK(s.form_details() == "erase refused");
+		REQUIRE(s.kept->contains(secret_for(moved)));
+		CHECK(s.kept->at(secret_for(moved)) == admin().password);
+	}
+	SECTION("no longer remembered")
+	{
+		w.ui().set_form_remember_password(false);
+		s.save_form();
+		CHECK(s.form_message() == "\"One\" was saved, but the old password could not be removed from the system's secret store");
+		CHECK(s.form_details() == "erase refused");
+	}
+	SECTION("the same server, the password refused")
+	{
+		*s.stores = false;
+		s.save_form();
+		CHECK(s.form_message() == "\"One\" was saved, but the password was not");
+		CHECK(s.form_details() == "store refused");
+	}
+	SECTION("both refused")
+	{
+		*s.stores = false;
+		w.ui().set_form_port("1");
+		s.save_form();
+		CHECK(s.form_message() == "\"One\" was saved, but the password was not, and the old one could not be removed from the system's secret store");
+		CHECK_THAT(s.form_details(), ContainsSubstring("store refused") && ContainsSubstring("erase refused"));
+	}
+}
+
+TEST_CASE("window: connecting reports an old password not removed", "[window]")
+{
+	stuck_window s;
+	auto &w = s.window;
+	s.save("One");
+	s.open(0);
+	w.ui().set_form_remember_password(false);
+	w.ui().invoke_form_submit();
+	w.settle();
+	REQUIRE(w.app().tab_count() == 2);
+	CHECK(w.error() == "Connected; the old password could not be removed from the system's secret store");
+	CHECK(w.error_details() == "erase refused");
+}
+
+TEST_CASE("window: an old password not removed is reported without a callback", "[window]")
+{
+	stuck_window s;
+	auto &w = s.window;
+	s.save("One");
+	auto moved = admin();
+	moved.port = "1";
+	REQUIRE(w.app().connections().store_profile("One", moved, "One", true, {}));
+	w.settle();
+	CHECK(w.error() == "\"One\": the old password could not be removed from the system's secret store");
+	CHECK(w.error_details() == "erase refused");
+}
+
+TEST_CASE("window: Browse… stays inside the dialog whatever the path's length", "[window]")
+{
+	test_window w(admin());
+	int browsed = 0;
+	w.app().window()->global<Files>().on_browse([&](const slint::SharedString & /*kind*/) { ++browsed; });
+	for (const std::size_t length : { 10U, 400U }) {
+		w.ui().set_file_path(slint::SharedString("/" + std::string(length, 'x')));
+		w.ui().set_dialog("file");
+		w.settle();
+		browsed = 0;
+		// The dialog is 520 wide in a window of 1280, its padding 22: the button ends at 878.
+		for (float y = 200; y < 600 && browsed == 0; y += 6) {
+			w.click(820, y);
+		}
+		CHECK(browsed == 1);
+		w.close();
+		w.settle();
+	}
 }

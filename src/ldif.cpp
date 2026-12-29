@@ -1,7 +1,10 @@
 #include "ldif.hpp"
 
 #include "model.hpp"
+#include "server_info.hpp"
 #include "text.hpp"
+
+#include "jhetz/ldap/controls.hpp"
 
 #include <charconv>
 #include <algorithm>
@@ -80,38 +83,51 @@ namespace {
 		return colon != std::string_view::npos && text::iequals(line.substr(0, colon), name);
 	}
 
+	void skip_spaces(std::string_view &text)
+	{
+		text.remove_prefix(std::min(text.find_first_not_of(' '), text.size()));
+	}
+
+	// What a value-spec (RFC 2849) holds: `rest` is the line `number` after
+	// the colon that follows `name`.
+	auto read_value(std::string_view rest, std::string_view name, std::size_t number, const ldif_url_loader &load)
+	  -> std::expected<std::string, bad_record>
+	{
+		char kind = ' ';
+		if (!rest.empty() && (rest.front() == ':' || rest.front() == '<')) {
+			kind = rest.front();
+			rest.remove_prefix(1);
+		}
+		skip_spaces(rest);
+		if (kind == ':') {
+			auto bytes = base64_decode(rest);
+			if (!bytes) {
+				return std::unexpected(bad_record{ number, std::format("{}: not valid base64", name) });
+			}
+			return std::move(*bytes);
+		}
+		if (kind == '<') {
+			auto bytes = load ? load(rest) : std::nullopt;
+			if (!bytes) {
+				return std::unexpected(bad_record{ number, std::format("{}: cannot read {}", name, rest) });
+			}
+			return std::move(*bytes);
+		}
+		return std::string(rest);
+	}
+
 	auto split(const logical_line &l, const ldif_url_loader &load) -> std::expected<attr_value, bad_record>
 	{
 		const auto colon = l.text.find(':');
 		if (colon == std::string::npos || colon == 0) {
 			return std::unexpected(bad_record{ l.number, std::format("\"{}\" is not \"name: value\"", l.text) });
 		}
-		attr_value out{ .name = l.text.substr(0, colon) };
-		std::string_view rest = std::string_view(l.text).substr(colon + 1);
-		char kind = ' ';
-		if (!rest.empty() && (rest.front() == ':' || rest.front() == '<')) {
-			kind = rest.front();
-			rest.remove_prefix(1);
+		std::string name = l.text.substr(0, colon);
+		auto value = read_value(std::string_view(l.text).substr(colon + 1), name, l.number, load);
+		if (!value) {
+			return std::unexpected(std::move(value.error()));
 		}
-		while (!rest.empty() && rest.front() == ' ') {
-			rest.remove_prefix(1);
-		}
-		if (kind == ':') {
-			auto bytes = base64_decode(rest);
-			if (!bytes) {
-				return std::unexpected(bad_record{ l.number, std::format("{}: not valid base64", out.name) });
-			}
-			out.value = std::move(*bytes);
-		} else if (kind == '<') {
-			auto bytes = load ? load(rest) : std::nullopt;
-			if (!bytes) {
-				return std::unexpected(bad_record{ l.number, std::format("{}: cannot read {}", out.name, rest) });
-			}
-			out.value = std::move(*bytes);
-		} else {
-			out.value = std::string(rest);
-		}
-		return out;
+		return attr_value{ .name = std::move(name), .value = std::move(*value) };
 	}
 
 	void add_value(std::vector<edit_attribute> &attributes, std::string name, std::string value)
@@ -151,6 +167,47 @@ namespace {
 			return std::unexpected(bad_record{ at, "the DN is not UTF-8 text" });
 		}
 		return std::move(dn->value);
+	}
+
+	// Digits in groups separated by single dots.
+	auto is_oid(std::string_view text) -> bool
+	{
+		return !text.empty() && !text.starts_with('.') && !text.ends_with('.') && !text.contains("..")
+			   && text.find_first_not_of("0123456789.") == std::string_view::npos;
+	}
+
+	// "control: OID", " true" or " false" (the default), and a value-spec, the
+	// last two optional.
+	auto read_control(record_reader &in) -> std::expected<ldif_control, bad_record>
+	{
+		const auto &[number, line] = in.line();
+		++in.i;
+		std::string_view rest = std::string_view(line).substr(line.find(':') + 1);
+		skip_spaces(rest);
+		const auto oid = rest.substr(0, rest.find_first_of(" :"));
+		if (!is_oid(oid)) {
+			return std::unexpected(bad_record{ number, std::format("\"{}\" does not name a control by its OID", line) });
+		}
+		ldif_control out{ .oid = std::string(oid) };
+		rest.remove_prefix(oid.size());
+		if (rest.starts_with(' ')) {
+			skip_spaces(rest);
+			const auto word = rest.substr(0, rest.find(':'));
+			out.critical = text::iequals(word, "true");
+			if (!out.critical && !text::iequals(word, "false")) {
+				return std::unexpected(bad_record{
+				  number, std::format("control {}: expected true or false, found \"{}\"", out.oid, word) });
+			}
+			rest.remove_prefix(word.size());
+		}
+		if (!rest.empty()) {
+			auto value = read_value(rest.substr(1), std::format("control {}", out.oid), number, in.load);
+			if (!value) {
+				return std::unexpected(std::move(value.error()));
+			}
+			out.value = std::move(*value);
+		}
+		return out;
 	}
 
 	auto read_changetype(record_reader &in) -> std::expected<ldif_change, bad_record>
@@ -313,7 +370,11 @@ namespace {
 		}
 		ldif_record r{ .dn = std::move(*dn), .content = true, .line = lines[0].number };
 		while (!in.done() && is_named(in.line().text, "control")) {
-			++in.i;
+			auto c = read_control(in);
+			if (!c) {
+				return std::unexpected(std::move(c.error()));
+			}
+			r.controls.push_back(std::move(*c));
 		}
 		if (!in.done() && is_named(in.line().text, "changetype")) {
 			const auto change = read_changetype(in);
@@ -344,6 +405,42 @@ namespace {
 			return "increment";
 		}
 		return "add";
+	}
+
+	auto control_line(const ldif_control &c) -> std::string
+	{
+		const auto head = std::format("control: {}{}", c.oid, c.critical ? " true" : "");
+		return c.value ? ldif_line(head, *c.value) : ldif_fold(head) + '\n';
+	}
+
+	auto changes_text(const ldif_record &r) -> std::string
+	{
+		switch (r.change) {
+		case ldif_change::add: {
+			std::size_t values = 0;
+			for (const auto &a : r.attributes) {
+				values += a.values.size();
+			}
+			return std::format("{} attribute{}, {} value{}",
+			  r.attributes.size(),
+			  r.attributes.size() == 1 ? "" : "s",
+			  values,
+			  values == 1 ? "" : "s");
+		}
+		case ldif_change::modify: {
+			std::string out;
+			for (const auto &m : r.modifications) {
+				out += std::format("{}{} {}", out.empty() ? "" : ", ", operation_name(m.operation), m.attribute);
+			}
+			return out;
+		}
+		case ldif_change::remove:
+			return "the entry";
+		case ldif_change::modrdn:
+			return r.new_superior.empty() ? std::format("to {}", r.new_rdn)
+										  : std::format("to {} under {}", r.new_rdn, r.new_superior);
+		}
+		return {};
 	}
 
 	// Would a spreadsheet run it? "+33 1 23" and "-5" are only numbers.
@@ -377,6 +474,27 @@ namespace {
 	}
 
 }// namespace
+
+auto has_control(std::span<const ldif_control> controls, std::string_view oid) -> bool
+{
+	return std::ranges::contains(controls, oid, &ldif_control::oid);
+}
+
+auto deletes_tree(std::span<const ldif_control> controls) -> bool
+{
+	return has_control(controls, tree_delete_control) || has_control(controls, tree_delete_ex_control);
+}
+
+auto undeleted_dn(const ldif_record &r) -> std::string
+{
+	for (const auto &m : r.modifications) {
+		if (m.operation == ldif_operation::replace && m.values.size() == 1
+			&& text::iequals(m.attribute, "distinguishedName")) {
+			return m.values.front();
+		}
+	}
+	return {};
+}
 
 auto base64_decode(std::string_view text) -> std::optional<std::string>
 {
@@ -492,6 +610,9 @@ auto to_ldif(const ldap::entry &e) -> std::string
 auto to_ldif(const ldif_record &r) -> std::string
 {
 	std::string out = ldif_line("dn", r.dn);
+	for (const auto &c : r.controls) {
+		out += control_line(c);
+	}
 	if (!r.content) {
 		constexpr std::array types{ "add", "modify", "delete", "modrdn" };
 		out += std::format("changetype: {}\n", types[static_cast<std::size_t>(r.change)]);
@@ -623,32 +744,17 @@ auto change_label(ldif_change c) -> std::string_view
 
 auto record_summary(const ldif_record &r) -> std::string
 {
-	switch (r.change) {
-	case ldif_change::add: {
-		std::size_t values = 0;
-		for (const auto &a : r.attributes) {
-			values += a.values.size();
+	std::string out = changes_text(r);
+	std::string_view before = ", with ";
+	for (const auto &c : r.controls) {
+		out += before;
+		out += control_name(c.oid);
+		if (c.oid == ldap::proxied_authorization_oid && c.value) {
+			out += c.value->empty() ? std::string(" as anonymous") : std::format(" as {:?}", *c.value);
 		}
-		return std::format("{} attribute{}, {} value{}",
-		  r.attributes.size(),
-		  r.attributes.size() == 1 ? "" : "s",
-		  values,
-		  values == 1 ? "" : "s");
+		before = ", ";
 	}
-	case ldif_change::modify: {
-		std::string out;
-		for (const auto &m : r.modifications) {
-			out += std::format("{}{} {}", out.empty() ? "" : ", ", operation_name(m.operation), m.attribute);
-		}
-		return out;
-	}
-	case ldif_change::remove:
-		return "the entry";
-	case ldif_change::modrdn:
-		return r.new_superior.empty() ? std::format("to {}", r.new_rdn)
-									  : std::format("to {} under {}", r.new_rdn, r.new_superior);
-	}
-	return {};
+	return out;
 }
 
 }// namespace browser

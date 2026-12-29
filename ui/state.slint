@@ -230,6 +230,9 @@ export global Browser {
     in property <[ConnectionInfo]> connections;
     in property <int> active: -1;
     in property <[ProfileCard]> profiles;
+    // An error shown on the welcome page, until dismissed.
+    in-out property <string> welcome-message;
+    in-out property <string> welcome-details;
     callback disconnect-requested(int);// the header's Disconnect: closed, then its settings in the form
     callback welcome-requested();// the sidebar's title: the saved connections
     // The sidebar: every saved connection in order (open or offline), then
@@ -563,6 +566,7 @@ export global Browser {
     callback import-read();
     callback import-path-changed();
     in property <int> import-deletes;// records that delete an entry
+    in property <bool> import-deletes-below;// one of them with everything below it
     callback import-run(bool);// true: a dry run
 
     callback rename-entry();
