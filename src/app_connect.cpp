@@ -16,6 +16,7 @@ namespace browser {
 namespace {
 
 	using detail::assign;
+	using detail::page_browse;
 	using detail::page_form;
 	using detail::page_welcome;
 	using detail::to_string;
@@ -290,6 +291,9 @@ void connection_manager::show_welcome()
 	if (const auto a = active()) {
 		app_.stash(*a);
 	}
+	const auto &b = ui_->global<Browser>();
+	b.set_welcome_message("");
+	b.set_welcome_details("");
 	app_.set_page(app_.profiles().empty() ? page_form : page_welcome);
 }
 
@@ -321,6 +325,8 @@ void connection_manager::cancel_form()
 		app_.show(*a);
 		return;
 	}
+	b.set_welcome_message("");
+	b.set_welcome_details("");
 	app_.set_page(page_welcome);
 }
 
@@ -621,16 +627,56 @@ void connection_manager::delete_profile(int index)
 	}
 	push_profiles();
 	if (gone.remember_password) {
-		app_.run_secret([id = secret_for(gone.params)](secret_store &s) { (void)s.erase(id); }, [] {});
+		app_.run_secret([id = secret_for(gone.params)](secret_store &s) { return s.erase(id); },
+		  [this, name = gone.name](const std::expected<void, std::string> &erased) {
+			  if (!erased) {
+				  report(std::format("\"{}\" was deleted, but its password could not be removed from the system's secret store", name), erased.error());
+			  }
+		  });
+	}
+}
+
+auto connection_manager::describe(const secret_errors &e, std::string_view not_stored) -> std::string
+{
+	constexpr std::string_view kept = "could not be removed from the system's secret store";
+	if (!e.erase) {
+		return std::string(not_stored);
+	}
+	return e.store ? std::format("{}, and the old one {}", not_stored, kept) : std::format("the old password {}", kept);
+}
+
+auto connection_manager::details(const secret_errors &e) -> std::string
+{
+	if (e.store && e.erase && *e.store != *e.erase) {
+		return std::format("New password: {}\nOld password: {}", *e.store, *e.erase);
+	}
+	return e.store ? *e.store : e.erase.value_or("");
+}
+
+void connection_manager::report(const std::string &text, const std::string &details)
+{
+	const auto &b = ui_->global<Browser>();
+	const int page = b.get_page();
+	if (const auto a = active(); a && page == page_browse) {
+		set_status(*a, text, true, details);
+	} else if (page == page_form) {
+		b.set_form_message(slint::SharedString(text));
+		b.set_form_details(slint::SharedString(details));
+	} else {
+		b.set_welcome_message(slint::SharedString(text));
+		b.set_welcome_details(slint::SharedString(details));
 	}
 }
 
 void connection_manager::save_profile(
   const std::shared_ptr<tab> &t, const std::string &previous, const connect_params &p, const std::string &name, bool remember)
 {
-	auto stored = store_profile(previous, p, name, remember, [this, weak = std::weak_ptr<tab>(t)](const std::string &error) {
+	auto stored = write_profile(previous, p, name, remember, [this, name, weak = std::weak_ptr<tab>(t)](const secret_errors &e) {
+		const std::string what = describe(e, "the password was not saved");
 		if (const auto t = weak.lock()) {
-			set_status(*t, "Connected; the password was not saved", true, error);
+			set_status(*t, std::format("Connected; {}", what), true, details(e));
+		} else {
+			report(std::format("\"{}\": {}", name, what), details(e));
 		}
 	});
 	if (!stored) {
@@ -643,6 +689,21 @@ auto connection_manager::store_profile(const std::string &previous,
   const std::string &name,
   bool remember,
   std::function<void(std::string)> secret_failed) -> std::expected<void, std::string>
+{
+	return write_profile(previous, p, name, remember, [this, name, secret_failed = std::move(secret_failed)](const secret_errors &e) {
+		if (e.store && secret_failed) {
+			secret_failed(details(e));
+		} else {
+			report(std::format("\"{}\": {}", name, describe(e, "the password was not saved")), details(e));
+		}
+	});
+}
+
+auto connection_manager::write_profile(const std::string &previous,
+  const connect_params &p,
+  const std::string &name,
+  bool remember,
+  std::function<void(const secret_errors &)> failed) -> std::expected<void, std::string>
 {
 	auto slot = previous.empty() ? app_.profiles().end() : std::ranges::find(app_.profiles(), previous, &profile::name);
 	const auto clash = std::ranges::find(app_.profiles(), name, &profile::name);
@@ -686,18 +747,22 @@ auto connection_manager::store_profile(const std::string &previous,
 	}
 	app_.run_secret(
 	  [id, password = p.password, store, stale](secret_store &s) {
-		  std::expected<void, std::string> done{};
+		  secret_errors errors;
 		  if (stale) {
-			  (void)s.erase(*stale);
+			  if (auto erased = s.erase(*stale); !erased) {
+				  errors.erase = std::move(erased.error());
+			  }
 		  }
 		  if (store) {
-			  done = s.store(id, password);
+			  if (auto stored = s.store(id, password); !stored) {
+				  errors.store = std::move(stored.error());
+			  }
 		  }
-		  return done;
+		  return errors;
 	  },
-	  [secret_failed = std::move(secret_failed)](std::expected<void, std::string> done) {
-		  if (!done && secret_failed) {
-			  secret_failed(done.error());
+	  [failed = std::move(failed)](const secret_errors &e) {
+		  if (e.store || e.erase) {
+			  failed(e);
 		  }
 	  });
 	return {};
@@ -732,10 +797,8 @@ void connection_manager::save_form_profile()
 	const std::string name = typed.empty() ? connection_title(p, "") : typed;
 	const bool remember = b.get_form_remember_password() && needs_password(p.auth);
 	const std::string previous = app_.profiles()[static_cast<std::size_t>(index)].name;
-	auto stored = store_profile(previous, p, name, remember, [this](const std::string &error) {
-		const auto &b = ui_->global<Browser>();
-		b.set_form_message("Saved, but the password was not");
-		b.set_form_details(slint::SharedString(error));
+	auto stored = write_profile(previous, p, name, remember, [this, name](const secret_errors &e) {
+		report(std::format("\"{}\" was saved, but {}", name, describe(e, "the password was not")), details(e));
 	});
 	if (!stored) {
 		b.set_form_message(slint::SharedString(stored.error()));

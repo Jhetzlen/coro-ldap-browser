@@ -250,9 +250,14 @@ export component TextField inherits Rectangle {
         }
         Rectangle {
             horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: input.preferred-width;
             clip: true;
+            // Wider than the field when its text is: scrolled to keep the cursor in view.
             input := TextInput {
-                width: 100%;
+                property <length> scrolled;
+                x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.scrolled));
+                width: max(parent.width - self.text-cursor-width, self.preferred-width);
                 height: 100%;
                 vertical-alignment: center;
                 single-line: true;
@@ -264,6 +269,13 @@ export component TextField inherits Rectangle {
                 selection-foreground-color: Theme.text;
                 accessible-label: root.placeholder;
                 input-type: root.password && !root.revealed ? InputType.password : InputType.text;
+                cursor-position-changed(at) => {
+                    if at.x + self.scrolled < 0px {
+                        self.scrolled = -at.x;
+                    } else if at.x + self.scrolled > parent.width - self.text-cursor-width {
+                        self.scrolled = parent.width - at.x - self.text-cursor-width;
+                    }
+                }
                 accepted => { root.accepted(); }
                 edited => { root.edited(); }
                 key-pressed(event) => {

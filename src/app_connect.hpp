@@ -17,6 +17,8 @@ class connection_manager : public app_page
 	// Saves `p` as `name` in place of the saved connection named `previous`
 	// (a rename), else of the one named `name`, else as a new one; the
 	// password goes to the secret store when remembered and given.
+	// `secret_failed`: that password was not stored, and why; any other
+	// failure of the store, or this one without it, is reported here.
 	[[nodiscard]] auto store_profile(const std::string &previous,
 	  const connect_params &p,
 	  const std::string &name,
@@ -36,6 +38,23 @@ class connection_manager : public app_page
 	[[nodiscard]] auto profile_model() noexcept -> std::shared_ptr<slint::VectorModel<ProfileCard>> & { return profile_model_; }
 
   private:
+	// What the secret store refused, in its own words.
+	struct secret_errors
+	{
+		std::optional<std::string> store{};// the new password
+		std::optional<std::string> erase{};// the one no longer used
+	};
+
+	[[nodiscard]] static auto describe(const secret_errors &e, std::string_view not_stored) -> std::string;
+	[[nodiscard]] static auto details(const secret_errors &e) -> std::string;
+	// Shown on the page the user is on: with or without a connection open.
+	void report(const std::string &text, const std::string &details);
+	// store_profile(), telling `failed` of every failure of the secret store.
+	[[nodiscard]] auto write_profile(const std::string &previous,
+	  const connect_params &p,
+	  const std::string &name,
+	  bool remember,
+	  std::function<void(const secret_errors &)> failed) -> std::expected<void, std::string>;
 	auto check_form(const connect_params &p) -> bool;// the fields' messages; whether all are fine
 	[[nodiscard]] auto read_form() const -> connect_params;
 	void cancel_form();
